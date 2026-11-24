@@ -1960,7 +1960,7 @@ accommodate a change is a failed ticket, not a passing one.
 
 | # | Ticket | Scope | Exit | Blocked by |
 |---|---|---|---|---|
-| U-1 | **Inert suppression** | Prove that CSS-hidden native surfaces are not initialised or observing: `#sidebar-container`, `#sidebar-box`, `#sidebar-launcher-splitter`, `#ai-window-box`, `#ai-window-splitter` (`overlay/astra/chrome/shell-chrome.css:15–26`). Record the idle baseline (S1, 614.5 MB private WS) before and after any pref/policy that stops their startup. | A live probe fails if a native surface initialises, and the idle number is recorded with the same method as `PLAN-160-PERF.md` | — |
+| U-1 | **Inert suppression** (kyoiske/astra#15, GitHub 17) | Prove that CSS-hidden native surfaces are not initialised or observing: `#sidebar-container`, `#sidebar-box`, `#sidebar-launcher-splitter`, `#ai-window-box`, `#ai-window-splitter` (`overlay/astra/chrome/shell-chrome.css:15–26`). Record the idle baseline before and after with the plan's method. | **done 2026-11-24** — ASTRA-0022 removes the two sidebar startup category entries, initialises `SidebarController` lazily on first native use, gates `gUIDensity`'s `#sidebar-container` observer on that initialisation, and returns from `AIWindow.init`/`updateImmersiveView` while `browser.smartwindow.enabled` is false. `native-surfaces-probe.py` startup rows PASS: no init, no observer-service identity, no `sidebar-main` upgrade, no density observer, no AI browser/root attributes. Idle 468.0 → 484.6 MB private WS (median of 3 fresh sessions per side, BuildIDs `20261124165736` → `20261124170452`; 37/78 MB session ranges, so no effect is attributable), baseline and definitions in `docs/astra/IDLE-BASELINE-U1.md` | — |
 | U-2 | **Sidebar persistence and registration** (D-62) | Wrap `Sidebar.sys.mjs` onto upstream sidebar state for restore/registration only. No panel, launcher, splitter, panel switcher or visual change. Restore validates against Astra's model and falls back to the default. | New restart-persistence probe passes; **every existing sidebar probe and component suite passes unchanged** (put-away/card head and address-bar ownership, modes, private bar, resize, utility tray, site shield, multi-window isolation) | U-1 |
 | U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
 | U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | No duplicate Places writer; U-3 evidence quoted in the ticket | U-3 |
@@ -1986,6 +1986,53 @@ The tickets are filed as `kyoiske/astra#15`–`#23`.
 - Native tab notes — per-URL notes are a different concept from Astra Notes
   (profile Markdown store); enabling them would create a second notes surface.
 - HTTP-auth, certificate and repicker prompts — stay on the native path.
+
+### U-1 evidence: native sidebar and AI surfaces are inert (2026-11-24)
+
+ASTRA-0022 (`patches/ASTRA-0022-astra-inert-native-surfaces.patch`) is the whole
+change. **Pref, not code:** the AI side already has `browser.smartwindow.enabled`
+(default false), so no new pref is introduced; the code guard only stops the
+unconditional `browser-window-delayed-startup` / location-change calls from
+running before that gate. **Code, because no pref exists:** the native sidebar
+has no disable pref (`sidebar.revamp` switches variants, it does not stop
+`SidebarController.init`), so its two startup category entries are removed and
+the controller initialises on first real native use (`toggle`, `show`,
+`showInitially`, `handleToolbarButtonClick`, `startDelayedLoad`). No Astra
+surface calls those entry points, so no reachable Firefox interface answers —
+D-61's **suppress**, with the capability kept. Session
+restore cannot revive it: `updateUIState` is ignored until initialised and
+`getUIState` records nothing. `gUIDensity` no longer attaches its
+`#sidebar-container` MutationObserver until the sidebar is initialised.
+
+Live proof: `tools/marionette-probe/native-surfaces-probe.py` against
+`D:\astra-build\obj-160-windows\dist\bin\firefox.exe` (160.0.1), 42/48 rows pass.
+The four startup rows are the gate: sidebar not initialised / no observer
+(`fullscreen`, `locales`, `tabstrip`, `aiWindowState`, `windowRestored`,
+`density`, observer-service identity), and AI not initialised / no observer
+(`tabstrip`, `region`, no `#ai-window-browser`, no `hide-ai-sidebar` /
+`aiwindow-*` attributes, no widget/menu state, no `chatStore` lazy definition).
+Places, pref and Nimbus registrations are not enumerable from outside the
+module; the guard is the first statement in `AIWindow.init`, so the post-guard
+canaries are the observable proof that none ran. The six remaining failures
+(divider ratio, leave, replace, drag-to-edge, arrangement save/list) are the
+same pre-existing rows that fail on the unmodified build; no row was weakened.
+
+Idle: `docs/astra/IDLE-BASELINE-U1.md`, method `tools/perf/idle-baseline.ps1`.
+Before 468.0 MB, after 484.6 MB private WS (median of three fresh-profile
+sessions per side, BuildIDs `20261124165736` → `20261124170452`); working set
+919.3 → 935.3 MB and commit 610.3 → 626.65 MB reported separately. The before
+range is 37.0 MB and the after range 77.9 MB (12 processes in every session, an
+installed Firefox and the editor were also running), so the delta is noise in
+both directions: the ticket records the samples and makes no idle-memory claim.
+What it proves is that the surfaces no longer initialise or observe.
+
+Deferred: U-2 owns native sidebar registration/persistence; this change removes
+its startup restore. Upstream sidebar mochitests that wait for
+`SidebarController.promiseInitialized` without calling `init()` will hang in
+this fork; Astra's own probes do not use that path. Flipping
+`browser.smartwindow.enabled` from false to true at runtime does not re-run
+`AIWindow.init` until the next window or restart; the pref is not reachable from
+an Astra surface (D-54).
 
 ### Wire record: Back/Forward history menu (2026-11-10)
 

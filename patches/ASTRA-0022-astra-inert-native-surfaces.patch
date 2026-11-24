@@ -1,0 +1,200 @@
+Patch-Id: ASTRA-0022
+Title: Suppress the native sidebar and AI surfaces at startup
+Tier: P2
+Upstream-Files: browser/components/BrowserComponents.manifest, browser/base/content/browser.js, browser/components/sidebar/browser-sidebar.js, browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
+Intent: The native sidebar and the native Smart Window surface are hidden by Astra CSS but still initialise and do work at every window startup: SidebarController.init/startDelayedLoad are dispatched unconditionally by category, gUIDensity attaches a MutationObserver to #sidebar-container, AIWindow.init registers Places, observer-service, pref and Nimbus listeners even when browser.smartwindow.enabled is false, and AIWindow.updateImmersiveView rewrites window attributes and the monitor button on every location change. Astra draws its own sidebar and ships no AI surface, so this removes the two sidebar startup category entries and initialises SidebarController lazily on first native use (there is no upstream pref that disables it), resolves its initialisation promise there, reattaches gUIDensity's density observer at that point, and makes AIWindow.init and updateImmersiveView return before any observer, widget or attribute work when the existing browser.smartwindow.enabled gate is off. Session restore cannot revive either surface: updateUIState is ignored until a real native use initialises the sidebar, and getUIState records nothing. The capability remains in the engine in both cases; no pref or wire shape is invented.
+Risk: low (suppressed surfaces only; a native command, toolbar button or extension that actually opens the sidebar initialises it on demand, and AIWindow initialises normally when browser.smartwindow.enabled is true at startup; flipping that pref from false to true at runtime does not re-run init until the next window or restart, and the pref is unreachable from an Astra surface per D-54; no Astra surface reads either path)
+Test: tools/marionette-probe/native-surfaces-probe.py startup rows fail if SidebarController or AIWindow initialises or registers an observer (identity-checked on the observer service), plus the existing 42-row live suite; idle baseline before/after by tools/perf/idle-baseline.ps1 (fresh profile, homepage, untouched, 1 sample/s, private WS headline, working set and commit reported separately)
+Verified-On: 160.0.1
+Removal-Plan: drop when upstream stops dispatching SidebarController.init and AIWindow.init unconditionally, or when Astra's #16/#17 wrap owns startup registration and the AI surface is reinstated
+---
+diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
+index 7f605e959f..96c3e0995a 100644
+--- a/browser/base/content/browser.js
++++ b/browser/base/content/browser.js
+@@ -3253,13 +3253,20 @@ var gUIDensity = {
+     // attributes are set on #sidebar-container (the parent of the
+     // <sidebar-main> element) by SidebarState.
+     let sidebarContainer = document.getElementById("sidebar-container");
+-    if (sidebarContainer) {
+-      this._sidebarStateObserver = new MutationObserver(() => this.update());
+-      this._sidebarStateObserver.observe(sidebarContainer, {
+-        attributes: true,
+-        attributeFilter: ["hidden", "sidebar-launcher-expanded"],
+-      });
++    if (sidebarContainer && SidebarController.initialized) {
++      this.attachSidebarObserver(sidebarContainer);
++    }
++  },
++
++  attachSidebarObserver(sidebarContainer = document.getElementById("sidebar-container")) {
++    if (this._sidebarStateObserver || !sidebarContainer) {
++      return;
+     }
++    this._sidebarStateObserver = new MutationObserver(() => this.update());
++    this._sidebarStateObserver.observe(sidebarContainer, {
++      attributes: true,
++      attributeFilter: ["hidden", "sidebar-launcher-expanded"],
++    });
+   },
+ 
+   uninit() {
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+index a5b11f0ab5..80c5e15040 100644
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -52,7 +52,6 @@ category browser-window-domcontentloaded chrome://browser/content/browser.js Fir
+ 
+ category browser-window-load-before-sessionstore-init chrome://browser/content/browser-captivePortal.js CaptivePortalWatcher.init
+ category browser-window-load-before-sessionstore-init resource:///modules/ZoomUI.sys.mjs ZoomUI.init
+-category browser-window-load-before-sessionstore-init chrome://browser/content/sidebar/browser-sidebar.js SidebarController.init
+ category browser-window-load-before-sessionstore-init chrome://browser/content/downloads/indicator.js DownloadsButton.init
+ 
+ # The category manager uses the entry name (the URL below) as a unique key
+@@ -102,7 +101,6 @@ category browser-window-delayed-startup chrome://browser/content/browser-captive
+ 
+ # browser-window-sessionstore-initialized is fired from the window's delayed startup once SessionStore is initialized.
+ category browser-window-sessionstore-initialized chrome://browser/content/browser.js#gRestoreLastSessionObserver gRestoreLastSessionObserver.init
+-category browser-window-sessionstore-initialized chrome://browser/content/sidebar/browser-sidebar.js SidebarController.startDelayedLoad
+ category browser-window-sessionstore-initialized chrome://browser/content/browser.js#PanicButtonNotifier PanicButtonNotifier.init
+ 
+ # browser-window-idle-tasks is invoked from the window's
+diff --git a/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs b/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
+index 8d26fa51e2..09b2e22d45 100644
+--- a/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
++++ b/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
+@@ -166,6 +166,10 @@ export const AIWindow = {
+    */
+ 
+   init(win) {
++    // Never build a surface the product cannot open.
++    if (!this.isAvailable) {
++      return;
++    }
+     if (!this._windowStates.has(win)) {
+       this._windowStates.set(win, {});
+       this._updateHamburgerMenuPosition(win);
+@@ -1392,6 +1396,9 @@ export const AIWindow = {
+    * @param {Window} win
+    */
+   updateImmersiveView(currentURI, win) {
++    if (!this.isAvailable) {
++      return;
++    }
+     const root = win.document.getElementById("main-window");
+ 
+     if (!currentURI) {
+diff --git a/browser/components/sidebar/browser-sidebar.js b/browser/components/sidebar/browser-sidebar.js
+index b6297ea4ea..4f7fff5de3 100644
+--- a/browser/components/sidebar/browser-sidebar.js
++++ b/browser/components/sidebar/browser-sidebar.js
+@@ -497,7 +497,23 @@ var SidebarController = {
+     ));
+   },
+ 
++  /**
++   * Initialise the native sidebar on demand: nothing initialises it at
++   * startup while the surface is suppressed.
++   */
++  ensureInitialized() {
++    if (!this._inited && !this.uninitializing) {
++      this.init();
++      // Nothing was initialised at startup, so there is no delayed session
++      // load still to come. Resolve the promise menu registration waits on.
++      this._initDeferred.resolve();
++    }
++  },
++
+   init() {
++    if (this._inited) {
++      return;
++    }
+     // Initialize global state manager.
+     this.SidebarManager;
+ 
+@@ -669,6 +685,7 @@ var SidebarController = {
+       Services.obs.addObserver(this, "sessionstore-single-window-restored");
+       this._windowRestoredObserverAdded = true;
+     }
++    window.gUIDensity?.attachSidebarObserver();
+   },
+ 
+   uninit() {
+@@ -789,7 +806,7 @@ var SidebarController = {
+   },
+ 
+   getUIState() {
+-    if (this.inSingleTabWindow) {
++    if (!this._inited || this.inSingleTabWindow) {
+       return null;
+     }
+     return this._state.getProperties();
+@@ -802,6 +819,9 @@ var SidebarController = {
+    * @param {SidebarStateProps} state
+    */
+   async updateUIState(state = {}) {
++    if (!this._inited) {
++      return;
++    }
+     const isValidSidebar = !state.command || this.sidebars.has(state.command);
+     if (!isValidSidebar) {
+       state.command = "";
+@@ -1057,6 +1077,9 @@ var SidebarController = {
+    * Show/hide new sidebar based on sidebar.revamp pref
+    */
+   async toggleRevampSidebar(newValue) {
++    if (!this._inited) {
++      return;
++    }
+     SidebarController._state.revampEnabled = newValue;
+     await this.promiseInitialized;
+     let wasOpen = this.isOpen;
+@@ -1138,6 +1161,7 @@ var SidebarController = {
+    * If loading a sidebar was delayed on startup, start the load now.
+    */
+   async startDelayedLoad() {
++    this.ensureInitialized();
+     if (this.inSingleTabWindow) {
+       this._state.applyLauncherVisibility();
+       this._initDeferred.resolve();
+@@ -1311,6 +1335,7 @@ var SidebarController = {
+    * @returns {Promise}
+    */
+   toggle(commandID = this.lastOpenedId, triggerNode) {
++    this.ensureInitialized();
+     if (
+       CustomizationHandler.isCustomizing() ||
+       CustomizationHandler.isExitingCustomizeMode
+@@ -1399,6 +1424,7 @@ var SidebarController = {
+    * For sidebar.revamp=true only, handle the keyboard or sidebar-button command to toggle the sidebar state
+    */
+   async handleToolbarButtonClick() {
++    this.ensureInitialized();
+     if (this.inSingleTabWindow || this.uninitializing) {
+       return;
+     }
+@@ -1463,7 +1489,7 @@ var SidebarController = {
+    * Update `checked` state and tooltip text of the toolbar button.
+    */
+   updateToolbarButton(toolbarButton = this.toolbarButton) {
+-    if (!toolbarButton || this.inSingleTabWindow) {
++    if (!this._inited || !toolbarButton || this.inSingleTabWindow) {
+       return;
+     }
+     if (!this.sidebarRevampEnabled) {
+@@ -2075,6 +2101,7 @@ var SidebarController = {
+    * @returns {Promise<boolean>}
+    */
+   async show(commandID, triggerNode) {
++    this.ensureInitialized();
+     if (this.inSingleTabWindow) {
+       return false;
+     }
+@@ -2111,6 +2138,7 @@ var SidebarController = {
+    * @returns {Promise<boolean>}
+    */
+   async showInitially(commandID) {
++    this.ensureInitialized();
+     if (this.inSingleTabWindow) {
+       return false;
+     }
