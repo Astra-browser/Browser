@@ -1950,6 +1950,43 @@ recorded below; this list is what is still genuinely unwired.
   been exercised with one page; multi-pane and Work pane relayout remain
   unverified.
 
+### Upstream adoption backlog (D-61–D-63, 2026-11-24)
+
+Owner direction, after the Firefox 154–160 inventory: take only what upstream
+does better, keep Astra's surfaces identical, and prove it with probes that are
+not edited to fit. Vocabulary is in `GLOSSARY.md` (adopt / wrap / suppress /
+gap-fill). Every ticket names its probe and its revert path; a probe edit made to
+accommodate a change is a failed ticket, not a passing one.
+
+| # | Ticket | Scope | Exit | Blocked by |
+|---|---|---|---|---|
+| U-1 | **Inert suppression** | Prove that CSS-hidden native surfaces are not initialised or observing: `#sidebar-container`, `#sidebar-box`, `#sidebar-launcher-splitter`, `#ai-window-box`, `#ai-window-splitter` (`overlay/astra/chrome/shell-chrome.css:15–26`). Record the idle baseline (S1, 614.5 MB private WS) before and after any pref/policy that stops their startup. | A live probe fails if a native surface initialises, and the idle number is recorded with the same method as `PLAN-160-PERF.md` | — |
+| U-2 | **Sidebar persistence and registration** (D-62) | Wrap `Sidebar.sys.mjs` onto upstream sidebar state for restore/registration only. No panel, launcher, splitter, panel switcher or visual change. Restore validates against Astra's model and falls back to the default. | New restart-persistence probe passes; **every existing sidebar probe and component suite passes unchanged** (put-away/card head and address-bar ownership, modes, private bar, resize, utility tray, site shield, multi-window isolation) | U-1 |
+| U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
+| U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | No duplicate Places writer; U-3 evidence quoted in the ticket | U-3 |
+| U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
+| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
+| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
+| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
+| U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
+
+Amended 2026-11-24: this table is priority order, not a dependency graph. Only
+U-2 ← U-1 and U-4 ← U-3 gate; every other row can start immediately, and the
+spec (`kyoiske/astra#14`) is authoritative over the "Blocked by" column here.
+The tickets are filed as `kyoiske/astra#15`–`#23`.
+
+**Out of scope by decision (D-61), do not reopen without a new `D-nn`:**
+
+- `Search.sys.mjs` — the fixed https-only engine table is a privacy stance, not
+  a duplicate of `SearchService`.
+- `Peek.sys.mjs` — Astra's preview cards stay; the native hover preview cannot
+  render with the toolbox suppressed.
+- `Profiles.sys.mjs` — a Gecko profile directory needs a restart; Astra's
+  profile switches in-window. Gap-fill, not a duplicate.
+- Native tab notes — per-URL notes are a different concept from Astra Notes
+  (profile Markdown store); enabling them would create a second notes surface.
+- HTTP-auth, certificate and repicker prompts — stay on the native path.
+
 ### Wire record: Back/Forward history menu (2026-11-10)
 
 - `tabs_history` â†’ `TabHistory.list` and `tabs_history_go` â†’
