@@ -79,6 +79,88 @@ const done = arguments[arguments.length - 1];
   const host = window.__astraHost;
   out.hostKeys = host ? Object.keys(host).sort() : null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Suppressed native surfaces. Captured before anything else runs, so the
+  // rows describe startup, not a later gesture that legitimately initialises
+  // a surface. CSS hiding is not proof: both signals below are live state.
+  out.nativeSurfaces = (() => {
+    const observes = (topic, target) => {
+      try {
+        const enumerator = Services.obs.enumerateObservers(topic);
+        while (enumerator.hasMoreElements()) {
+          let wrapped = null;
+          try {
+            wrapped = enumerator.getNext().wrappedJSObject;
+          } catch (e) {
+            continue;
+          }
+          if (wrapped === target) {
+            return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    };
+    const controller = typeof SidebarController !== "undefined" ? SidebarController : null;
+    const aiWindow = (() => {
+      try {
+        return ChromeUtils.importESModule(
+          "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs"
+        ).AIWindow;
+      } catch (e) {
+        return null;
+      }
+    })();
+    const box = document.getElementById("ai-window-box");
+    return {
+      sidebar: {
+        exists: !!controller,
+        initialized: controller?.initialized === true,
+        state: !!controller?._state,
+        revampComponentsLoaded: controller?.revampComponentsLoaded === true,
+        defined: ["sidebar-main", "sidebar-panel-header"].filter(
+          (name) => !!customElements.get(name)
+        ),
+        observerState: {
+          fullscreen: !!controller?._fullscreenObserver,
+          locales: !!controller?._localesObserverAdded,
+          tabstrip: !!controller?._tabstripOrientationObserverAdded,
+          aiWindow: !!controller?._aiWindowObserverAdded,
+          windowRestored: !!controller?._windowRestoredObserverAdded,
+          density: !!window.gUIDensity?._sidebarStateObserver,
+        },
+        stateFlags: {
+          box: !!controller?._box,
+          openPopups: !!controller?._openPopups,
+        },
+        observes: {
+          locales: !!controller && observes("intl:app-locales-changed", controller),
+          tabstrip: !!controller && observes("tabstrip-orientation-change", controller),
+          aiWindowState: !!controller && observes("ai-window-state-changed", controller),
+          windowRestored: !!controller &&
+            observes("sessionstore-single-window-restored", controller),
+        },
+      },
+      ai: {
+        exists: !!aiWindow,
+        initialized: aiWindow?._initialized === true,
+        windowState: !!aiWindow?._windowStates?.has(window),
+        tabStateManager: !!aiWindow?._aiWindowTabStateManagers?.has(window),
+        browserMounted: !!document.getElementById("ai-window-browser"),
+        stackChildren: box?.querySelector(".ai-window-browser-stack")?.children.length ?? null,
+        widgets: !!aiWindow &&
+          (aiWindow._switcherWidgetCreated === true ||
+            aiWindow._monitorWidgetCreated === true ||
+            aiWindow._groupTabsWidgetCreated === true),
+        aiWindowMenu: !!aiWindow?._aiWindowMenu,
+        rootAiAttributes: ["hide-ai-sidebar", "aiwindow-immersive-view", "aiwindow-first-run"]
+          .filter((name) => document.documentElement.hasAttribute(name)),
+        observes: {
+          tabstrip: !!aiWindow && observes("tabstrip-orientation-change", aiWindow),
+          region: !!aiWindow && observes("browser-region-updated", aiWindow),
+        },
+      },
+    };
+  })();
   const attempt = async (name, fn) => {
     try { out[name] = await fn(); out.steps.push(name + ":ok"); }
     catch (e) { out[name] = { error: String(e && e.message || e) }; out.steps.push(name + ":error"); }
@@ -466,6 +548,45 @@ def main():
                 print(f"screenshot {theme}: {e}", flush=True)
         checks = []
         checks.append(check(results, "app host is reachable", "fatal" not in results, results.get("fatal", "")))
+        surfaces = results.get("nativeSurfaces") or {}
+        sidebar = surfaces.get("sidebar") or {}
+        ai = surfaces.get("ai") or {}
+        checks.append(check(
+            results,
+            "the native sidebar does not initialise at startup",
+            sidebar.get("exists") is True
+            and sidebar.get("initialized") is False
+            and sidebar.get("state") is False
+            and sidebar.get("revampComponentsLoaded") is False
+            and sidebar.get("defined") == []
+            and not any((sidebar.get("stateFlags") or {}).values()),
+            json.dumps(sidebar)[:600]))
+        sidebar_observer_state = sidebar.get("observerState") or {}
+        sidebar_observes = sidebar.get("observes") or {}
+        checks.append(check(
+            results,
+            "the native sidebar registers no observer at startup",
+            not any(sidebar_observer_state.values()) and not any(sidebar_observes.values()),
+            json.dumps({"state": sidebar_observer_state, "observes": sidebar_observes})[:600]))
+        checks.append(check(
+            results,
+            "the native AI surface does not initialise at startup",
+            ai.get("exists") is True
+            and ai.get("initialized") is False
+            and ai.get("windowState") is False
+            and ai.get("tabStateManager") is False
+            and ai.get("browserMounted") is False
+            and ai.get("stackChildren") == 0
+            and ai.get("widgets") is False
+            and ai.get("aiWindowMenu") is False
+            and ai.get("rootAiAttributes") == [],
+            json.dumps(ai)[:600]))
+        ai_observes = ai.get("observes") or {}
+        checks.append(check(
+            results,
+            "the native AI surface registers no observer at startup",
+            not any(ai_observes.values()),
+            json.dumps(ai_observes)))
         checks.append(check(results, "the live route table is reachable", results.get("invokeSeam") is True))
         checks.append(check(results, "split opens natively", results.get("open", {}).get("split") is True,
                             json.dumps(results.get("open"))[:300]))
