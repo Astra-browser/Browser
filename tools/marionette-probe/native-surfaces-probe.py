@@ -152,6 +152,8 @@ const done = arguments[arguments.length - 1];
             aiWindow._monitorWidgetCreated === true ||
             aiWindow._groupTabsWidgetCreated === true),
         aiWindowMenu: !!aiWindow?._aiWindowMenu,
+        chatStoreDefined: !!aiWindow &&
+          !!Object.getOwnPropertyDescriptor(aiWindow, "chatStore"),
         rootAiAttributes: ["hide-ai-sidebar", "aiwindow-immersive-view", "aiwindow-first-run"]
           .filter((name) => document.documentElement.hasAttribute(name)),
         observes: {
@@ -579,6 +581,7 @@ def main():
             and ai.get("stackChildren") == 0
             and ai.get("widgets") is False
             and ai.get("aiWindowMenu") is False
+            and ai.get("chatStoreDefined") is False
             and ai.get("rootAiAttributes") == [],
             json.dumps(ai)[:600]))
         ai_observes = ai.get("observes") or {}
