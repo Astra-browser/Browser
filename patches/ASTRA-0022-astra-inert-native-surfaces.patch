@@ -1,41 +1,35 @@
 Patch-Id: ASTRA-0022
-Title: Suppress the native sidebar and AI surfaces at startup
+Title: Suppress the native sidebar and engine AI entry points
 Tier: P3
-Upstream-Files: browser/components/BrowserComponents.manifest, browser/base/content/browser.js, browser/components/sidebar/browser-sidebar.js, browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
-Intent: The native sidebar and the native Smart Window surface are hidden by Astra CSS but still initialise and do work at every window startup: SidebarController.init/startDelayedLoad are dispatched unconditionally by category, gUIDensity attaches a MutationObserver to #sidebar-container, AIWindow.init registers Places, observer-service, pref and Nimbus listeners even when browser.smartwindow.enabled is false, and AIWindow.updateImmersiveView rewrites window attributes and the monitor button on every location change. Astra draws its own sidebar and ships no AI surface, so this removes the two sidebar startup category entries and initialises SidebarController lazily on first native use (there is no upstream pref that disables it), resolves its initialisation promise there, reattaches gUIDensity's density observer at that point, and makes AIWindow.init and updateImmersiveView return before any observer, widget or attribute work when the existing browser.smartwindow.enabled gate is off. Session restore cannot revive either surface: updateUIState is ignored until a real native use initialises the sidebar, and getUIState records nothing. The capability remains in the engine in both cases; no pref or wire shape is invented.
-Risk: low (suppressed surfaces only; a native command, toolbar button or extension that actually opens the sidebar initialises it on demand, and AIWindow initialises normally when browser.smartwindow.enabled is true at startup; flipping that pref from false to true at runtime does not re-run init until the next window or restart, and the pref is unreachable from an Astra surface per D-54; no Astra surface reads either path)
-Test: tools/marionette-probe/native-surfaces-probe.py startup rows fail if SidebarController or AIWindow initialises or registers an observer (identity-checked on the observer service), plus the existing 42-row live suite; idle baseline before/after by tools/perf/idle-baseline.ps1 (fresh profile, homepage, untouched, 1 sample/s, private WS headline, working set and commit reported separately)
+Upstream-Files: browser/base/content/browser.js, browser/components/BrowserComponents.manifest, browser/components/aiwindow/ui/modules/AIWindow.sys.mjs, browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs, browser/components/genai/GenAI.sys.mjs, browser/components/genai/LinkPreview.sys.mjs, browser/components/sidebar/browser-sidebar.js, toolkit/components/ml/actors/MLEngineParent.sys.mjs, toolkit/components/ml/content/EngineProcess.sys.mjs, toolkit/components/translations/actors/TranslationsParent.sys.mjs
+Intent: The native sidebar is permanently inert on every Astra path: the two sidebar startup category dispatches stay removed; SidebarController.init, show, showInitially, toggle, handleToolbarButtonClick, startDelayedLoad, toggleRevampSidebar, updateToolbarButton and uninit return before any work; promiseInitialized resolves at module load so extension menu registration and awaiting callers do not hang; getUIState returns null, updateUIState ignores, and gUIDensity never attaches its #sidebar-container observer. The engine AI entry points are gated: GenAI.init returns before menus, listeners, pref observers or telemetry; LinkPreview.init returns before pref observers, per-window listeners or Glean; AutoTabGroupingSuggestions.preloadModels returns before the model hub; EngineProcess.createEngine and MLEngineParent.getEngine refuse before an engine or model is acquired; TranslationsParent.actorCreated, onLocationChange and ensurePrefObservers return so the translations actor is never activated or observed. AIWindow keeps the existing browser.smartwindow.enabled gate. Prefs remain at shipping defaults; the gate is behavioural, with no new pref or wire shape.
+Risk: low (suppressed surfaces only; the engine keeps the capability and no Astra surface calls these entry points; direct upstream tests that call them now see the refusal, which is the accepted cost in D-65; AIWindow still initialises normally when browser.smartwindow.enabled is true at startup, and flipping that pref at runtime does not re-run init until the next window or restart)
+Test: tools/marionette-probe/native-surfaces-probe.py startup rows fail if SidebarController or AIWindow initialises or registers an observer (identity-checked on the observer service), plus the existing 42-row live suite; idle baseline before/after by tools/perf/idle-baseline.ps1 (fresh profile, homepage, untouched, 1 sample/s, private WS headline, working set and commit reported separately). This amendment is patch-only: no build or probe was run, so those rows remain the gate.
 Verified-On: 160.0.1
-Removal-Plan: drop when upstream stops dispatching SidebarController.init and AIWindow.init unconditionally, or when Astra's #16/#17 wrap owns startup registration and the AI surface is reinstated
+Removal-Plan: drop when Astra's own sidebar never touches the native controller and an Astra AI surface needs an engine path; restoring the removed dispatches and guards reverts the suppression
 ---
 diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
-index 7f605e959f..96c3e0995a 100644
+index 7f605e959f..392466bd65 100644
 --- a/browser/base/content/browser.js
 +++ b/browser/base/content/browser.js
-@@ -3253,13 +3253,20 @@ var gUIDensity = {
-     // attributes are set on #sidebar-container (the parent of the
-     // <sidebar-main> element) by SidebarState.
-     let sidebarContainer = document.getElementById("sidebar-container");
+@@ -3246,20 +3246,6 @@ var gUIDensity = {
+ 
+     this._sidebarShownHandler = () => this.update();
+     window.addEventListener("SidebarShown", this._sidebarShownHandler);
+-
+-    // Re-evaluate auto-compact when the sidebar.revamp launcher opens,
+-    // closes, or toggles between collapsed and expanded, since the
+-    // collapsed launcher width feeds into the auto-compact ratio. Both
+-    // attributes are set on #sidebar-container (the parent of the
+-    // <sidebar-main> element) by SidebarState.
+-    let sidebarContainer = document.getElementById("sidebar-container");
 -    if (sidebarContainer) {
 -      this._sidebarStateObserver = new MutationObserver(() => this.update());
 -      this._sidebarStateObserver.observe(sidebarContainer, {
 -        attributes: true,
 -        attributeFilter: ["hidden", "sidebar-launcher-expanded"],
 -      });
-+    if (sidebarContainer && SidebarController.initialized) {
-+      this.attachSidebarObserver(sidebarContainer);
-+    }
-+  },
-+
-+  attachSidebarObserver(sidebarContainer = document.getElementById("sidebar-container")) {
-+    if (this._sidebarStateObserver || !sidebarContainer) {
-+      return;
-     }
-+    this._sidebarStateObserver = new MutationObserver(() => this.update());
-+    this._sidebarStateObserver.observe(sidebarContainer, {
-+      attributes: true,
-+      attributeFilter: ["hidden", "sidebar-launcher-expanded"],
-+    });
+-    }
    },
  
    uninit() {
@@ -84,117 +78,307 @@ index 8d26fa51e2..09b2e22d45 100644
      const root = win.document.getElementById("main-window");
  
      if (!currentURI) {
+diff --git a/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs b/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs
+index 2cfa42e397..378e01961f 100644
+--- a/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs
++++ b/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs
+@@ -29,6 +29,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
+ // smart-window-tab-topic Remote Settings inference-options record.
+ const SW_TOPIC_FEATURE_ID = "smart-window-tab-topic";
+ const SW_TOPIC_ENGINE_ID = "smart-window-tab-topic-engine";
++// The auto-grouping preload is not an Astra surface (D-65).
++const AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED = true;
+ 
+ XPCOMUtils.defineLazyServiceGetter(
+   lazy,
+@@ -259,7 +261,11 @@ export const AutoTabGroupingSuggestions = {
+    * @returns {Promise<void>}
+    */
+   preloadModels() {
+-    if (!lazy.preloadEnabled || !this.isAvailable) {
++    if (
++      AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED ||
++      !lazy.preloadEnabled ||
++      !this.isAvailable
++    ) {
+       return Promise.resolve();
+     }
+     if (!this._preloadPromise) {
+diff --git a/browser/components/genai/GenAI.sys.mjs b/browser/components/genai/GenAI.sys.mjs
+index 9b2c6fc16e..65e0ecd769 100644
+--- a/browser/components/genai/GenAI.sys.mjs
++++ b/browser/components/genai/GenAI.sys.mjs
+@@ -38,6 +38,8 @@ const PREF_CHAT_ENABLED = "browser.ml.chat.enabled";
+ const PREF_CHAT_PAGE = "browser.ml.chat.page";
+ const PREF_CHAT_PROVIDER = "browser.ml.chat.provider";
+ const PREF_AI_CONTROL_SIDEBAR_CHATBOT = "browser.ai.control.sidebarChatbot";
++// No GenAI entry point is an Astra surface (D-65).
++const GENAI_SUPPRESSED = true;
+ 
+ XPCOMUtils.defineLazyPreferenceGetter(
+   lazy,
+@@ -357,6 +359,9 @@ export const GenAI = {
+    * Handle startup tasks like telemetry, adding listeners.
+    */
+   init() {
++    if (GENAI_SUPPRESSED) {
++      return;
++    }
+     // Allow other callers to init even though we now automatically init
+     if (this._initialized) {
+       return;
+diff --git a/browser/components/genai/LinkPreview.sys.mjs b/browser/components/genai/LinkPreview.sys.mjs
+index deaead5da0..315073a862 100644
+--- a/browser/components/genai/LinkPreview.sys.mjs
++++ b/browser/components/genai/LinkPreview.sys.mjs
+@@ -22,6 +22,9 @@ export const LABS_STATE = Object.freeze({
+   ROLLOUT_ENDED: 2,
+ });
+ 
++// No Link Preview entry point is an Astra surface (D-65).
++const LINK_PREVIEW_SUPPRESSED = true;
++
+ ChromeUtils.defineLazyGetter(lazy, "canUseLlamaCpp", () =>
+   Cc["@mozilla.org/ml-utils;1"].getService(Ci.nsIMLUtils).canUseLlamaCpp()
+ );
+@@ -486,6 +489,9 @@ export const LinkPreview = {
+    * @param {Window} win - The window context used to add event listeners.
+    */
+   init(win) {
++    if (LINK_PREVIEW_SUPPRESSED) {
++      return;
++    }
+     // Access getters for side effects of observing pref changes
+     lazy.collapsed;
+     lazy.enabled;
 diff --git a/browser/components/sidebar/browser-sidebar.js b/browser/components/sidebar/browser-sidebar.js
-index b6297ea4ea..4f7fff5de3 100644
+index b6297ea4ea..cd00634137 100644
 --- a/browser/components/sidebar/browser-sidebar.js
 +++ b/browser/components/sidebar/browser-sidebar.js
-@@ -497,7 +497,23 @@ var SidebarController = {
-     ));
+@@ -24,6 +24,8 @@ const toolsNameMap = {
+ };
+ const EXPAND_ON_HOVER_DEBOUNCE_TIMEOUT_MS = 1000;
+ const LAUNCHER_SPLITTER_WIDTH = 4;
++// The native sidebar is not an Astra surface; no entry point may run it (D-65).
++const NATIVE_SIDEBAR_SUPPRESSED = true;
+ 
+ var SidebarController = {
+   makeSidebar({ elementId, ...rest }, commandID) {
+@@ -60,7 +62,7 @@ var SidebarController = {
+     let switcherMenuitem;
+     sidebar._updateMenus = () => {
+       // The pref observer outlives the window.
+-      if (this.uninitializing) {
++      if (this.uninitializing || !this._state) {
+         return;
+       }
+       const { visible } = sidebar;
+@@ -498,6 +500,9 @@ var SidebarController = {
    },
  
-+  /**
-+   * Initialise the native sidebar on demand: nothing initialises it at
-+   * startup while the surface is suppressed.
-+   */
-+  ensureInitialized() {
-+    if (!this._inited && !this.uninitializing) {
-+      this.init();
-+      // Nothing was initialised at startup, so there is no delayed session
-+      // load still to come. Resolve the promise menu registration waits on.
-+      this._initDeferred.resolve();
-+    }
-+  },
-+
    init() {
-+    if (this._inited) {
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
 +      return;
 +    }
      // Initialize global state manager.
      this.SidebarManager;
  
-@@ -669,6 +685,7 @@ var SidebarController = {
-       Services.obs.addObserver(this, "sessionstore-single-window-restored");
-       this._windowRestoredObserverAdded = true;
-     }
-+    window.gUIDensity?.attachSidebarObserver();
+@@ -672,6 +677,9 @@ var SidebarController = {
    },
  
    uninit() {
-@@ -789,7 +806,7 @@ var SidebarController = {
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
++      return;
++    }
+     // Set a flag to allow us to ignore pref changes while the host document is being unloaded.
+     this._uninitializing = true;
+     if (this._fullscreenObserver) {
+@@ -789,7 +797,7 @@ var SidebarController = {
    },
  
    getUIState() {
 -    if (this.inSingleTabWindow) {
-+    if (!this._inited || this.inSingleTabWindow) {
++    if (NATIVE_SIDEBAR_SUPPRESSED || this.inSingleTabWindow) {
        return null;
      }
      return this._state.getProperties();
-@@ -802,6 +819,9 @@ var SidebarController = {
+@@ -802,6 +810,9 @@ var SidebarController = {
     * @param {SidebarStateProps} state
     */
    async updateUIState(state = {}) {
-+    if (!this._inited) {
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
 +      return;
 +    }
      const isValidSidebar = !state.command || this.sidebars.has(state.command);
      if (!isValidSidebar) {
        state.command = "";
-@@ -1057,6 +1077,9 @@ var SidebarController = {
+@@ -1057,6 +1068,9 @@ var SidebarController = {
     * Show/hide new sidebar based on sidebar.revamp pref
     */
    async toggleRevampSidebar(newValue) {
-+    if (!this._inited) {
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
 +      return;
 +    }
      SidebarController._state.revampEnabled = newValue;
      await this.promiseInitialized;
      let wasOpen = this.isOpen;
-@@ -1138,6 +1161,7 @@ var SidebarController = {
+@@ -1138,6 +1152,9 @@ var SidebarController = {
     * If loading a sidebar was delayed on startup, start the load now.
     */
    async startDelayedLoad() {
-+    this.ensureInitialized();
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
++      return;
++    }
      if (this.inSingleTabWindow) {
        this._state.applyLauncherVisibility();
        this._initDeferred.resolve();
-@@ -1311,6 +1335,7 @@ var SidebarController = {
+@@ -1311,6 +1328,9 @@ var SidebarController = {
     * @returns {Promise}
     */
    toggle(commandID = this.lastOpenedId, triggerNode) {
-+    this.ensureInitialized();
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
++      return Promise.resolve();
++    }
      if (
        CustomizationHandler.isCustomizing() ||
        CustomizationHandler.isExitingCustomizeMode
-@@ -1399,6 +1424,7 @@ var SidebarController = {
+@@ -1399,6 +1419,9 @@ var SidebarController = {
     * For sidebar.revamp=true only, handle the keyboard or sidebar-button command to toggle the sidebar state
     */
    async handleToolbarButtonClick() {
-+    this.ensureInitialized();
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
++      return;
++    }
      if (this.inSingleTabWindow || this.uninitializing) {
        return;
      }
-@@ -1463,7 +1489,7 @@ var SidebarController = {
+@@ -1463,7 +1486,11 @@ var SidebarController = {
     * Update `checked` state and tooltip text of the toolbar button.
     */
    updateToolbarButton(toolbarButton = this.toolbarButton) {
 -    if (!toolbarButton || this.inSingleTabWindow) {
-+    if (!this._inited || !toolbarButton || this.inSingleTabWindow) {
++    if (
++      NATIVE_SIDEBAR_SUPPRESSED ||
++      !toolbarButton ||
++      this.inSingleTabWindow
++    ) {
        return;
      }
      if (!this.sidebarRevampEnabled) {
-@@ -2075,6 +2101,7 @@ var SidebarController = {
+@@ -2075,6 +2102,9 @@ var SidebarController = {
     * @returns {Promise<boolean>}
     */
    async show(commandID, triggerNode) {
-+    this.ensureInitialized();
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
++      return false;
++    }
      if (this.inSingleTabWindow) {
        return false;
      }
-@@ -2111,6 +2138,7 @@ var SidebarController = {
+@@ -2111,6 +2141,9 @@ var SidebarController = {
     * @returns {Promise<boolean>}
     */
    async showInitially(commandID) {
-+    this.ensureInitialized();
++    if (NATIVE_SIDEBAR_SUPPRESSED) {
++      return false;
++    }
      if (this.inSingleTabWindow) {
        return false;
      }
+@@ -2927,3 +2960,6 @@ XPCOMUtils.defineLazyPreferenceGetter(
+     }
+   }
+ );
++
++// Nothing initialises the native sidebar; resolve the promise callers await.
++SidebarController._initDeferred.resolve();
+diff --git a/toolkit/components/ml/actors/MLEngineParent.sys.mjs b/toolkit/components/ml/actors/MLEngineParent.sys.mjs
+index 8348ac429c..11951b161d 100644
+--- a/toolkit/components/ml/actors/MLEngineParent.sys.mjs
++++ b/toolkit/components/ml/actors/MLEngineParent.sys.mjs
+@@ -48,6 +48,8 @@ const lazy = XPCOMUtils.declareLazy({
+ 
+ const ONE_GiB = 1024 * 1024 * 1024;
+ const RS_RUNTIME_COLLECTION = "ml-onnx-runtime";
++// No ML model may be downloaded or loaded while Astra runs (D-65).
++const ML_ENGINE_SUPPRESSED = true;
+ 
+ // Vendored llama.cpp revision, mirrored from third_party/llama.cpp/moz.yaml.
+ // Update alongside a vendor bump so engine_run telemetry reflects the
+@@ -249,6 +251,9 @@ export class MLEngineParent extends JSProcessActorParent {
+    * @returns {Promise<MLEngine<FeatureId>>}
+    */
+   async getEngine({ pipelineOptions, notificationsCallback, abortSignal }) {
++    if (ML_ENGINE_SUPPRESSED) {
++      throw new Error("ML engines are not available in Astra.");
++    }
+     if (
+       lazy.CHECK_FOR_MEMORY &&
+       lazy.mlUtils.totalPhysicalMemory < lazy.MINIMUM_PHYSICAL_MEMORY * ONE_GiB
+diff --git a/toolkit/components/ml/content/EngineProcess.sys.mjs b/toolkit/components/ml/content/EngineProcess.sys.mjs
+index 6124d43af2..78ab3450c3 100644
+--- a/toolkit/components/ml/content/EngineProcess.sys.mjs
++++ b/toolkit/components/ml/content/EngineProcess.sys.mjs
+@@ -28,6 +28,9 @@ ChromeUtils.defineESModuleGetters(
+  */
+ export const DEFAULT_ENGINE_ID = "default-engine";
+ 
++// No ML engine may be acquired while Astra runs (D-65).
++const ML_ENGINE_SUPPRESSED = true;
++
+ /**
+  * Supported backends.
+  */
+@@ -1400,6 +1403,9 @@ export async function createEngine(
+   notificationsCallback = null,
+   abortSignal
+ ) {
++  if (ML_ENGINE_SUPPRESSED) {
++    throw new Error("ML engines are not available in Astra.");
++  }
+   try {
+     const pipelineOptions = new PipelineOptions(options);
+     if (lazy.TextGenerationEngine.shouldRoute(pipelineOptions)) {
+diff --git a/toolkit/components/translations/actors/TranslationsParent.sys.mjs b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
+index 85f45c2b2a..961940c7c1 100644
+--- a/toolkit/components/translations/actors/TranslationsParent.sys.mjs
++++ b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
+@@ -20,6 +20,8 @@
+ const PIVOT_LANGUAGE = "en";
+ 
+ const TRANSLATIONS_PERMISSION = "translations";
++// The translations actor is not an Astra surface (D-65).
++const TRANSLATIONS_SUPPRESSED = true;
+ 
+ const ACCEPT_LANGUAGES_PREF = "intl.accept_languages";
+ const ALWAYS_TRANSLATE_LANGS_PREF =
+@@ -1357,6 +1359,9 @@ export class TranslationsParent extends JSWindowActorParent {
+   }
+ 
+   actorCreated() {
++    if (TRANSLATIONS_SUPPRESSED) {
++      return;
++    }
+     const browser = this.browsingContext?.top?.embedderElement;
+     if (!browser) {
+       lazy.console.warn("Actor created for invalid browser element");
+@@ -2459,6 +2464,9 @@ export class TranslationsParent extends JSWindowActorParent {
+    * Does nothing on subsequent calls.
+    */
+   static ensurePrefObservers() {
++    if (TRANSLATIONS_SUPPRESSED) {
++      return;
++    }
+     if (TranslationsParent.#observingPrefs) {
+       // We have already initialized the observers.
+       return;
+@@ -4696,6 +4704,9 @@ export class TranslationsParent extends JSWindowActorParent {
+    * changes in the currently selected browser, not for background tabs.
+    */
+   static onLocationChange(_window, _locationURI, webProgress, _flags) {
++    if (TRANSLATIONS_SUPPRESSED) {
++      return;
++    }
+     if (!TranslationsParent.AIFeature.isEnabled) {
+       // The pref isn't enabled, so don't attempt to get the actor.
+       return;
