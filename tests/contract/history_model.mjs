@@ -289,6 +289,36 @@ for (const kind of ["history", "menu", "list", ""]) {
       .every((res) => ERRORS.has(res.error)));
 }
 
+// === Container scope: an empty store stays empty in every container ========
+{
+  for (const container of [0, 1, 7, null]) {
+    const res = await HistoryCall.call({
+      profile: P,
+      container,
+      call: pageCall(),
+    });
+    check(`container ${container} reads the same empty page`, isEmptyPage(res));
+    check(`container ${container} echoes the profile`, res.profile === P);
+  }
+
+  const scopedSearch = await HistoryCall.call({
+    profile: P,
+    container: 3,
+    call: pageCall({ query: "astra", range: "day" }),
+  });
+  check("a scoped search invents no visit", isEmptyPage(scopedSearch));
+
+  for (const container of [-1, 1.5, "1", true, [1]]) {
+    const res = await HistoryCall.call({
+      profile: P,
+      container,
+      call: pageCall(),
+    });
+    check(`container ${JSON.stringify(container)} is invalid`,
+      isRefusal(res, "invalid") && res.profile === P);
+  }
+}
+
 // === The module never throws ===============================================
 {
   let threw = false;
