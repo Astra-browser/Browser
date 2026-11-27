@@ -18,9 +18,17 @@ type Raw = {
   media?: Record<string, { digest: string; mime: string }>;
 };
 
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: Record<string, unknown>;
+    harness?: unknown;
+  }
+  var __harnessMedia: unknown;
+}
+
 const frames = new Map<string, string>();
 const pictures = new Map<string, string>();
-(globalThis as { __harnessMedia?: unknown }).__harnessMedia = { frames, pictures };
+__harnessMedia = { frames, pictures };
 
 const works = new Map<string, WorkEnvironmentSnapshot>();
 const objectives = new Map<string, WorkRuntimeProjection>();
@@ -172,7 +180,7 @@ async function invoke(cmd: string, args: Record<string, never>): Promise<unknown
       throw new Error(`unmocked ${cmd}`);
   }
 }
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+window.__TAURI_INTERNALS__ = {
   invoke,
   transformCallback(callback: (value: unknown) => void) {
     const id = ++callbackId;
@@ -319,6 +327,19 @@ async function build(names: string[], allDay: string[], mark: number | null): Pr
 
 const fixObservers = new URLSearchParams(location.search).has("fixro");
 const watched = new Set<{ targets?: Element[]; disconnect(): void }>();
+
+type ObserverStatic = new (...args: unknown[]) => {
+  observe(...a: unknown[]): void;
+  disconnect(): void;
+};
+
+/** The page's own observer constructor, narrowed from the global object. */
+function nativeObserver(name: string): ObserverStatic {
+  const ctor: unknown = Reflect.get(window, name);
+  if (typeof ctor !== "function") throw new Error(`${name} is unavailable`);
+  return ctor as ObserverStatic;
+}
+
 function sweepObservers() {
   for (const observer of watched)
     if (observer.targets?.every((target) => !target.isConnected)) {
@@ -358,13 +379,11 @@ const attached = new Map<string, number>();
     return remove.call(this, type, listener, options);
   };
   for (const Observer of ["ResizeObserver", "IntersectionObserver", "MutationObserver"] as const) {
-    const Native = window[Observer] as unknown as new (...args: unknown[]) => {
-      observe(...a: unknown[]): void;
-      disconnect(): void;
-    };
-    (window as unknown as Record<string, unknown>)[Observer] = class extends Native {
+    const Native = nativeObserver(Observer);
+    const Wrapped = class extends Native {
       #on = false;
       #site: string;
+      targets?: Element[];
       constructor(...args: unknown[]) {
         super(...args);
         const frames = (new Error().stack ?? "")
@@ -377,10 +396,8 @@ const attached = new Map<string, number>();
         this.#on = true;
         if (fixObservers && Observer === "ResizeObserver") {
           watched.add(this);
-          (this as unknown as { targets?: Element[] }).targets = [
-            ...((this as unknown as { targets?: Element[] }).targets ?? []),
-            a[0] as Element,
-          ];
+          const target = a[0];
+          if (target instanceof Element) this.targets = [...(this.targets ?? []), target];
         }
         super.observe(...a);
       }
@@ -390,6 +407,7 @@ const attached = new Map<string, number>();
         super.disconnect();
       }
     };
+    Object.defineProperty(window, Observer, { configurable: true, value: Wrapped });
   }
 }
 /** Every element the page made, weakly: after a collection, those still alive and detached are retained. */
@@ -601,7 +619,7 @@ const harness = {
       import("$domain/work-environment"),
       import("$features/work/components/WorkEnvironmentWorkspace.svelte"),
     ]);
-    session = new WorkEnvironmentSession(PROFILE, SPACE) as unknown as typeof session;
+    session = new WorkEnvironmentSession(PROFILE, SPACE);
     const target = document.getElementById("root")!;
     screen = mount(Workspace, {
       target,
@@ -667,4 +685,4 @@ const harness = {
     screen = null;
   },
 };
-(window as unknown as { harness: typeof harness }).harness = harness;
+window.harness = harness;

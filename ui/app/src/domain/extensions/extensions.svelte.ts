@@ -24,7 +24,7 @@ const shortcutModel = new ExtensionActionShortcutProjectionModel();
 let state = $state.raw<ExtensionActionsView>(model.actions);
 let shortcutState = $state.raw<ExtensionActionShortcutView | null>(shortcutModel.view);
 type VisibleFailure = Omit<ExtensionActionFailedView, "projection_revision"> & {
-  projectionRevision?: string;
+  projectionRevision?: string | undefined;
 };
 let failure = $state.raw<VisibleFailure | null>(null);
 const invoking = new SvelteSet<string>();

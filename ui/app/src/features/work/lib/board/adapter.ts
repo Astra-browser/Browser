@@ -392,7 +392,7 @@ function fold(blocks: Block[]) {
     });
     if (!holder) continue;
     if (holder.kind === "gallery") {
-      holder.title = comparison.title;
+      holder.title = comparison.title ?? holder.title ?? "";
       holder.compare = content;
       if (comparison.sources) holder.sources = comparison.sources;
     }
@@ -440,7 +440,7 @@ function group(blocks: Block[]) {
     // The same rows twice are one block: the chart, its table as its exact values.
     if (labels.size > 0 && shared(match).length * 2 >= labels.size) {
       chart.values = { columns: match.columns, rows: match.rows };
-      chart.title ??= match.title;
+      chart.title = chart.title ?? match.title ?? "";
       blocks.splice(blocks.indexOf(match), 1);
       continue;
     }

@@ -9,8 +9,16 @@ const KINDS = CODE_KINDS;
 type Registry = { highlights: Map<string, Highlight> };
 
 function registry(): Registry | null {
-  const css = globalThis.CSS as unknown as Partial<Registry> | undefined;
-  return css?.highlights && typeof Highlight === "function" ? (css as Registry) : null;
+  const css: unknown = globalThis.CSS;
+  if (
+    typeof css !== "object" ||
+    css === null ||
+    !("highlights" in css) ||
+    !(css.highlights instanceof Map) ||
+    typeof Highlight !== "function"
+  )
+    return null;
+  return { highlights: css.highlights };
 }
 
 /** One highlight per kind, shared by every editor on the page. */

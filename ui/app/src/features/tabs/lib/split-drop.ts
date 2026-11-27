@@ -3,6 +3,17 @@
  * each other". The top and bottom quarters stay placement zones, so grabbing a
  * row to reorder it never starts a split by accident.
  */
+/** The row shape a drop reads: its dataset and box, nothing else. */
+type SplitDropRow = {
+  dataset: DOMStringMap;
+  getBoundingClientRect(): DOMRect;
+};
+
+/** The element under the pointer, narrowed to what a drop needs. */
+export type SplitDropCandidate = {
+  closest(selector: string): SplitDropRow | null;
+};
+
 export function splitDropTarget({
   dragged,
   over,
@@ -12,14 +23,14 @@ export function splitDropTarget({
   canJoin,
 }: {
   dragged: string;
-  over: Element | null;
+  over: SplitDropCandidate | null;
   x: number;
   y: number;
   enabled: boolean;
   canJoin: (target: string) => boolean;
 }): string | null {
   if (!enabled || !dragged) return null;
-  const row = over?.closest<HTMLElement>("[data-astra-tab-id]");
+  const row = over?.closest("[data-astra-tab-id]");
   const target = row?.dataset.astraTabId ?? "";
   if (!row || !target || target === dragged) return null;
   const rect = row.getBoundingClientRect();

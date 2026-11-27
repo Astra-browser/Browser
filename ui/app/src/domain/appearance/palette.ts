@@ -5,7 +5,7 @@ export type Mode = "light" | "dark";
 /** A theme's seeds as stored in `ui.theme-custom`. Mirrors
  *  `astra_core::theme`, which validates every write. Contrast is its own
  *  setting, `ui.theme-contrast`, and travels with a theme only when shared. */
-export type ThemeSpec = { light: Seeds; dark: Seeds; from?: string };
+export type ThemeSpec = { light: Seeds; dark: Seeds; from?: string | undefined };
 export type SharedTheme = { spec: ThemeSpec; contrast: number };
 export type Preset = {
   id: string;

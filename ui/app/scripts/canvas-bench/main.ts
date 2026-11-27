@@ -16,6 +16,13 @@ import {
   type ScaleMix,
 } from "../../src/features/work/tests/scale-fixtures";
 
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: Record<string, unknown>;
+    bench?: unknown;
+  }
+}
+
 const counter = wakeupCounter();
 const pictures = new Map<string, string>();
 (globalThis as { __benchPictures?: Map<string, string> }).__benchPictures = pictures;
@@ -25,7 +32,7 @@ const answers: Record<string, unknown> = {
   favicon_probe: true,
   work_release_memory: true,
 };
-(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+window.__TAURI_INTERNALS__ = {
   invoke: async (command: string) => {
     if (command === "plugin:event|listen") return ++callbackId;
     if (command in answers) return answers[command];
@@ -156,4 +163,4 @@ const bench = {
     screen = null;
   },
 };
-(window as unknown as { bench: typeof bench }).bench = bench;
+window.bench = bench;

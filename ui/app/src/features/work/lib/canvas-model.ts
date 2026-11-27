@@ -577,16 +577,18 @@ export function reconcileNodes(
           ...(relocated ? { position: { ...kept! } } : {}),
         };
       const absolute = absolutePosition(node, previous);
-      return {
+      const next = {
         ...node,
         ...size,
         data: item,
         ariaLabel: `${item.title}. ${item.status}`,
-        parentId: parent ? parentId : undefined,
         position: parent
           ? { x: absolute.x - parent.position.x, y: absolute.y - parent.position.y }
           : absolute,
       };
+      if (parent && parentId) next.parentId = parentId;
+      else delete next.parentId;
+      return next;
     }
     const restored = Object.hasOwn(positions, item.id) ? positions[item.id] : undefined;
     const absolute = validPosition(restored) ? { ...restored! } : nextPosition(index);
@@ -625,7 +627,7 @@ export function reconcileNodes(
       id: item.id,
       type: "work",
       position,
-      ...(parent ? { parentId } : {}),
+      ...(parent && parentId ? { parentId } : {}),
       // A run's nodes glide when the run makes room.
       ...(item.type === "block" ||
       item.type === "part" ||

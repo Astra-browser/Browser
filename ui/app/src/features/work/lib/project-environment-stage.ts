@@ -115,7 +115,7 @@ export type PageGroup = {
   id: string;
   url: string;
   steps: Step[];
-  page?: WorkPageV1;
+  page?: WorkPageV1 | undefined;
   /** An open tab the person let the request see; it stands as a page until one is read. */
   tab?: WorkContextTabV1;
 };
