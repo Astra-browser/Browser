@@ -48,7 +48,7 @@ export function wakeupCounter() {
       timer(...args);
     };
   }
-  const raf = window.requestAnimationFrame.bind(window);
+  const raf = window.requestAnimationFrame;
   const timeout = window.setTimeout;
   const interval = window.setInterval;
   let counting = false;
@@ -57,13 +57,11 @@ export function wakeupCounter() {
   let timers = 0;
   Object.assign(window, {
     requestAnimationFrame: (callback: FrameRequestCallback) =>
-      raf(counted("frame", site(), callback)),
-    setTimeout: (callback: TimerHandler, delay?: number, ...rest: unknown[]) => {
-      Reflect.apply(timeout, window, [counted("timer", site(), callback), delay, ...rest]);
-    },
-    setInterval: (callback: TimerHandler, delay?: number, ...rest: unknown[]) => {
-      Reflect.apply(interval, window, [counted("timer", site(), callback), delay, ...rest]);
-    },
+      raf.call(window, counted("frame", site(), callback)),
+    setTimeout: (callback: TimerHandler, delay?: number, ...rest: unknown[]) =>
+      Reflect.apply(timeout, window, [counted("timer", site(), callback), delay, ...rest]),
+    setInterval: (callback: TimerHandler, delay?: number, ...rest: unknown[]) =>
+      Reflect.apply(interval, window, [counted("timer", site(), callback), delay, ...rest]),
   });
   return {
     async rest(ms = 2000): Promise<Wakeups> {

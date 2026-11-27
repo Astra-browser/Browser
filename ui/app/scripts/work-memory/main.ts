@@ -28,7 +28,7 @@ declare global {
 
 const frames = new Map<string, string>();
 const pictures = new Map<string, string>();
-__harnessMedia = { frames, pictures };
+globalThis.__harnessMedia = { frames, pictures };
 
 const works = new Map<string, WorkEnvironmentSnapshot>();
 const objectives = new Map<string, WorkRuntimeProjection>();
@@ -326,7 +326,7 @@ async function build(names: string[], allDay: string[], mark: number | null): Pr
 }
 
 const fixObservers = new URLSearchParams(location.search).has("fixro");
-const watched = new Set<{ targets?: Element[]; disconnect(): void }>();
+const watched = new Set<{ targets?: { isConnected: boolean }[]; disconnect(): void }>();
 
 type ObserverStatic = new (...args: unknown[]) => {
   observe(...a: unknown[]): void;
@@ -383,7 +383,7 @@ const attached = new Map<string, number>();
     const Wrapped = class extends Native {
       #on = false;
       #site: string;
-      targets?: Element[];
+      targets?: { isConnected: boolean }[];
       constructor(...args: unknown[]) {
         super(...args);
         const frames = (new Error().stack ?? "")
@@ -397,7 +397,14 @@ const attached = new Map<string, number>();
         if (fixObservers && Observer === "ResizeObserver") {
           watched.add(this);
           const target = a[0];
-          if (target instanceof Element) this.targets = [...(this.targets ?? []), target];
+          if (
+            typeof target === "object" &&
+            target !== null &&
+            "isConnected" in target &&
+            typeof target.isConnected === "boolean"
+          ) {
+            this.targets = [...(this.targets ?? []), target];
+          }
         }
         super.observe(...a);
       }
@@ -407,7 +414,7 @@ const attached = new Map<string, number>();
         super.disconnect();
       }
     };
-    Object.defineProperty(window, Observer, { configurable: true, value: Wrapped });
+    Reflect.set(window, Observer, Wrapped);
   }
 }
 /** Every element the page made, weakly: after a collection, those still alive and detached are retained. */

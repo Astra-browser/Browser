@@ -73,14 +73,8 @@ export function windowAction(action: WindowAction): void {
   try {
     const win = getCurrentWindow();
     const fn =
-      action === "maximize"
-        ? win.toggleMaximize
-        : action === "minimize"
-          ? win.minimize
-          : action === "restore"
-            ? win.unminimize
-            : win.close;
-    void fn.call(win).catch(() => {});
+      action === "maximize" ? win.toggleMaximize : action === "minimize" ? win.minimize : undefined;
+    if (fn) void fn.call(win).catch(() => {});
   } catch {
     // No window to act on.
   }

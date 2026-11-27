@@ -42,16 +42,27 @@ function isSurfaceView(value: unknown): value is Component<Record<string, unknow
   return typeof value === "function";
 }
 
+/** One narrowed loader per registry loader, so LazyView's loader-keyed cache
+ *  keeps working across mounts. */
+const narrowed = new WeakMap<
+  SurfaceLoader,
+  () => Promise<{ default: Component<Record<string, unknown>> }>
+>();
+
 /** Narrows a registry loader to a component the stage can mount with props. */
 export function surfaceView(loader: SurfaceLoader): () => Promise<{
   default: Component<Record<string, unknown>>;
 }> {
-  return async () => {
+  const known = narrowed.get(loader);
+  if (known) return known;
+  const view = async () => {
     const module = await loader();
     if (!isSurfaceView(module.default))
       throw new Error("surface loader did not return a component");
     return { default: module.default };
   };
+  narrowed.set(loader, view);
+  return view;
 }
 
 export interface SurfaceRow {

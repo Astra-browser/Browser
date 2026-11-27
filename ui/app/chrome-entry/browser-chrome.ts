@@ -57,7 +57,7 @@ function inPrivateWindow(): boolean {
     // A parent that refuses the read keeps the marker check below.
   }
   try {
-    const pbu = ChromeUtils?.importESModule(
+    const pbu = globalThis.ChromeUtils?.importESModule(
       "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
     )?.PrivateBrowsingUtils;
     return pbu?.isWindowPrivate(window.parent ?? window) === true;
@@ -71,7 +71,7 @@ function announce(bridge: Bridge): void {
   try {
     // In-tree mount (P3-T23): the shell installs `__ASTRA_READY__` before it
     // imports this module. Same document, same principal — no relay.
-    const hook = __ASTRA_READY__;
+    const hook = globalThis.__ASTRA_READY__;
     if (typeof hook === "function") {
       hook(bridge.mode);
       return;

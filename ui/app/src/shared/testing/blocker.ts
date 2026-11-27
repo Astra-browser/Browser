@@ -37,6 +37,7 @@ export function blockerStatusFixture(
     config_revision: null,
     desired_enabled: true,
     applied_enabled: true,
+    can_enable: true,
     desired_generation: "1",
     retained_generation: "1",
     failure: null,
