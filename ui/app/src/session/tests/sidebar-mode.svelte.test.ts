@@ -39,6 +39,12 @@ const {
   toggleMode,
 } = await import("../sidebar-mode.svelte");
 
+const last = (): [number, boolean] | undefined => {
+  const call = native.width.mock.calls.at(-1);
+  if (!call) return undefined;
+  return [Number(call[0]), Boolean(call[1])];
+};
+
 describe("resolveDragWidth", () => {
   it("puts the column away below the threshold", () => {
     for (const value of [0, 1, COMPACT_WIDTH, SNAP_THRESHOLD - 1]) {
@@ -71,7 +77,6 @@ describe("resolveDragWidth", () => {
 });
 
 describe("which width changes the page travels with", () => {
-  const last = () => native.width.mock.calls.at(-1)?.slice(0, 2) as unknown as [number, boolean];
   const total = (column: number) => column;
 
   const hidden = () => native.hidden.mock.calls.at(-1)?.[0];
@@ -83,7 +88,7 @@ describe("which width changes the page travels with", () => {
     expect(last()).toEqual([total(width), true]);
     expect(hidden()).toBe(true);
     toggleMode();
-    expect(last()[1]).toBe(true);
+    expect(last()?.[1]).toBe(true);
     expect(hidden()).toBe(false);
 
     applyDragWidth(300);
@@ -96,7 +101,7 @@ describe("which width changes the page travels with", () => {
     expect(last()).toEqual([total(310), true]);
     expect(hidden()).toBe(true);
     applyDragWidth(SNAP_THRESHOLD + 40);
-    expect(last()[1]).toBe(true);
+    expect(last()?.[1]).toBe(true);
     expect(hidden()).toBe(false);
   });
 
@@ -133,9 +138,9 @@ describe("which width changes the page travels with", () => {
 
   it("slides when a tool opens beside the rail and when it closes", () => {
     setPanelExtent(336);
-    expect(last()[1]).toBe(true);
+    expect(last()?.[1]).toBe(true);
     setPanelExtent(0);
-    expect(last()[1]).toBe(true);
+    expect(last()?.[1]).toBe(true);
   });
 
   it("follows the pointer live and only settles the shape on release", () => {
@@ -226,7 +231,7 @@ describe("which width changes the page travels with", () => {
     finishSidebarResize(300);
     expect(native.width.mock.calls.length).toBe(before + 3);
     expect(sidebarMode()).toBe("hidden");
-    expect(last()[1]).toBe(true);
+    expect(last()?.[1]).toBe(true);
     toggleMode();
   });
 });
@@ -270,9 +275,7 @@ describe("the stored preference catching up with a toggle", () => {
     const other = shape === "hidden" ? "default" : "hidden";
     adoptMode(other);
     expect(sidebarMode()).toBe(other);
-    expect((native.width.mock.calls.at(-1)?.slice(0, 2) as unknown as [number, boolean])[1]).toBe(
-      false,
-    );
+    expect(last()?.[1]).toBe(false);
     vi.useRealTimers();
   });
 });

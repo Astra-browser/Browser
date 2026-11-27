@@ -1,5 +1,8 @@
-import type { WorkEnvironmentSnapshot, WorkRuntimeProjection } from "$shared/ipc/bindings";
-export const projection: WorkRuntimeProjection = {
+import type {
+  WorkEnvironmentSnapshot_Deserialize,
+  WorkRuntimeProjection_Deserialize,
+} from "$shared/ipc/bindings";
+export const projection: WorkRuntimeProjection_Deserialize = {
   version: 1,
   interrupted: [],
   executions: [
@@ -73,7 +76,7 @@ export const projection: WorkRuntimeProjection = {
     plan: null,
   },
 };
-export const snapshot: WorkEnvironmentSnapshot = {
+export const snapshot: WorkEnvironmentSnapshot_Deserialize = {
   version: 1,
   profile: "profile",
   id: "work",
@@ -117,8 +120,8 @@ const TRIP_PLAN = [
 
 /** An architecture-style run: a request and one document, no sources, pages or subjects. */
 export function planScene(): {
-  scene: WorkEnvironmentSnapshot;
-  objectives: Map<string, WorkRuntimeProjection>;
+  scene: WorkEnvironmentSnapshot_Deserialize;
+  objectives: Map<string, WorkRuntimeProjection_Deserialize>;
 } {
   const state = structuredClone(projection);
   const run = state.executions[0]!;
@@ -161,7 +164,7 @@ export function planScene(): {
         ...snapshot.view,
         placements: [{ element: "objective-card", x: 0, y: 0, width: 300, height: 110 }],
       },
-    } as WorkEnvironmentSnapshot,
+    } as WorkEnvironmentSnapshot_Deserialize,
     objectives: new Map([["objective", state]]),
   };
 }

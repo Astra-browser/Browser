@@ -10,6 +10,7 @@ import type { SheetView } from "../lib/board/types";
 import { environmentStages } from "../lib/project-environment-board";
 import { environmentRequests } from "../lib/project-environment-thread";
 import { projection, snapshot } from "./environment-fixtures";
+import { executionFact } from "./work-fixtures";
 
 type Data = WorkArtifactV1["data"];
 const object = (id: string, data: Data, extra: Partial<WorkArtifactV1> = {}): WorkArtifactV1 => ({
@@ -191,7 +192,7 @@ test("a lead run shows what it published; what its reads made are source records
   const base = structuredClone(projection.executions[0]!);
   const artifact = (id: string) => ({ ...base.artifacts[0]!, id }) as WorkArtifactV1;
   const run = (lead: boolean) =>
-    ({
+    executionFact({
       ...base,
       spec: {
         ...base.spec,
@@ -200,7 +201,14 @@ test("a lead run shows what it published; what its reads made are source records
             ...base.spec.nodes[0]!,
             capability: {
               kind: "agent",
-              grant: { lead: lead ? { provider: "p", model: "m" } : null },
+              grant: {
+                provider: "open_ai",
+                model: "m",
+                max_turns: 4,
+                max_steps: 8,
+                browse_hops: 4,
+                lead: lead ? { provider: "open_ai", wire: "open_ai_responses", model: "m" } : null,
+              },
             },
           },
         ],
@@ -215,7 +223,7 @@ test("a lead run shows what it published; what its reads made are source records
         },
         { id: "p", turn: 2, kind: { kind: "publish" }, status: "succeeded", artifacts: ["made"] },
       ],
-    }) as unknown as WorkExecutionFact;
+    });
   expect(onCanvas(artifact("made"), run(true))).toBe(true);
   expect(onCanvas(artifact("read"), run(true))).toBe(false);
   // The earlier runtime showed every result.

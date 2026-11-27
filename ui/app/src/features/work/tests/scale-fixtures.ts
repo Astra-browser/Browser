@@ -1,4 +1,4 @@
-import type { MediaAssetV1 } from "$domain/resources";
+import { mediaAsset } from "./work-fixtures";
 import { defaultSize, type CanvasItem, type CanvasPosition } from "../lib/canvas-model";
 import type { ObjectView } from "../lib/board/types";
 import { allObjects } from "./object-fixtures";
@@ -59,14 +59,13 @@ export function scaleCanvas(
     if (slot === 0 || slot === 1) {
       const digest = digestOf(index);
       pictures.set(digest, photoUrl(photos++));
-      const asset = {
-        kind: "image",
+      const asset = mediaAsset({
         digest,
         mime: "image/jpeg",
         bytes: 180_000,
         width: 1600,
         height: 1067,
-      } as unknown as MediaAssetV1;
+      });
       items.push({
         id,
         type: "media",

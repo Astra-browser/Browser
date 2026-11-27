@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import type { WorkExecutionFact } from "$shared/ipc/bindings";
+import { executionFact } from "./work-fixtures";
 import { runParts } from "../lib/run/parts";
 
 const TITLES = { search: "Search", unread: "Couldn’t open", computer: "This Mac" };
 
 function slackRun(decision: "approved" | "declined"): WorkExecutionFact {
-  return {
+  return executionFact({
     id: "run",
-    spec: {},
     status: "failed",
     attempts: [],
     artifacts: [],
@@ -36,12 +36,13 @@ function slackRun(decision: "approved" | "declined"): WorkExecutionFact {
         id: "post",
         title: "Slack post",
         helper: "browser",
+        goal: "Post to #social",
         state: "failed",
         service: { host: "slack.com" },
         need: { kind: "retry", host: "slack.com", reason: "couldnt_read" },
       },
     ],
-  } as unknown as WorkExecutionFact;
+  });
 }
 
 test("a part whose approved send ran never offers Try again", () => {

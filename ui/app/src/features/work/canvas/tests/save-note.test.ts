@@ -3,10 +3,9 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import { expect, test, vi } from "vitest";
-import type { NoteSession } from "$domain/notes";
+import { WorkNotes } from "../../lib/work-notes";
 import { mockCanvasDocs } from "../lib/mock-stream";
 import { canvasNoteMarkdown, saveCanvasNote } from "../lib/save-note";
-import type { WorkNotes } from "../../lib/work-notes";
 
 const docs = () => mockCanvasDocs();
 const byKind = (kind: string) => docs().find((doc) => doc.kind === kind)!;
@@ -24,16 +23,12 @@ test("anything but a document has no Markdown to keep", () => {
 });
 
 test("saving writes the Markdown once through WorkNotes, and never for other kinds", async () => {
-  const notes = { save: vi.fn(async () => "note-1") } as unknown as WorkNotes;
-  const session = {} as unknown as NoteSession;
+  const notes = new WorkNotes();
+  const save = vi.spyOn(notes, "save").mockResolvedValue("note-1");
   const document = byKind("document");
-  await expect(saveCanvasNote(notes, document, document.id, session)).resolves.toBe("note-1");
-  expect(notes.save).toHaveBeenCalledExactlyOnceWith(
-    document.id,
-    canvasNoteMarkdown(document),
-    session,
-  );
+  await expect(saveCanvasNote(notes, document, document.id, null)).resolves.toBe("note-1");
+  expect(save).toHaveBeenCalledExactlyOnceWith(document.id, canvasNoteMarkdown(document), null);
   const table = byKind("table");
-  await expect(saveCanvasNote(notes, table, table.id, session)).resolves.toBeNull();
-  expect(notes.save).toHaveBeenCalledTimes(1);
+  await expect(saveCanvasNote(notes, table, table.id, null)).resolves.toBeNull();
+  expect(save).toHaveBeenCalledTimes(1);
 });

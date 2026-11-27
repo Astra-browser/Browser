@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { splitDropTarget } from "../lib/split-drop";
+import { splitDropTarget, type SplitDropCandidate } from "../lib/split-drop";
 
 /** A fake row with a known rectangle; the helper reads only these fields. */
-function row(id: string, left = 0, top = 0, width = 240, height = 28): Element {
+function row(id: string, left = 0, top = 0, width = 240, height = 28): SplitDropCandidate {
   const rect = {
     left,
     top,
@@ -18,10 +18,10 @@ function row(id: string, left = 0, top = 0, width = 240, height = 28): Element {
   return {
     ...element,
     closest: () => element,
-  } as unknown as Element;
+  };
 }
 
-const options = (over: Element | null, x: number, y: number, enabled = true) => ({
+const options = (over: SplitDropCandidate | null, x: number, y: number, enabled = true) => ({
   dragged: "a",
   over,
   x,

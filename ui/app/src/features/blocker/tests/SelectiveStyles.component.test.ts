@@ -26,6 +26,18 @@ type TokenBatch = {
   serial: number;
   tokens: string[];
 };
+
+function styleApi(win: Window): StyleApi {
+  const api: unknown = win.__astra_content_style_v1__;
+  if (
+    typeof api !== "object" ||
+    api === null ||
+    typeof Reflect.get(api, "inspect") !== "function" ||
+    typeof Reflect.get(api, "subscription") !== "function"
+  )
+    throw new Error("the content document has no style API");
+  return api as StyleApi;
+}
 type PullApi = StyleApi & {
   pullGeneric(token: string, url: string, fingerprint: string): Promise<string | null> | null;
   applyGeneric(
@@ -82,8 +94,7 @@ async function fixture() {
   document.body.append(frame);
   await loaded;
   const win = frame.contentWindow!;
-  const api = (win as unknown as { __astra_content_style_v1__: StyleApi })
-    .__astra_content_style_v1__;
+  const api = styleApi(win);
   const { token, url } = api.inspect();
   const index = JSON.stringify([
     [".ad", [".ad"]],
