@@ -9,13 +9,26 @@ function run(patch: Partial<WorkExecutionFact>): WorkExecutionFact {
   return { ...structuredClone(projection.executions[0]!), artifacts: [], steps: [], ...patch };
 }
 const citation = (url: string, title: string) => ({ url, title, start_index: 0, end_index: 1 });
-const searched = (id: string, citations: ReturnType<typeof citation>[]) =>
-  ({
-    id,
-    node: "node",
-    attempt: "attempt",
-    evidence: { version: 1, provider: "open_ai", model: "m", answer: "", citations },
-  }) as unknown as NonNullable<WorkExecutionFact["provider_evidence"]>[number];
+const searched = (
+  id: string,
+  citations: ReturnType<typeof citation>[],
+): NonNullable<WorkExecutionFact["provider_evidence"]>[number] => ({
+  id,
+  node: "node",
+  attempt: "attempt",
+  evidence: {
+    version: 1,
+    provider: "open_ai",
+    model: "m",
+    response_model: "m",
+    response_id: "r",
+    search_call_id: "s",
+    answer: "",
+    citations,
+    actual_input_tokens: 0,
+    actual_output_tokens: 0,
+  },
+});
 
 test("Sources lead with what the objects cite, then what was read, each page once", () => {
   const execution = run({
@@ -47,7 +60,7 @@ test("Sources lead with what the objects cite, then what was read, each page onc
         status: "failed",
         note: "The browser was not ready for this page",
       },
-    ] as WorkExecutionFact["steps"],
+    ] as NonNullable<WorkExecutionFact["steps"]>,
     artifacts: [
       {
         ...structuredClone(projection.executions[0]!.artifacts[0]!),

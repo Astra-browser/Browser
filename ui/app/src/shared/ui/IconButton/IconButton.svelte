@@ -26,17 +26,17 @@
     size?: number;
     buttonSize?: number;
     active?: boolean;
-    disabled?: boolean;
-    pending?: boolean;
+    disabled?: boolean | undefined;
+    pending?: boolean | undefined;
     haspopup?: boolean | "menu" | "dialog";
-    expanded?: boolean;
-    controls?: string;
-    class?: string;
-    onclick?: (event: MouseEvent) => void;
+    expanded?: boolean | undefined;
+    controls?: string | undefined;
+    class?: string | undefined;
+    onclick?: ((event: MouseEvent) => void) | undefined;
     /** Opens a menu for the button: on a right click, the context-menu key,
      *  or a press held in place. The click that ends a held press is not a
      *  click. Gets the button's box, for a menu to hang from. */
-    onmenu?: (anchor: DOMRect) => void;
+    onmenu?: ((anchor: DOMRect) => void) | undefined;
   } = $props();
 
   const HOLD_MS = 450;

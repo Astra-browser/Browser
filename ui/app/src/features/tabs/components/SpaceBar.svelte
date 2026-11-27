@@ -14,7 +14,7 @@
   import { SpaceFlow } from "../lib/space-flow.svelte";
 
   /** What the browser sets beside the plus: pinned extensions. */
-  let { extras }: { extras?: Snippet } = $props();
+  let { extras }: { extras?: Snippet | undefined } = $props();
 
   // The switcher loads the first time the chip is approached or opened, and
   // stays, so reopening is the panel's motion alone.

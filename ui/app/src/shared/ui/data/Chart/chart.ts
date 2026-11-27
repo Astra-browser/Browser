@@ -122,7 +122,10 @@ export function parseValue(text: string): ParsedValue | null {
 }
 
 function withMarks(value: ParsedValue, symbol: string | undefined, percent: boolean): ParsedValue {
-  if (symbol) value.currency = CURRENCY[symbol];
+  if (symbol) {
+    const currency = CURRENCY[symbol];
+    if (currency) value.currency = currency;
+  }
   if (percent) value.percent = true;
   return value;
 }

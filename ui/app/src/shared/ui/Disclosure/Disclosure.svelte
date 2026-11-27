@@ -23,10 +23,10 @@
     align?: "start" | "end";
     triggerClass?: string;
     panelClass?: string;
-    onopen?: () => void;
-    onclose?: () => void;
+    onopen?: (() => void) | undefined;
+    onclose?: (() => void) | undefined;
     /** A native tooltip, the only label that can appear outside a narrow chrome. */
-    triggerTitle?: string;
+    triggerTitle?: string | undefined;
   } = $props();
 
   let open = $state(false);

@@ -32,7 +32,7 @@
   }: {
     kind: string;
     /** A part's own name; the run's sources need none. */
-    title?: string;
+    title?: string | undefined;
     rows: readonly SourceEntry[];
     unread?: readonly { key: string; host: string; note: string }[];
     /** What a part handed the lead, read before the pages it came from. */

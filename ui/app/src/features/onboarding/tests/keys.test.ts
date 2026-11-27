@@ -35,7 +35,7 @@ describe("heldParts", () => {
       ["L", "KeyL"],
       ["1", "Digit1"],
       ["Up", "ArrowUp"],
-    ]) {
+    ] as const) {
       const held = press({ code, metaKey: true });
       expect(heldParts(`CmdOrCtrl+${key}`, held, true)).toEqual([true, true]);
     }

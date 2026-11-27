@@ -12,11 +12,11 @@
     onchange,
   }: {
     label: string;
-    description?: string;
+    description?: string | undefined;
     labelHidden?: boolean;
     checked?: boolean;
     indeterminate?: boolean;
-    disabled?: boolean;
+    disabled?: boolean | undefined;
     onchange?: (checked: boolean) => void;
   } = $props();
   const uid = $props.id();
@@ -29,7 +29,7 @@
     {checked}
     {indeterminate}
     {disabled}
-    onCheckedChange={onchange}
+    onCheckedChange={(checked) => onchange?.(checked)}
     aria-label={label}
     aria-describedby={description ? `${uid}-help` : undefined}
   >

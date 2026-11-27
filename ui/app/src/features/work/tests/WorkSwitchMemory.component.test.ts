@@ -83,6 +83,8 @@ vi.mock("$shared/ipc/bindings", () => {
         query?: { kind: string; work?: string };
         view?: { revision: string };
         expected?: string;
+        command?: string;
+        intent?: { kind: string; id: string; edit: Record<string, unknown> };
       };
       if (call.kind === "environment") {
         if (request.kind === "list")
@@ -115,12 +117,14 @@ vi.mock("$shared/ipc/bindings", () => {
           });
         }
       }
-      if (call.kind === "environment" && request.kind === "command") {
+      if (
+        call.kind === "environment" &&
+        request.kind === "command" &&
+        request.command !== undefined &&
+        request.intent
+      ) {
         // Rust accepts what the canvas places: an added element and a relation stand.
-        const { command, intent } = request as unknown as {
-          command: string;
-          intent: { kind: string; id: string; edit: Record<string, unknown> };
-        };
+        const { command, intent } = request;
         const current = native.works.get(intent.id) as WorkEnvironmentSnapshot | undefined;
         const edit = intent.edit;
         if (intent.kind === "edit" && current && (edit.kind === "add" || edit.kind === "relate")) {

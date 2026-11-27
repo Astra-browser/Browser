@@ -246,6 +246,13 @@ const done = arguments[arguments.length - 1];
       await sleep(250);
     }
     out.bgLeave = await host.SplitView.leave({ request_id: "probe-bg-leave", id: bg.astra_tab_id });
+    out.bgLeaveState = await host.SplitView.state({ request_id: "probe-state-bg-l" });
+    // S12: detaching a pane leaves that tab as the ordinary tab in front, so
+    // the two panes that stay are a parked split. The rows below describe the
+    // surviving split, so bring it back in front first.
+    out.bgReselect = await host.Tabs.select({ request_id: "probe-bg-back", astra_tab_id: first.astra_tab_id });
+    await sleep(600);
+    out.bgBackState = await host.SplitView.state({ request_id: "probe-state-bg-b" });
     out.ratio = await host.SplitView.ratio({ request_id: "probe-ratio", ratio: 0.36 });
     await sleep(300);
     out.widths = (() => {
@@ -932,6 +939,13 @@ def main():
                             len([u for u in (results.get("native") or {}).get("urls", []) if u.startswith("http")]) == 2,
                             json.dumps((results.get("native") or {}).get("urls"))[:400]))
         widths = results.get("widths") or []
+        checks.append(check(results, "a detached pane is the tab in front",
+                            (results.get("bgLeave") or {}).get("left") is True
+                            and (results.get("bgLeaveState") or {}).get("panes") == 0,
+                            json.dumps(results.get("bgLeaveState"))[:300]))
+        checks.append(check(results, "the surviving panes stay a parked split",
+                            (results.get("bgBackState") or {}).get("panes") == 2,
+                            json.dumps(results.get("bgBackState"))[:300]))
         checks.append(check(results, "divider ratio reached the engine",
                             len(widths) == 2 and widths[0] < widths[1],
                             json.dumps(widths)))

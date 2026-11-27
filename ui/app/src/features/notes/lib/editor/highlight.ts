@@ -9,8 +9,19 @@ const KINDS = CODE_KINDS;
 type Registry = { highlights: Map<string, Highlight> };
 
 function registry(): Registry | null {
-  const css = globalThis.CSS as unknown as Partial<Registry> | undefined;
-  return css?.highlights && typeof Highlight === "function" ? (css as Registry) : null;
+  const css: unknown = globalThis.CSS;
+  if (typeof css !== "object" || css === null || !("highlights" in css)) return null;
+  const highlights: unknown = css.highlights;
+  // `HighlightRegistry` is a WebIDL maplike, not a `Map` instance.
+  if (
+    typeof highlights !== "object" ||
+    highlights === null ||
+    typeof Reflect.get(highlights, "get") !== "function" ||
+    typeof Reflect.get(highlights, "set") !== "function" ||
+    typeof Highlight !== "function"
+  )
+    return null;
+  return { highlights: highlights as Map<string, Highlight> };
 }
 
 /** One highlight per kind, shared by every editor on the page. */

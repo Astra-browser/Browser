@@ -13,11 +13,11 @@
     markSize = 32,
   }: {
     /** The admitted picture, if the run got one; nothing is ever invented. */
-    picture?: ComparePicture;
+    picture?: ComparePicture | undefined;
     name: string;
     large?: boolean;
     /** Where the subject lives: without a picture, its site's icon stands on the tile. */
-    homepage?: string;
+    homepage?: string | undefined;
     /** The site icon's size on a tile without a picture. */
     markSize?: number;
   } = $props();

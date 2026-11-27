@@ -31,7 +31,7 @@
     onTool?: (tool: ToolKind) => void;
     onDismiss?: () => void;
     /** Saves the typed line as a task; resolves to the saved title, or null. */
-    onCapture?: (text: string) => Promise<string | null>;
+    onCapture?: ((text: string) => Promise<string | null>) | undefined;
     /** Destinations whose feature is switched off. */
     hidden?: readonly string[];
     destinations?: Destination[];
@@ -49,7 +49,7 @@
     tabId: null,
     destinations: untrack(() => destinations),
     onTool: (tool) => onTool(tool),
-    onCapture: untrack(() => onCapture),
+    onCapture: () => onCapture,
     captureKeys: keys.capture,
   });
 

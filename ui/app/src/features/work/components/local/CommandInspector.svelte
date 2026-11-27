@@ -11,7 +11,7 @@
   }: {
     step: WorkStepFact;
     session: WorkSession;
-    ondecided?: () => void;
+    ondecided?: (() => void) | undefined;
   } = $props();
   const execution = $derived(
     session.projection?.executions.find((entry) =>

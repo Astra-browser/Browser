@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { WorkEnvironmentSummary, WorkRuntimeProjection } from "$shared/ipc/bindings";
 import { defaultTitle, firstRunName, listedName, requestName } from "../lib/work-name";
+import { executionFact, runtimeProjection, workArtifact } from "./work-fixtures";
 
 const work = (over: Partial<WorkEnvironmentSummary>): WorkEnvironmentSummary => ({
   id: "01M3PGBTDZVSAZZ8MBTKGXXDR9",
@@ -41,12 +42,14 @@ describe("a work's name", () => {
 
 describe("a work named by its first request", () => {
   const run = (title: string | null, reply?: string) =>
-    ({
+    executionFact({
       ...(title ? { title } : {}),
-      artifacts: reply ? [{ title: reply, data: { kind: "reply" } }] : [],
-    }) as unknown as WorkRuntimeProjection["executions"][number];
+      artifacts: reply
+        ? [workArtifact({ title: reply, data: { kind: "reply", headline: reply, text: "" } })]
+        : [],
+    });
   const work = (...executions: WorkRuntimeProjection["executions"]) =>
-    ({ executions }) as unknown as WorkRuntimeProjection;
+    runtimeProjection({ executions });
 
   test("takes the first title a run gave, else the first reply's, else the first words", () => {
     expect(

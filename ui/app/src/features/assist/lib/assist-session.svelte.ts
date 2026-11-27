@@ -419,7 +419,7 @@ export class AssistSession {
   }
 
   deleteCurrent() {
-    if (this.conversation.messages.length) return this.deletePast(this.conversation.id);
+    if (this.conversation.messages.length) void this.deletePast(this.conversation.id);
   }
 
   async readStyles() {

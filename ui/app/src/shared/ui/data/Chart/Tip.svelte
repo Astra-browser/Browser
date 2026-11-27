@@ -23,8 +23,8 @@
     width: number;
     hover: Hover;
     indicator?: "dot" | "line";
-    onevidence?: (reference: ChartEvidence) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   let wide = $state(0);
   let tall = $state(0);

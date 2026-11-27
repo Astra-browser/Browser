@@ -6,8 +6,8 @@ import { accountFixture, usageFixture } from "$shared/testing/account";
 import AccountMenuStage from "./AccountMenuStage.svelte";
 
 const native = vi.hoisted(() => ({
-  account: null as unknown as AccountV1,
-  profiles: null as unknown as ProfilesView,
+  account: null as AccountV1 | null,
+  profiles: null as ProfilesView | null,
   command: vi.fn(async (_id: string) => ({ operation_id: "op", accepted: true })),
   switch: vi.fn(async (_id: string) => ({ status: "ok", data: null })),
 }));
@@ -15,8 +15,8 @@ const native = vi.hoisted(() => ({
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
-    accountGet: vi.fn(async () => ({ account: native.account, fault: null, retry_after: null })),
-    profilesGet: vi.fn(async () => ({ status: "ok" as const, data: native.profiles })),
+    accountGet: vi.fn(async () => ({ account: native.account!, fault: null, retry_after: null })),
+    profilesGet: vi.fn(async () => ({ status: "ok" as const, data: native.profiles! })),
     profilesSwitch: native.switch as never,
     runCommand: native.command as never,
   });

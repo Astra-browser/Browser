@@ -6,9 +6,11 @@ profile, launched to the homepage, untouched, at most one sample per second,
 summed private memory across the process tree, working set and commit charge
 reported separately and never mixed.
 
-Both sides of the bracket are the same tree with ASTRA-0022 reversed and
-re-applied, rebuilt on either side, so the samples bracket only this ticket's
-change.
+Two brackets are recorded. The first rebuilds each side of ASTRA-0022's startup
+suppression, so its samples bracket only this ticket's change. The second
+brackets the amendment that made the suppression structural, and because that
+amendment changes only JS the before side is the same built binary with the
+pre-amendment JS restored into the dist — no rebuilt engine, no engine change.
 
 ## Method (definition attached to every number)
 
@@ -43,7 +45,7 @@ to a private-footprint figure. `PrivateMemorySize64` is commit charge (the
 process table's private bytes), not a second private-footprint figure; it is
 reported on its own line and never added to either of the other two.
 
-## Samples
+## Bracket 1 — startup suppression (2026-11-24)
 
 Three clean sessions per side, one fresh profile each, bracketing only ASTRA-0022
 (the before binary is the same tree with the patch reversed, rebuilt).
@@ -79,6 +81,30 @@ The ticket's 614.5 MB reference (`out/mem-baseline.md`) is the installed-package
 session with 10 processes. This ticket measures the packaged dev build, which
 starts 12 processes, so that figure is not the before sample and is not used as
 the comparator.
+
+## Bracket 2 — ASTRA-0022 as amended (2026-11-25, BuildID `20261125133840`)
+
+Same method as above: fresh profile, homepage, untouched, one sample per second
+for 60 s, process tree summed with no shared-page deduplication; private WS is
+the headline and working set and commit are reported separately and never mixed.
+Three clean sessions per side, run with the same runner on 2026-11-25.
+
+Caveat: the amendment changes only JS — `SidebarController`'s entry points,
+`gUIDensity`'s observer and the engine AI guards — so **the before side is the
+same built binary with the pre-amendment JS restored into the dist**, not a
+second engine build. It measures the amended JS in place.
+
+| side | private WS MB (headline) | working set MB | commit MB |
+|---|---:|---:|---:|
+| before, median of 3 | 463.3 | 913.4 | 608.0 |
+| after, median of 3 | 466.15 | 916.7 | 610.15 |
+| delta | **+2.85** | +3.3 | +2.15 |
+
+The before range is 13.1 MB and the after range 28.95 MB. The delta is inside
+the session spread and in the direction of noise, so this bracket makes **no
+memory claim** in either direction. What it records is that making the
+suppression structural (every entry point refused, no lazy path) did not cost
+measurably more at idle than removing the two startup dispatches alone.
 
 ## Reading the delta
 

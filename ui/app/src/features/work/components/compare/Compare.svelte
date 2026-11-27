@@ -16,9 +16,9 @@
     /** Whether this result can still be corrected by the person reading it. */
     correctable?: boolean;
     /** A chip opens its source: the pane for a page, the lift for a file. */
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
     /** Enter commits the cell the person retyped; Escape leaves it as it was. */
-    oncorrect?: (cell: CompareCell, text: string) => void;
+    oncorrect?: ((cell: CompareCell, text: string) => void) | undefined;
   } = $props();
   let editing = $state<string | null>(null);
   let draft = $state("");

@@ -6,7 +6,7 @@
         id: string;
         label: string;
         icon?: IconSvgElement;
-        hint?: string;
+        hint?: string | undefined;
         checked?: boolean;
         danger?: boolean;
         disabled?: boolean;
@@ -84,7 +84,7 @@
           <DropdownMenu.Item
             class="ui-menu-item"
             textValue={entry.label}
-            disabled={entry.disabled}
+            disabled={entry.disabled ?? false}
             data-danger={entry.danger || undefined}
             onSelect={() => onselect(entry.id)}
           >

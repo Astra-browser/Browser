@@ -21,8 +21,10 @@ export function fourHelpersScene(): BoardScene {
     step("docs-1", "docs", { kind: "read", url: "https://cli.github.com/manual/gh_repo_fork" }),
     step("web-1", "web", { kind: "search", query: "gh repo fork allow-forking organization" }),
   ];
+  const running = { ...run.parts[0]!, state: "running" as const };
+  delete running.summary;
   run.parts = [
-    { ...run.parts[0]!, state: "running", summary: undefined },
+    running,
     run.parts[1]!,
     {
       id: "docs",

@@ -3,6 +3,7 @@ import { render } from "vitest-browser-svelte";
 import "$styles/global.css";
 import "$shared/ui/Menu/surface.css";
 import type { BlockerStatusView } from "$shared/ipc/bindings";
+import { blockerSiteFixture, blockerStatusFixture } from "$shared/testing/blocker";
 import BlockerShieldHost from "./BlockerShieldHost.svelte";
 
 const native = vi.hoisted(() => ({
@@ -21,11 +22,11 @@ const native = vi.hoisted(() => ({
     status: "ok" as const,
     data: { today: 12345, last7Days: 0, days: [] },
   })),
-  status: null as unknown as BlockerStatusView,
+  status: null as BlockerStatusView | null,
 }));
 vi.mock("$domain/blocker", async (original) => ({
   ...(await original<typeof import("$domain/blocker")>()),
-  blocker: { status: () => native.status, refresh: native.refresh, setEnabled: native.setEnabled },
+  blocker: { status: () => native.status!, refresh: native.refresh, setEnabled: native.setEnabled },
   blockerSites: { setProtected: native.setProtected, changeSite: native.changeSite },
   hiding: { start: native.hide },
 }));
@@ -40,23 +41,7 @@ function blocking(
   over: Record<string, unknown> = {},
   site: Record<string, unknown> = {},
 ): BlockerStatusView {
-  return {
-    protection: "active",
-    applied_enabled: true,
-    desired_enabled: true,
-    can_enable: true,
-    preference: "authoritative",
-    site: {
-      context: CONTEXT,
-      paused: false,
-      private_session: false,
-      ready: true,
-      busy: false,
-      hides: [],
-      ...site,
-    },
-    ...over,
-  } as unknown as BlockerStatusView;
+  return blockerStatusFixture({ ...over, site: blockerSiteFixture(site) });
 }
 
 beforeEach(() => {

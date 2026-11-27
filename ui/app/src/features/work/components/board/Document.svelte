@@ -8,7 +8,7 @@
     block,
     actions,
     open = false,
-  }: { block: DocumentBlock; actions?: BoardActions; open?: boolean } = $props();
+  }: { block: DocumentBlock; actions?: BoardActions | undefined; open?: boolean } = $props();
   const content = $derived(block.content);
   /** Unformatted paragraphs as they were written: headings, numbered and plain lists, prose. */
   const lines = $derived(
