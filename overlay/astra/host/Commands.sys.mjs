@@ -29,6 +29,7 @@
 import { emit } from "./Events.sys.mjs";
 import { commandNotAdmitted } from "./Envelope.sys.mjs";
 import {
+  DEFAULT_WINDOW_ID,
   Tabs,
   __itemsSnapshot,
   __tabsState,
@@ -285,6 +286,28 @@ async function goHome(window_id = "") {
   return admission(!result?.error);
 }
 
+// --- Printing --------------------------------------------------------------
+//
+// The live content binding owns the browser elements and is the only module
+// that can reach PrintUtils. It registers one seam per mounted window here, so
+// a page.print names that window's tab and can report whether the engine's
+// print preview really opened. A press with no mounted window is refused
+// rather than admitted as a print that never happened.
+
+/** window_id -> (astra_tab_id) => boolean */
+const printWindows = new Map();
+
+/** Bind the live print seam for one mounted window (Content.mountNative). */
+export function __bindPrintWindow({ window_id = DEFAULT_WINDOW_ID, print } = {}) {
+  if (typeof print !== "function") return false;
+  printWindows.set(window_id || DEFAULT_WINDOW_ID, print);
+  return true;
+}
+
+export function __unbindPrintWindow({ window_id = DEFAULT_WINDOW_ID } = {}) {
+  printWindows.delete(window_id || DEFAULT_WINDOW_ID);
+}
+
 // --- Reopening a closed tab ------------------------------------------------
 //
 // The engine owns the closed-tab stack, per window: it is the same store
@@ -310,6 +333,7 @@ export function __resetCommandsForTests() {
   _sessionStore = null;
   _sessionStoreRead = false;
   _launcherToggleAt = 0;
+  printWindows.clear();
 }
 
 /** The engine's SessionStore, or null outside chrome. Read once, lazily. */
@@ -524,13 +548,31 @@ export const Commands = {
         const out = await Tabs.duplicate({ astra_tab_id: current });
         return out?.error ? refusal("refused") : admission(true);
       }
-      case "page.print":
-        // Firefox's print preview is native UI (D-38), and the product has no
-        // print sheet yet. The press is refused, and the reason is announced
-        // for the app to show as a notice (`notice.print-unavailable`); the
-        // shortcut is never answered by silently opening the engine's window.
-        emit("ui-command", "notice.print-unavailable");
-        return refusal("unavailable");
+      case "page.print": {
+        // The engine's print preview is a platform surface anchored in the
+        // page area, like a file picker: the app presses the same command the
+        // keymap binds, and the live binding opens PrintUtils for the tab in
+        // front. Only an opened preview is admitted; a preview that could not
+        // open answers with the app's notice instead of a dead press.
+        const current = selectedId(window_id);
+        if (!current) return refusal("no_tab");
+        const print = printWindows.get(window_id || DEFAULT_WINDOW_ID);
+        if (typeof print !== "function") {
+          emit("ui-command", "notice.print-unavailable");
+          return refusal("unavailable");
+        }
+        let opened = false;
+        try {
+          opened = print(current) === true;
+        } catch {
+          opened = false;
+        }
+        if (!opened) {
+          emit("ui-command", "notice.print-unavailable");
+          return refusal("unavailable");
+        }
+        return admission(true);
+      }
       case "tab.next":
         return stepTab(1, window_id);
       case "tab.previous":
