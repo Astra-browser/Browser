@@ -20,16 +20,16 @@
     onopen,
     onwait,
   }: {
-    page?: HumanPage;
+    page?: HumanPage | undefined;
     reason?: HumanPage["reason"];
     host: string;
     url: string;
     /** Pages of this site waiting, the one the button opens included. */
-    pending?: number;
+    pending?: number | undefined;
     /** Set in the part's own column instead of lifted over a frame. */
-    inline?: boolean;
-    onopen?: () => void;
-    onwait?: () => void;
+    inline?: boolean | undefined;
+    onopen?: (() => void) | undefined;
+    onwait?: (() => void) | undefined;
   } = $props();
   const line = $derived(needLine(page?.reason ?? reason, host));
   const left = $derived(page ? cardCountdown(page.remaining) : null);

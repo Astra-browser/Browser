@@ -8,7 +8,7 @@
   }: {
     references: readonly EvidenceReference[];
     compact?: boolean;
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
   } = $props();
   /** A chip is the site's mark and its host, or the file by its name; never a number. */
   const name = (reference: EvidenceReference) =>

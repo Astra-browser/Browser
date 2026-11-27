@@ -12,8 +12,8 @@
   }: Omit<HTMLInputAttributes, "value" | "size"> & {
     label: string;
     labelHidden?: boolean;
-    hint?: string;
-    error?: string;
+    hint?: string | undefined;
+    error?: string | undefined;
     value?: string;
     /** Large stands beside a large button, as in a sign-in form. */
     size?: "regular" | "large";

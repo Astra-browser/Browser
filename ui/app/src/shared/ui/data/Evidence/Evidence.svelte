@@ -2,7 +2,10 @@
   import type { EvidenceView } from "./evidence";
   import * as m from "$shared/i18n/messages";
   import Button from "$shared/ui/Button";
-  let { evidence, onopen }: { evidence: EvidenceView; onopen?: (url: string) => void } = $props();
+  let {
+    evidence,
+    onopen,
+  }: { evidence: EvidenceView; onopen?: ((url: string) => void) | undefined } = $props();
   let valid = $derived(
     evidence.state !== "ready" ||
       (evidence.text.length <= 8192 &&

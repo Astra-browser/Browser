@@ -8,13 +8,13 @@
     image: ImageData | null;
     /** How the mark sits against a surface, so a near-neutral icon the colour
      *  of the chrome behind it can be given its own ground. */
-    tone?: "dark" | "light" | "mid";
+    tone?: "dark" | "light" | "mid" | undefined;
     loading?: boolean;
     size?: number;
     /** Resting rows dim and desaturate; the active row shows true color. */
     lit?: boolean;
     /** Drawn when a site supplies no icon, or has not supplied one yet. */
-    fallback?: IconSvgElement;
+    fallback?: IconSvgElement | undefined;
     /** Cuts the corner a sound badge sits in. */
     notched?: boolean;
     /** A page native has put to sleep: the mark steps back behind a zzz. */

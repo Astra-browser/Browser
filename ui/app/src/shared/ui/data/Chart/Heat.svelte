@@ -24,8 +24,8 @@
     quiet: boolean;
     summary: string;
     settled: boolean;
-    onevidence?: (reference: ChartEvidence) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   const CHAR = 6.5;
   let width = $state(0);

@@ -4,8 +4,8 @@ import { pageSurface, type PageTab } from "$domain/surface";
 
 /** The name a page tab wears comes from the one surface registry. */
 function pageTitle(kind: PageTab): string {
-  const messages = m as unknown as Record<string, () => string>;
-  return messages[pageSurface(kind).labelKey]?.() ?? kind;
+  const message = m[pageSurface(kind).labelKey];
+  return typeof message === "function" ? String(Reflect.apply(message, undefined, [])) : kind;
 }
 
 /** The synthetic tab ids page tabs carry; native tabs never use this shape. */

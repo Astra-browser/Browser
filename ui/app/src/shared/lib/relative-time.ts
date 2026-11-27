@@ -16,7 +16,7 @@ export function timeAgo(
     now = Date.now(),
     locale,
     justNow = "",
-  }: { now?: number; locale?: string; justNow?: string } = {},
+  }: { now?: number | undefined; locale?: string | undefined; justNow?: string | undefined } = {},
 ): string {
   if (!Number.isFinite(at) || at <= 0) return "";
   const seconds = Math.max(0, Math.round((now - at) / 1000));

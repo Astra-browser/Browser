@@ -50,7 +50,7 @@
     /** Whether the new tab's name and its time line show. */
     named?: boolean;
     timed?: boolean;
-    element?: HTMLElement;
+    element?: HTMLElement | undefined;
   } = $props();
 
   // One row of the dock beside its shelf: the rest are counted, not crammed.

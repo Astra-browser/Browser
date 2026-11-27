@@ -57,15 +57,15 @@
     initial: _initial = true,
   }: {
     host?: string;
-    url?: string;
+    url?: string | undefined;
     /** A live tab's own reference, preferred over the cache lookup. */
-    icon?: IconRef | null;
+    icon?: IconRef | null | undefined;
     file?: boolean;
     size?: number;
     /** The page is being read: the mark steps back under main's arc. */
-    loading?: boolean;
+    loading?: boolean | undefined;
     /** Kept for callers; without a mark nothing stands in, never a letter or a globe. */
-    initial?: boolean;
+    initial?: boolean | undefined;
   } = $props();
   const held = $derived(icon ? favicons.image(icon) : null);
   const mark = $derived<SiteMark | null>(

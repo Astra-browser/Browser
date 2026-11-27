@@ -33,20 +33,20 @@
      *  that can be dismissed, with the actions it offers as rows. */
     variant?: "pill" | "card";
     title: string;
-    detail?: string;
+    detail?: string | undefined;
     /** A short list under the detail, such as a release's highlights. */
-    items?: string[];
+    items?: string[] | undefined;
     /** The pill's glyph, before its label. */
-    icon?: IconSvgElement;
+    icon?: IconSvgElement | undefined;
     pending?: boolean;
-    onclick?: () => void;
+    onclick?: (() => void) | undefined;
     dismissLabel?: string;
-    ondismiss?: () => void;
+    ondismiss?: (() => void) | undefined;
     actions?: SidebarCardAction[];
     /** A passing notice: it leaves on its own after this many milliseconds,
      *  shown as a line that drains under the title and holds while the
      *  pointer rests on the card. */
-    expires?: number;
+    expires?: number | undefined;
   } = $props();
 
   const uid = $props.id();

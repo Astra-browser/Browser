@@ -25,7 +25,7 @@
     look,
   }: {
     kind?: CharacterKind;
-    mood?: Mood;
+    mood?: Mood | undefined;
     size?: number;
     /** Said to assistive technology; without it the character is decoration beside its name. */
     label?: string;

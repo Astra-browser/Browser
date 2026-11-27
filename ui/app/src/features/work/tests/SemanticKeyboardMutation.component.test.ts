@@ -1,5 +1,6 @@
 import { expect, inject, test } from "vitest";
 import { userEvent } from "vitest/browser";
+import { semanticRuntime } from "$shared/testing/semantic-runtime";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -64,13 +65,7 @@ test("CDP native Backspace mutates the same synthetic editor and emits input", a
     expect(result.startsWith("P2:"), result).toBe(true);
     const down = JSON.parse(result.slice(3)) as { a: number; p: { type: string; key: string } };
     expect(down.p).toMatchObject({ type: "keyDown", key: "Backspace" });
-    const api = (
-      frame.contentWindow as unknown as {
-        __astraSemanticRuntimeV1: {
-          nextCdpAction(attempt: number, index: number, abort: boolean): string | Promise<string>;
-        };
-      }
-    ).__astraSemanticRuntimeV1;
+    const api = semanticRuntime(frame.contentWindow);
     await userEvent.keyboard("{Backspace>}");
     expect(fixtureDocument.querySelector("div")!.textContent).toBe("Draf");
     expect(fixtureDocument.documentElement.dataset.saves).toBe("1");

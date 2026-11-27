@@ -20,7 +20,7 @@ export interface BridgeEvent<T = unknown> {
   /** Event id (`evt-…`). */
   id: string;
   /** Monotonic host `event_seq` (Appendix C, §5.4). Absent = untracked. */
-  seq?: number;
+  seq?: number | undefined;
   payload: T;
 }
 

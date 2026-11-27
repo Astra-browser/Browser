@@ -39,7 +39,7 @@
     onEffort: (level: WorkModelReasoning) => void;
     /** Something is happening in the effort control: the person is still using it. */
     onstir?: () => void;
-    pill?: HTMLElement;
+    pill?: HTMLElement | undefined;
   } = $props();
 
   const CHARACTERS: Record<Tier, () => string> = {

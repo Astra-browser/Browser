@@ -13,6 +13,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/state-check.py
+  no-any:
+    # ADR-0001: `any`, `@ts-ignore` and `as unknown as` fail the build. The
+    # scan is textual, so it needs no install or engine build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node tools/no-any.mjs
   setup-dry-run:
     # The public install path stays one command. A dry run checks the script's
     # plan, options and platform bridge without installing or building.

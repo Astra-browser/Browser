@@ -8,7 +8,7 @@ type ShellMenuItem =
       label: string;
       icon?: IconSvgElement;
       /** A shortcut or an explanation, drawn at the trailing edge. */
-      hint?: string;
+      hint?: string | undefined;
       danger?: boolean;
       disabled?: boolean;
     }

@@ -20,7 +20,7 @@
 
   /** What blocking says and does for the page in front. `head` draws the first
    *  row; see BlockerShield. */
-  let { head }: { head?: Snippet<[name: string | null, control?: Snippet]> } = $props();
+  let { head }: { head?: Snippet<[name: string | null, control?: Snippet]> | undefined } = $props();
   let status = $derived(blocker.status());
   let shield = $derived(shieldPresentation(status));
   let site = $derived(status.site);

@@ -69,7 +69,11 @@ function write(draft: ResourceDraft_Serialize, field: TaskField): ResourceDraft_
           details: {
             ...task.details,
             completed_at:
-              field.value !== "done" ? null : task.completed ? task.details.completed_at : "200",
+              field.value !== "done"
+                ? null
+                : task.completed
+                  ? (task.details.completed_at ?? null)
+                  : "200",
           },
         },
       };

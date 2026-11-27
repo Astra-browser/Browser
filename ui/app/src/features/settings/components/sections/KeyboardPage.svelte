@@ -17,7 +17,7 @@
   import ShortcutField from "../ShortcutField.svelte";
   import { commandTitle, keymapSections } from "../../lib/keymap-model";
 
-  type Notice = { id: string; text: string; replace?: string };
+  type Notice = { id: string; text: string; replace?: string | undefined };
 
   let sections = $derived(keymapSections(keymap.all(), preferences.commandOffered));
   let anyCustomized = $derived(keymap.all().some((entry) => entry.customized));

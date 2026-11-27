@@ -45,11 +45,11 @@
     pictures?: ReadonlyMap<string, ComparePicture>;
     onopen?: (url: string) => void;
     /** A cited file opens where the run recorded it, not in the pane. */
-    onfile?: (record: string) => void;
+    onfile?: ((record: string) => void) | undefined;
     /** Make tasks for a plan, Save as note for a document. */
-    primary?: LiftAction;
+    primary?: LiftAction | undefined;
     /** Save as note beside a plan's Make tasks. */
-    secondary?: LiftAction;
+    secondary?: LiftAction | undefined;
   } = $props();
   const execution = $derived(
     session.projection?.work.id === reference.objective

@@ -5,7 +5,8 @@
     description,
     children,
     settingId,
-  }: { title: string; description?: string; children: Snippet; settingId?: string } = $props();
+  }: { title: string; description?: string | undefined; children: Snippet; settingId?: string } =
+    $props();
 </script>
 
 <div class="ui-settings-row" data-setting={settingId}>

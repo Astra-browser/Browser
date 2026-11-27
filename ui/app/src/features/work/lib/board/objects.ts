@@ -923,7 +923,7 @@ function projectTree(entries: readonly WireEntry[]): Entry[] {
 function pickLink(
   pick: { artifact: string; index: number } | null | undefined,
   execution: WorkExecutionFact,
-): { pick?: PlanStepView["pick"] } {
+): { pick?: NonNullable<PlanStepView["pick"]> } {
   if (!pick) return {};
   const artifact = execution.artifacts.find((entry) => entry.id === pick.artifact);
   const item = artifact?.data.kind === "picks" ? artifact.data.items[pick.index] : undefined;

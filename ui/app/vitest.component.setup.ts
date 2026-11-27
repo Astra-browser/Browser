@@ -16,8 +16,7 @@ try {
  * answer with a named rejection, so the failure says what was not mocked.
  */
 {
-  const internals = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
-  internals.__TAURI_INTERNALS__ ??= {
+  window.__TAURI_INTERNALS__ ??= {
     invoke: (command: string) =>
       Promise.reject(
         new Error(

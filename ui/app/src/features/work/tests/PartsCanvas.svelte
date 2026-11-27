@@ -29,7 +29,7 @@
     /** Pages the run holds for the person, as Rust reports them. */
     held?: WorkHumanPageV1[];
     /** A card's action, as the Work screen receives it. */
-    onaction?: (id: string, action?: string) => void;
+    onaction?: ((id: string, action?: string) => void) | undefined;
   } = $props();
   const measured = new SvelteMap<string, number>();
   let open = $state<string | null>(null);
@@ -104,7 +104,7 @@
       ...requests.positions,
       ...agents.positions,
     },
-    sizes: own.sizes,
+    sizes: own.sizes ?? {},
     viewport,
   }}
   {board}

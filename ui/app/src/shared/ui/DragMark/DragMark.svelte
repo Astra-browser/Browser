@@ -12,8 +12,8 @@
     x: number;
     y: number;
     image: ImageData | null;
-    tone?: "dark" | "light" | "mid";
-    title?: string;
+    tone?: "dark" | "light" | "mid" | undefined;
+    title?: string | undefined;
   } = $props();
 
   const MARGIN = 6;

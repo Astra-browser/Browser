@@ -30,41 +30,39 @@ const site = () =>
  * rendering, and `restore()` after.
  */
 export function wakeupCounter() {
-  type Schedule = (handler: TimerHandler, delay?: number, ...rest: unknown[]) => number;
+  function counted(
+    kind: "frame",
+    from: string,
+    callback: FrameRequestCallback,
+  ): FrameRequestCallback;
+  function counted(kind: "timer", from: string, callback: TimerHandler): TimerHandler;
+  function counted(kind: "frame" | "timer", from: string, callback: TimerHandler): TimerHandler {
+    if (typeof callback !== "function") return callback;
+    const timer = callback;
+    return (...args: unknown[]) => {
+      if (counting) {
+        if (kind === "frame") frames += 1;
+        else timers += 1;
+        counts.set(from, (counts.get(from) ?? 0) + 1);
+      }
+      timer(...args);
+    };
+  }
   const raf = window.requestAnimationFrame;
-  const timeout = window.setTimeout as unknown as Schedule;
-  const interval = window.setInterval as unknown as Schedule;
+  const timeout = window.setTimeout;
+  const interval = window.setInterval;
   let counting = false;
   const counts = new Map<string, number>();
   let frames = 0;
   let timers = 0;
-  const counted = (kind: "frame" | "timer", from: string, callback: TimerHandler) =>
-    typeof callback !== "function"
-      ? callback
-      : (...args: unknown[]) => {
-          if (counting) {
-            if (kind === "frame") frames += 1;
-            else timers += 1;
-            counts.set(from, (counts.get(from) ?? 0) + 1);
-          }
-          (callback as (...a: unknown[]) => void)(...args);
-        };
-  window.requestAnimationFrame = (callback) =>
-    raf.call(window, counted("frame", site(), callback) as FrameRequestCallback);
-  window.setTimeout = ((callback: TimerHandler, delay?: number, ...rest: unknown[]) =>
-    timeout.call(
-      window,
-      counted("timer", site(), callback),
-      delay,
-      ...rest,
-    )) as unknown as typeof window.setTimeout;
-  window.setInterval = ((callback: TimerHandler, delay?: number, ...rest: unknown[]) =>
-    interval.call(
-      window,
-      counted("timer", site(), callback),
-      delay,
-      ...rest,
-    )) as unknown as typeof window.setInterval;
+  Object.assign(window, {
+    requestAnimationFrame: (callback: FrameRequestCallback) =>
+      raf.call(window, counted("frame", site(), callback)),
+    setTimeout: (callback: TimerHandler, delay?: number, ...rest: unknown[]) =>
+      Reflect.apply(timeout, window, [counted("timer", site(), callback), delay, ...rest]),
+    setInterval: (callback: TimerHandler, delay?: number, ...rest: unknown[]) =>
+      Reflect.apply(interval, window, [counted("timer", site(), callback), delay, ...rest]),
+  });
   return {
     async rest(ms = 2000): Promise<Wakeups> {
       counts.clear();
@@ -92,9 +90,11 @@ export function wakeupCounter() {
       return { frames, timers, animations, sites: [...counts].sort((a, b) => b[1] - a[1]) };
     },
     restore() {
-      window.requestAnimationFrame = raf;
-      window.setTimeout = timeout as unknown as typeof window.setTimeout;
-      window.setInterval = interval as unknown as typeof window.setInterval;
+      Object.assign(window, {
+        requestAnimationFrame: raf,
+        setTimeout: timeout,
+        setInterval: interval,
+      });
     },
   };
 }

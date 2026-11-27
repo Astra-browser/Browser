@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import type { WorkExecutionFact } from "$shared/ipc/bindings";
+import { executionFact, executionStep } from "./work-fixtures";
+import type { WorkExecutionFact, WorkPartFactV1_Deserialize } from "$shared/ipc/bindings";
 import { columnsOf, partColumns } from "../lib/run/columns";
 import { runParts } from "../lib/run/parts";
 
@@ -91,7 +92,7 @@ const TITLES = { search: "Search", unread: "Couldn’t open", computer: "This Ma
 /** A trip run as the lead does it: a search, a page opened from it, then stay and flights at once. */
 function trip(stage: "begun" | "started" | "done"): WorkExecutionFact {
   const yc = "https://www.ycombinator.com/apply";
-  const part = (key: string, at: number, title: string) => ({
+  const part = (key: string, at: number, title: string): WorkPartFactV1_Deserialize => ({
     id: ulid(at, key),
     title,
     helper: "browser",
@@ -100,42 +101,59 @@ function trip(stage: "begun" | "started" | "done"): WorkExecutionFact {
     ...(stage !== "begun" ? { started_ms: String(at + 5) } : {}),
     ...(stage === "done" ? { ended_ms: String(at + 60_000) } : {}),
   });
-  return {
+  return executionFact({
     id: "run",
-    spec: {},
     status: stage === "done" ? "completed" : "running",
     attempts: [],
     artifacts: [],
     provider_evidence: [
       {
         id: "found",
-        evidence: { citations: [{ url: yc, title: "Apply to YC" }] },
+        node: "node",
+        attempt: "attempt",
+        evidence: {
+          version: 1,
+          provider: "open_ai",
+          model: "m",
+          response_model: "m",
+          response_id: "r",
+          search_call_id: "s",
+          answer: "",
+          citations: [{ url: yc, title: "Apply to YC", start_index: 0, end_index: 1 }],
+          actual_input_tokens: 0,
+          actual_output_tokens: 0,
+        },
       },
     ],
     user_artifacts: [],
     steps: [
-      {
+      executionStep({
         id: ulid(T, "S"),
         turn: 1,
         status: "succeeded",
         evidence: "found",
         kind: { kind: "search", query: "YC W27 dates" },
-      },
-      { id: ulid(T + 4_000, "R"), turn: 2, status: "succeeded", kind: { kind: "read", url: yc } },
+      }),
+      executionStep({
+        id: ulid(T + 4_000, "R"),
+        turn: 2,
+        status: "succeeded",
+        kind: { kind: "read", url: yc },
+      }),
       ...(stage === "begun"
         ? []
         : [
-            {
+            executionStep({
               id: ulid(T + 20_000, "A"),
               turn: 3,
               part: ulid(T + 10_000, "STAY"),
               status: "running",
               kind: { kind: "read", url: "https://www.airbnb.com/s/sf" },
-            },
+            }),
           ]),
     ],
     parts: [part("STAY", T + 10_000, "Airbnb stay"), part("FLY", T + 10_001, "Flights")],
-  } as unknown as WorkExecutionFact;
+  });
 }
 
 test("a part stands in its own column from the moment it appears, and never moves", () => {

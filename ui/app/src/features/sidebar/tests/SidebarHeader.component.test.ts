@@ -5,6 +5,7 @@ import { surface } from "$domain/surface";
 import { tabs } from "$domain/tabs";
 import { clearRequest } from "$domain/site-data";
 import type { BlockerStatusView } from "$shared/ipc/bindings";
+import { blockerSiteFixture, blockerStatusFixture } from "$shared/testing/blocker";
 import { ContextMenu } from "$features/menus";
 import { revision, tabFixture } from "$shared/testing/fixtures";
 import { emitNativeEvent } from "$shared/testing/native-events";
@@ -13,12 +14,12 @@ import SidebarHeader from "../components/SidebarHeader.svelte";
 const native = vi.hoisted(() => ({
   setProtected: vi.fn(async (_protect: boolean) => true),
   kind: "default" as "default" | "incognito",
-  status: null as unknown as BlockerStatusView,
+  status: null as BlockerStatusView | null,
 }));
 
 vi.mock("$domain/blocker", async (original) => ({
   ...(await original<typeof import("$domain/blocker")>()),
-  blocker: { status: () => native.status },
+  blocker: { status: () => native.status! },
   blockerSites: { setProtected: native.setProtected },
 }));
 vi.mock("$domain/webext", () => ({ webext: { isAvailable: () => false } }));
@@ -35,30 +36,11 @@ vi.mock("$shared/ipc/bindings", async () => {
 const CONTEXT = { profile: "p1", tab: "tab-1", site: "example.com", revision: "1" };
 
 function blocking(site: Record<string, unknown> = {}): BlockerStatusView {
-  return {
-    protection: "active",
-    applied_enabled: true,
-    desired_enabled: true,
-    can_enable: true,
-    preference: "authoritative",
-    site: {
-      context: CONTEXT,
-      paused: false,
-      private_session: false,
-      ready: true,
-      busy: false,
-      hides: [],
-      ...site,
-    },
-  } as unknown as BlockerStatusView;
+  return blockerStatusFixture({ site: blockerSiteFixture({ context: CONTEXT, ...site }) });
 }
 
 const noSite = () =>
-  ({
-    protection: "unavailable",
-    applied_enabled: null,
-    site: null,
-  }) as unknown as BlockerStatusView;
+  blockerStatusFixture({ protection: "unavailable", applied_enabled: null, site: null });
 
 let clock = Date.now();
 const stamp = () => revision((clock += 1));

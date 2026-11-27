@@ -46,7 +46,7 @@
     line("M20 18.5L16 18.5M20 15.5L16 15.5", "3"),
     line("M22 12L2 12", "4"),
     line("M12 22L12 2", "5"),
-  ] as unknown as IconSvgElement;
+  ] satisfies IconSvgElement;
 
   let {
     result = null,
@@ -68,8 +68,8 @@
     /** Set for a tool destination, which has no native result behind it. */
     icon?: IconSvgElement | null;
     /** A shortcut that runs this row, shown in place of its kind. */
-    keys?: string[];
-    calculation?: Calculation;
+    keys?: string[] | undefined;
+    calculation?: Calculation | undefined;
     id: string;
     index: number;
     setsize: number;

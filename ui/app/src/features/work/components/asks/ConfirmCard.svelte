@@ -25,7 +25,7 @@
     placement?: "canvas" | "island";
     busy?: boolean;
     ondecide: (decision: ConfirmDecision) => void;
-    onopenpage?: () => void;
+    onopenpage?: (() => void) | undefined;
   } = $props();
 
   const what = $derived(ask.headline.replace(/\s+as you\?$|\?$/u, ""));

@@ -87,7 +87,7 @@
         .join(" ")}
       side="top"
       align="start"
-      customAnchor={sheet}
+      customAnchor={sheet ?? null}
       sideOffset={sheet ? 10 : 12}
       collisionPadding={12}
       preventScroll={false}

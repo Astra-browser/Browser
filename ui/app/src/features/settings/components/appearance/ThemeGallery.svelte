@@ -5,7 +5,7 @@
 
   let { editor, mode }: { editor: ThemeEditor; mode: Mode } = $props();
 
-  type Card = { id: string; name: string; seeds: Seeds; from?: string };
+  type Card = { id: string; name: string; seeds: Seeds; from?: string | undefined };
   let cards = $derived.by((): Card[] => {
     const list: Card[] = palette.presets.map((entry) => ({
       id: entry.id,

@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import type { WorkExecutionFact } from "$shared/ipc/bindings";
 import { freeSpot } from "../lib/free-space";
 import { provenance } from "../lib/run/provenance";
 import { pageName } from "../lib/run/sources";
@@ -7,21 +6,29 @@ import { versus } from "../lib/board/versus";
 import { pickOf } from "../components/objects/sheet";
 import type { PicksView, SheetView } from "../lib/board/types";
 import type { PageGroup } from "../lib/project-environment-stage";
+import { executionFact, executionStep, workArtifact } from "./work-fixtures";
 
 const step = (id: string, url: string, artifacts: string[] = [], title?: string) =>
-  ({
+  executionStep({
     id,
     kind: { kind: "read", url },
-    status: "succeeded",
     artifacts,
     ...(title ? { local: { page_title: title } } : {}),
-  }) as unknown as NonNullable<WorkExecutionFact["steps"]>[number];
+  });
 
-const run = {
+const run = executionFact({
   id: "run",
   artifacts: [
-    { id: "a1", evidence: [{ extraction_id: "x1", source_id: 1 }], data: { kind: "findings" } },
-    { id: "a2", evidence: [{ extraction_id: "x2", source_id: 1 }], data: { kind: "findings" } },
+    workArtifact({
+      id: "a1",
+      evidence: [{ extraction_id: "x1", source_id: 1 }],
+      data: { kind: "findings", items: [] },
+    }),
+    workArtifact({
+      id: "a2",
+      evidence: [{ extraction_id: "x2", source_id: 1 }],
+      data: { kind: "findings", items: [] },
+    }),
   ],
   steps: [
     step("s0", "https://www.lego.com/en-us/themes/architecture"),
@@ -29,10 +36,13 @@ const run = {
     step("s2", "https://www.lego.com/en-us/product/tower-bridge-21067", ["a2"]),
   ],
   provider_evidence: [],
-} as unknown as WorkExecutionFact;
+});
 
-const group = (id: string, url: string, steps: string[]): PageGroup =>
-  ({ id, url, steps: steps.map((each) => ({ id: each })) }) as unknown as PageGroup;
+const group = (id: string, url: string, steps: string[]): PageGroup => ({
+  id,
+  url,
+  steps: steps.map((each) => executionStep({ id: each })),
+});
 const pages = [
   group("theme", "https://www.lego.com/en-us/themes/architecture", ["s0"]),
   group("paris", "https://www.lego.com/en-us/product/paris-21064", ["s1"]),
