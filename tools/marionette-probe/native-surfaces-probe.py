@@ -474,6 +474,320 @@ const done = arguments[arguments.length - 1];
       out.normalPeek = await host.Peek.list({ window_id: out.normalWindowId });
     }
     try { privateWin?.close(); } catch (e) {}
+
+    // Entry-point proof. Every suppressed entry point is called and the
+    // knock-on state captured. Each row records why it exists; a failing row
+    // is evidence that the gate is not structural, not a probe defect.
+    out.entryPoints = await (async () => {
+      const rows = {};
+      const importModule = (uri) => {
+        try {
+          return ChromeUtils.importESModule(uri);
+        } catch (e) {
+          return { __error: String(e && e.message || e) };
+        }
+      };
+      const visible = (el) => {
+        if (!el) {
+          return false;
+        }
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return (
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
+      };
+      const sidebarSnap = () => {
+        const c = window.SidebarController;
+        let ui = null;
+        try {
+          ui = c ? c.getUIState() : null;
+        } catch (e) {
+          ui = "throw:" + String(e && e.message || e);
+        }
+        return {
+          initialized: c?.initialized === true,
+          state: !!c?._state,
+          sidebarMainDefined: !!customElements.get("sidebar-main"),
+          densityObserver: !!window.gUIDensity?._sidebarStateObserver,
+          observers: {
+            fullscreen: !!c?._fullscreenObserver,
+            locales: !!c?._localesObserverAdded,
+            tabstrip: !!c?._tabstripOrientationObserverAdded,
+            aiWindow: !!c?._aiWindowObserverAdded,
+            windowRestored: !!c?._windowRestoredObserverAdded,
+          },
+          getUIState: ui,
+          containerVisible: visible(document.getElementById("sidebar-container")),
+          boxVisible: visible(document.getElementById("sidebar-box")),
+        };
+      };
+      const c = window.SidebarController;
+      const sidebarRow = async (name, why, fn) => {
+        let reply = null;
+        let error = null;
+        try {
+          reply = await fn();
+        } catch (e) {
+          error = String(e && e.message || e);
+        }
+        rows[name] = {
+          why,
+          reply: reply === undefined ? null : reply,
+          error,
+          after: sidebarSnap(),
+        };
+      };
+
+      await sidebarRow(
+        "sidebar.init",
+        "SidebarController.init must not run from any caller",
+        () => c.init()
+      );
+      await sidebarRow(
+        "sidebar.show",
+        "panel switching and menus call show()",
+        () => c.show("viewBookmarksSidebar")
+      );
+      await sidebarRow(
+        "sidebar.showInitially",
+        "startup restore calls showInitially()",
+        () => c.showInitially("viewHistorySidebar")
+      );
+      await sidebarRow(
+        "sidebar.toggle",
+        "toolbar and menu toggles call toggle()",
+        () => c.toggle("viewTabsSidebar")
+      );
+      await sidebarRow(
+        "sidebar.handleToolbarButtonClick",
+        "the toolbar sidebar button dispatches here",
+        () => c.handleToolbarButtonClick()
+      );
+      await sidebarRow(
+        "sidebar.startDelayedLoad",
+        "the sessionstore startup category used to call this",
+        () => c.startDelayedLoad()
+      );
+
+      // A real extension with sidebar_action and open_at_install: installing
+      // it drives ext-sidebarAction.build(), which calls show().
+      const extensionID = "probe-sidebar@astra.test";
+      let install = null;
+      try {
+        const { AddonManager } = ChromeUtils.importESModule(
+          "resource://gre/modules/AddonManager.sys.mjs"
+        );
+        await AddonManager.readyPromise;
+        const { FileUtils } = ChromeUtils.importESModule(
+          "resource://gre/modules/FileUtils.sys.mjs"
+        );
+        const addon = await AddonManager.installTemporaryAddon(
+          new FileUtils.File(arguments[0])
+        );
+        install = addon ? addon.id : null;
+      } catch (e) {
+        install = "error:" + String(e && e.message || e);
+      }
+      await sleep(1500);
+      rows["sidebar.extensionSidebarAction"] = {
+        why: "an extension sidebar_action install/open must not build the native sidebar",
+        install,
+        after: sidebarSnap(),
+      };
+      await sidebarRow(
+        "sidebar.extensionOpen",
+        "ext-sidebarAction.open() calls show() with the addon id",
+        () => c.show(extensionID)
+      );
+      await sidebarRow(
+        "sidebar.genaiChatSidebar",
+        "GenAI opens its chat with show(viewGenaiChatSidebar)",
+        () => c.show("viewGenaiChatSidebar")
+      );
+      await sidebarRow(
+        "sidebar.syncTabsSidebar",
+        "the synced-tabs entry point calls show(viewTabsSidebar)",
+        () => c.show("viewTabsSidebar")
+      );
+
+      const GenAI = importModule("moz-src:///browser/components/genai/GenAI.sys.mjs").GenAI;
+      const LinkPreview = importModule(
+        "moz-src:///browser/components/genai/LinkPreview.sys.mjs"
+      ).LinkPreview;
+      const { AutoTabGroupingSuggestions } = importModule(
+        "moz-src:///browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs"
+      );
+      const { AIWindow } = importModule(
+        "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs"
+      );
+      const { createEngine } = importModule(
+        "chrome://global/content/ml/EngineProcess.sys.mjs"
+      );
+      const { MLEngineParent } = importModule(
+        "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs"
+      );
+      const { TranslationsParent } = importModule(
+        "resource://gre/actors/TranslationsParent.sys.mjs"
+      );
+
+      let err = null;
+      try {
+        GenAI.init();
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.genAIInit"] = {
+        why: "GenAI.init must not register menus, listeners, pref observers or Glean",
+        error: err,
+        after: { initialized: GenAI?._initialized === true },
+      };
+
+      err = null;
+      try {
+        LinkPreview.init(window);
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.linkPreviewInit"] = {
+        why: "LinkPreview.init must not add per-window listeners, pref observers or Glean",
+        error: err,
+        after: {
+          windowState: LinkPreview?._windowStates?.has(window) === true,
+          cardDefined: !!customElements.get("link-preview-card"),
+        },
+      };
+
+      // The preload is pref-gated; turn it on so the guard, not the pref,
+      // is what this row proves. The inner download is not awaited.
+      const PRELOAD_PREF = "browser.smartwindow.autoTabGrouping.preloadModels";
+      let hadPref = false;
+      let oldPref = false;
+      try {
+        hadPref = Services.prefs.prefHasUserValue(PRELOAD_PREF);
+        oldPref = Services.prefs.getBoolPref(PRELOAD_PREF, false);
+      } catch (e) {}
+      err = null;
+      let preloadPromiseSet = false;
+      try {
+        Services.prefs.setBoolPref(PRELOAD_PREF, true);
+        AutoTabGroupingSuggestions.preloadModels();
+        preloadPromiseSet = !!AutoTabGroupingSuggestions?._preloadPromise;
+      } catch (e) {
+        err = String(e && e.message || e);
+      } finally {
+        try {
+          if (hadPref) {
+            Services.prefs.setBoolPref(PRELOAD_PREF, oldPref);
+          } else {
+            Services.prefs.clearUserPref(PRELOAD_PREF);
+          }
+        } catch (e) {}
+      }
+      rows["ai.autoTabGroupingPreload"] = {
+        why: "preloadModels must not reach the model hub while the pref is on",
+        error: err,
+        after: { preloadPromiseSet },
+      };
+
+      err = null;
+      const abort = new AbortController();
+      const abortTimer = setTimeout(() => abort.abort(), 150);
+      try {
+        await createEngine(
+          {
+            engineId: "probe-missing-engine",
+            modelId: "probe-missing-model",
+            featureId: "probe-missing-feature",
+          },
+          null,
+          abort.signal
+        );
+      } catch (e) {
+        err = String(e && e.message || e);
+      } finally {
+        clearTimeout(abortTimer);
+      }
+      rows["ai.engineProcessCreateEngine"] = {
+        why: "createEngine must refuse before an engine process or model fetch",
+        error: err,
+      };
+
+      err = null;
+      try {
+        await MLEngineParent.prototype.getEngine.call(
+          { notificationsCallback: null },
+          { pipelineOptions: { engineId: "" }, abortSignal: null }
+        );
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.mlEngineParentGetEngine"] = {
+        why: "getEngine must refuse before acquiring an engine",
+        error: err,
+      };
+
+      const obsCount = (topic) => {
+        let count = 0;
+        try {
+          const enumerator = Services.obs.enumerateObservers(topic);
+          while (enumerator.hasMoreElements()) {
+            enumerator.getNext();
+            count += 1;
+          }
+        } catch (e) {}
+        return count;
+      };
+      const topics = ["intl:app-locales-changed", "translations:pref-changed"];
+      const beforeObs = Object.fromEntries(topics.map((t) => [t, obsCount(t)]));
+      err = null;
+      try {
+        TranslationsParent.ensurePrefObservers();
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      const afterObs = Object.fromEntries(topics.map((t) => [t, obsCount(t)]));
+      rows["ai.translationsEnsurePrefObservers"] = {
+        why: "ensurePrefObservers must not register translations pref observers",
+        error: err,
+        after: {
+          delta: Object.fromEntries(
+            topics.map((t) => [t, afterObs[t] - beforeObs[t]])
+          ),
+          counts: afterObs,
+        },
+      };
+
+      err = null;
+      try {
+        TranslationsParent.prototype.actorCreated.call({
+          browsingContext: gBrowser.selectedBrowser.browsingContext,
+        });
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.translationsActorCreated"] = {
+        why: "actorCreated must return before touching actor state",
+        error: err,
+      };
+
+      err = null;
+      try {
+        AIWindow.init(window);
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.aiWindowInit"] = {
+        why: "AIWindow.init keeps its pref gate and must not build the surface",
+        error: err,
+        after: { windowState: AIWindow?._windowStates?.has(window) === true },
+      };
+
+      return rows;
+    })();
     done(JSON.stringify(out));
   } catch (e) {
     done(JSON.stringify({
@@ -500,6 +814,24 @@ def main():
     profile = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="astra-native-")
     outdir = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="astra-native-out-")
     os.makedirs(outdir, exist_ok=True)
+    # A real temporary extension: sidebar_action plus open_at_install is what
+    # ext-sidebarAction.build() turns into SidebarController.show(id).
+    ext_dir = os.path.join(outdir, "probe-sidebar-ext")
+    os.makedirs(ext_dir, exist_ok=True)
+    with open(os.path.join(ext_dir, "manifest.json"), "w") as f:
+        json.dump({
+            "manifest_version": 2,
+            "name": "Astra probe sidebar",
+            "version": "1.0",
+            "browser_specific_settings": {"gecko": {"id": "probe-sidebar@astra.test"}},
+            "sidebar_action": {
+                "default_title": "Astra probe",
+                "default_panel": "panel.html",
+                "open_at_install": True,
+            },
+        }, f, indent=2)
+    with open(os.path.join(ext_dir, "panel.html"), "w") as f:
+        f.write("<!doctype html><meta charset=utf-8><title>probe</title><p>probe</p>\n")
     subprocess.run(["rm", "-rf", profile], check=True)
     os.makedirs(profile, exist_ok=True)
     errlog = open(os.path.join(outdir, "stderr.log"), "wb")
@@ -524,7 +856,7 @@ def main():
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(18)
-        raw = m.async_script(SPLIT_SCRIPT, timeout=120)
+        raw = m.async_script(SPLIT_SCRIPT, [os.path.abspath(ext_dir)], timeout=180)
         results = json.loads(raw) if isinstance(raw, str) else raw
         with open(os.path.join(outdir, "native-surfaces.json"), "w") as f:
             json.dump(results, f, indent=2)
@@ -726,6 +1058,97 @@ def main():
                                 (row.get("private") is True)
                                 for row in (results.get("normalPeek") or {}).get("peeks", [])
                             )))
+        entry = results.get("entryPoints") or {}
+
+        def sidebar_clean(after):
+            after = after or {}
+            return (
+                after.get("initialized") is False
+                and after.get("state") is False
+                and after.get("sidebarMainDefined") is False
+                and after.get("densityObserver") is False
+                and not any((after.get("observers") or {}).values())
+                and after.get("getUIState") is None
+                and after.get("containerVisible") is False
+                and after.get("boxVisible") is False
+            )
+
+        sidebar_rows = [
+            "sidebar.init",
+            "sidebar.show",
+            "sidebar.showInitially",
+            "sidebar.toggle",
+            "sidebar.handleToolbarButtonClick",
+            "sidebar.startDelayedLoad",
+            "sidebar.extensionOpen",
+            "sidebar.genaiChatSidebar",
+            "sidebar.syncTabsSidebar",
+        ]
+        for name in sidebar_rows:
+            row = entry.get(name) or {}
+            checks.append(check(
+                results,
+                f"{name} leaves the native sidebar inert",
+                row.get("error") is None and sidebar_clean(row.get("after")),
+                json.dumps({"why": row.get("why"), "error": row.get("error"),
+                            "after": row.get("after")})[:700]))
+        extension_row = entry.get("sidebar.extensionSidebarAction") or {}
+        checks.append(check(
+            results,
+            "an installed extension sidebar_action opens nothing",
+            extension_row.get("install") == "probe-sidebar@astra.test"
+            and sidebar_clean(extension_row.get("after")),
+            json.dumps(extension_row)[:700]))
+
+        ai_genai = entry.get("ai.genAIInit") or {}
+        checks.append(check(
+            results, "GenAI.init leaves GenAI uninitialised",
+            ai_genai.get("error") is None
+            and (ai_genai.get("after") or {}).get("initialized") is False,
+            json.dumps(ai_genai)[:700]))
+        ai_lp = entry.get("ai.linkPreviewInit") or {}
+        checks.append(check(
+            results, "LinkPreview.init adds no window state or custom element",
+            ai_lp.get("error") is None
+            and (ai_lp.get("after") or {}).get("windowState") is False
+            and (ai_lp.get("after") or {}).get("cardDefined") is False,
+            json.dumps(ai_lp)[:700]))
+        ai_preload = entry.get("ai.autoTabGroupingPreload") or {}
+        checks.append(check(
+            results, "auto-tab-grouping preload never reaches the model hub",
+            ai_preload.get("error") is None
+            and (ai_preload.get("after") or {}).get("preloadPromiseSet") is False,
+            json.dumps(ai_preload)[:700]))
+        refusal = "ML engines are not available in Astra."
+        ai_create = entry.get("ai.engineProcessCreateEngine") or {}
+        checks.append(check(
+            results, "createEngine refuses before an engine process",
+            ai_create.get("error") == refusal, json.dumps(ai_create)[:700]))
+        ai_parent = entry.get("ai.mlEngineParentGetEngine") or {}
+        checks.append(check(
+            results, "MLEngineParent.getEngine refuses before acquiring a model",
+            ai_parent.get("error") == refusal, json.dumps(ai_parent)[:700]))
+        ai_prefobs = entry.get("ai.translationsEnsurePrefObservers") or {}
+        prefobs_delta = (ai_prefobs.get("after") or {}).get("delta") or {}
+        checks.append(check(
+            results, "translations registers no pref observer",
+            ai_prefobs.get("error") is None
+            and prefobs_delta.get("intl:app-locales-changed") == 0
+            and prefobs_delta.get("translations:pref-changed") == 0
+            and (ai_prefobs.get("after") or {}).get("counts", {}).get(
+                "translations:pref-changed") == 0,
+            json.dumps(ai_prefobs)[:700]))
+        ai_actor = entry.get("ai.translationsActorCreated") or {}
+        checks.append(check(
+            results, "translations actorCreated does not touch actor state",
+            ai_actor.get("error") is None, json.dumps(ai_actor)[:700]))
+        ai_window = entry.get("ai.aiWindowInit") or {}
+        checks.append(check(
+            results, "AIWindow.init keeps the pref gate",
+            ai_window.get("error") is None
+            and (ai_window.get("after") or {}).get("windowState") is False,
+            json.dumps(ai_window)[:700]))
+
         failed = checks.count(False)
         print(f"\nnative surfaces live: {len(checks) - failed}/{len(checks)} passed", flush=True)
         return 0 if failed == 0 else 1
