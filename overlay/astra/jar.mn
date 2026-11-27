@@ -85,6 +85,7 @@ astra.jar:
   content/astra/res/host/SpaceClone.sys.mjs (host/SpaceClone.sys.mjs)
   content/astra/res/host/SpaceExtensions.sys.mjs (host/SpaceExtensions.sys.mjs)
   content/astra/res/host/SpaceHistory.sys.mjs (host/SpaceHistory.sys.mjs)
+  content/astra/res/host/SplitAdapter.sys.mjs (host/SplitAdapter.sys.mjs)
   content/astra/res/host/SplitView.sys.mjs (host/SplitView.sys.mjs)
   content/astra/res/host/System.sys.mjs (host/System.sys.mjs)
   content/astra/res/host/TabGroups.sys.mjs (host/TabGroups.sys.mjs)
