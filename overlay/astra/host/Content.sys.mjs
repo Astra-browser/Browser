@@ -446,13 +446,21 @@ export function printBrowser(browser) {
     }
     const manager = PrintUtils.getTabDialogBox?.(browser)?.getTabDialogManager?.();
     const before = manager?._dialogs?.length ?? 0;
+    // A profile configured for silent printing opens no preview; the engine is
+    // still printing, so the press must not be reported as a failed preview.
+    let silent = false;
+    try {
+      silent = win.Services?.prefs?.getBoolPref("print.always_print_silent", false) === true;
+    } catch {
+      silent = false;
+    }
     PrintUtils.startPrintWindow(browsingContext, {});
     const dialogs = manager?._dialogs;
     if (!Array.isArray(dialogs)) return true;
-    return (
-      dialogs.length > before &&
-      dialogs.slice(before).some((dialog) => dialog?._frame != null)
-    );
+    if (dialogs.length > before) {
+      return dialogs.slice(before).some((dialog) => dialog?._frame != null);
+    }
+    return silent;
   } catch {
     return false;
   }
