@@ -38,7 +38,7 @@
    * names, when the cache holds its icon, else the site it was found on.
    */
   const logo = $derived.by(() => {
-    const named = /(?:,| at | Â· )\s*([\p{L}\p{N}][\p{L}\p{N} .&-]{1,40})$/u.exec(entity.name)?.[1];
+    const named = /(?:,| at | · )\s*([\p{L}\p{N}][\p{L}\p{N} .&-]{1,40})$/u.exec(entity.name)?.[1];
     const guess =
       named && ["job", "company", "repo", "person"].includes(entity.facet)
         ? `${named.toLowerCase().replace(/[^a-z0-9]+/gu, "")}.com`
@@ -102,7 +102,7 @@
       <p class="pop-name">{entity.name}</p>
       {#if entity.descriptor}<p class="pop-descriptor">{entity.descriptor}</p>{/if}
       {#if entity.price || entity.time}<p class="pop-money">
-          {[entity.price, entity.time].filter(Boolean).join(" Â· ")}
+          {[entity.price, entity.time].filter(Boolean).join(" · ")}
         </p>{/if}
       {#if typed.length}<dl class="pop-facts">
           {#each typed as fact (fact.label)}<div>

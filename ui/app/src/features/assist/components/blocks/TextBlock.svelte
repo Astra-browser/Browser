@@ -124,7 +124,7 @@
     style:top="{peek.y}px"
     style:inline-size="{peek.width}px"
   >
-    <p class="quote">â€œ{cite.excerpt}â€</p>
+    <p class="quote">“{cite.excerpt}”</p>
     <p class="where">
       {inert
         ? m.assist_cite_gone()

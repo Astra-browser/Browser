@@ -21,7 +21,7 @@
           const heading = /^(#{1,6})\s+(.*)$/u.exec(line);
           if (heading)
             return { kind: "heading" as const, text: heading[2]!, level: heading[1]!.length };
-          const item = /^(?:[-*â€¢]|\d+[.)])\s+(.*)$/u.exec(line);
+          const item = /^(?:[-*•]|\d+[.)])\s+(.*)$/u.exec(line);
           if (item) return { kind: "item" as const, text: item[1]!, level: 0 };
           return { kind: "text" as const, text: line, level: 0 };
         }),

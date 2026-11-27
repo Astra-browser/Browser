@@ -29,9 +29,9 @@
     painted away must not be a tab stop: a keyboard walk used to land on a 26px
     button at `opacity: 0` sitting over the address pill, with no ring and no
     name to announce. It is focusable and announced exactly while it is
-    revealed, and the reveal is read from the same facts the stylesheet uses â€”
+    revealed, and the reveal is read from the same facts the stylesheet uses —
     the pointer in the column, the field's focus, the peek card, a warning, its
-    own open panel â€” so the pointer behaviour is unchanged.
+    own open panel — so the pointer behaviour is unchanged.
   */
   let root = $state<HTMLElement | null>(null);
   let trigger = $state<HTMLButtonElement | null>(null);

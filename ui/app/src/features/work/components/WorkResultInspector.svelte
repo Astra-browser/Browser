@@ -137,7 +137,7 @@
           : view?.content.kind === "diagram"
             ? m.work_card_kind_diagram()
             : view?.content.kind === "code"
-              ? `${m.work_card_kind_code()} Â· ${view.content.language}`
+              ? `${m.work_card_kind_code()} · ${view.content.language}`
               : m.work_env_result(),
   );
   const meta = $derived.by(() => {
