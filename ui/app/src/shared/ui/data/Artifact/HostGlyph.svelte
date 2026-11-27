@@ -9,7 +9,7 @@
     url = "",
     file = false,
     size = 16,
-  }: { host?: string; url?: string; file?: boolean; size?: number } = $props();
+  }: { host?: string; url?: string | undefined; file?: boolean; size?: number } = $props();
   const resolve = siteMarks();
   const mark = $derived(!file && resolve ? resolve(url || host) : null);
 </script>

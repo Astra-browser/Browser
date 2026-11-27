@@ -12,16 +12,18 @@
     card = false,
     paragraphs = [],
   }: {
-    document?: NoteDocument | null;
+    document?: NoteDocument | null | undefined;
     node?: DocumentNode;
     /** Links open through a native intent; chrome never navigates itself. */
-    onlink?: (href: string) => void;
+    onlink?: ((href: string) => void) | undefined;
     /** The result card: the lead and the section headings; the steps stand beside it as cards. */
     card?: boolean;
     /** Plain paragraphs, for a card whose document carries no formatting. */
     paragraphs?: readonly string[];
   } = $props();
-  const digest = $derived(card ? documentDigest({ paragraphs, formatted: document }) : null);
+  const digest = $derived(
+    card ? documentDigest({ paragraphs, formatted: document ?? null }) : null,
+  );
   const root = $derived(node ?? document?.document);
   const children = $derived(root?.content ?? []);
   function href(text: DocumentNode): string | null {

@@ -11,7 +11,7 @@
     within = false,
   }: {
     block: TableBlock;
-    actions?: BoardActions;
+    actions?: BoardActions | undefined;
     open?: boolean;
     /** Drawn inside another block, which opens and closes it. */
     within?: boolean;

@@ -17,8 +17,8 @@
     detail: "full" | "overview" | "tile";
     summary: string;
     settled: boolean;
-    onevidence?: (reference: ChartEvidence) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   let width = $state(0);
   let height = $state(0);

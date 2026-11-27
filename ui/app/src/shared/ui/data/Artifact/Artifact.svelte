@@ -28,9 +28,9 @@
     card = false,
   }: {
     artifact: ArtifactView;
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
     /** Prose links open through a native intent (the Work pane or a tab). */
-    onlink?: (href: string) => void;
+    onlink?: ((href: string) => void) | undefined;
     embedded?: boolean;
     /** The card version of a plot: no readout, no values table. */
     compact?: boolean;

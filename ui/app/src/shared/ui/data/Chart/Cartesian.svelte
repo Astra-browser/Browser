@@ -26,8 +26,8 @@
     uid: string;
     height: number;
     settled: boolean;
-    onevidence?: (reference: ChartEvidence) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   /** An average glyph's advance at the caption size, for room only, never for layout of the marks. */
   const CHAR = 6.5;

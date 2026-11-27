@@ -3,9 +3,9 @@
   export type Suggestion = {
     id: string;
     label: string;
-    detail?: string;
+    detail?: string | undefined;
     icon: IconSvgElement;
-    hint?: string;
+    hint?: string | undefined;
     choose: () => void;
   };
 </script>

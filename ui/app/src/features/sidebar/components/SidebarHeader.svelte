@@ -34,11 +34,11 @@
     utilities?: Snippet;
     /** The page's own controls, composed by the shell so both places that
      *  draw them mount the same component. */
-    nav?: Snippet;
+    nav?: Snippet | undefined;
     /** The address field, in the column's head instead of the content bar. */
-    field?: Snippet;
+    field?: Snippet | undefined;
     /** Puts the column away. The head's own end, after the page controls. */
-    ontoggle?: () => void;
+    ontoggle?: (() => void) | undefined;
   } = $props();
 
   let active = $derived(tabs.activeTab());

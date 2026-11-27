@@ -33,8 +33,8 @@
     diagram?: DiagramBlock["diagram"];
     /** The room the picture has; a wider picture is drawn smaller to fit. */
     width: number;
-    actions?: BoardActions;
-    ask?: (subject: string) => void;
+    actions?: BoardActions | undefined;
+    ask?: ((subject: string) => void) | undefined;
     /** Holds the picture to one way of reading; otherwise the one that fits. */
     way?: DiagramWay;
   } = $props();
@@ -217,13 +217,13 @@
         {#if opened === node.id}
           <Popover label={node.name} onclose={() => (opened = null)}>
             <p class="pop-kind">
-              {diagramKindLabel(node.kind)}{#if node.vendor}<span> · {node.vendor}</span>{/if}
+              {diagramKindLabel(node.kind)}{#if node.vendor}<span> Â· {node.vendor}</span>{/if}
             </p>
             <p class="pop-name">{node.name}</p>
             {#if node.note}<p class="pop-note">{node.note}</p>{/if}
             {#if joined(node.id).length}<ul class="pop-links" aria-label={m.work_board_connects()}>
                 {#each joined(node.id) as link, index (index)}<li>
-                    <span class="way">{link.way === "out" ? "→" : "←"}</span>
+                    <span class="way">{link.way === "out" ? "â†’" : "â†"}</span>
                     <span class="other">{byId.get(link.other)?.name ?? link.other}</span>
                     {#if link.label}<span class="via">{link.label}</span>{/if}
                   </li>{/each}

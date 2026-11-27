@@ -13,7 +13,7 @@
     text: string;
     cites: readonly PageAssistCiteV1[];
     /** The latest deltas while the text streams. */
-    arrivals?: readonly Arrival[];
+    arrivals?: readonly Arrival[] | undefined;
     /** The pages it read changed since: its cites no longer jump. */
     inert?: boolean;
     /** False when the words could not be found on the page. */
@@ -124,7 +124,7 @@
     style:top="{peek.y}px"
     style:inline-size="{peek.width}px"
   >
-    <p class="quote">“{cite.excerpt}”</p>
+    <p class="quote">â€œ{cite.excerpt}â€</p>
     <p class="where">
       {inert
         ? m.assist_cite_gone()

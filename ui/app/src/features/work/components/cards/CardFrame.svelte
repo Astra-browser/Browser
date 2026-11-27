@@ -31,11 +31,11 @@
     title?: string;
     icon?: IconSvgElement;
     /** A mark in place of the icon plate: a favicon, a strip of them. */
-    leading?: Snippet;
+    leading?: Snippet | undefined;
     /** The header's other end: an elapsed time, a count. */
     aside?: Snippet;
     /** A picture above the header. */
-    hero?: Snippet;
+    hero?: Snippet | undefined;
     /** A tally beside the title, in tabular numerals. */
     count?: number;
     lines?: 1 | 2;
@@ -43,14 +43,14 @@
     selected?: boolean;
     /** The stage a run is working in right now. */
     active?: boolean;
-    unavailable?: boolean;
+    unavailable?: boolean | undefined;
     dense?: boolean;
     /** A local thing (folder, file, command): its header is a row on main's row plate. */
     row?: boolean;
     /** The card draws its own layout inside the frame. */
     plain?: boolean;
     children?: Snippet;
-    footer?: Snippet;
+    footer?: Snippet | undefined;
   } = $props();
   // Evidence chips and source rows inside a card draw the sites' real marks.
   provideSiteMarks(siteMark);

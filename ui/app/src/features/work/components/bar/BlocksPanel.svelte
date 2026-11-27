@@ -17,7 +17,7 @@
     /** What the panel shows: the kinds of block, or the person's notes to put on the canvas. */
     view?: "blocks" | "notes";
     /** The notes list, when notes are on: Note opens it in place instead of making a blank one. */
-    notes?: Snippet<[() => void]>;
+    notes?: Snippet<[() => void]> | undefined;
     onpick: (kind: BlockKind) => void;
   } = $props();
   const BLOCKS: {

@@ -50,9 +50,9 @@
     /** Opens this page's settings. */
     oncustomize?: () => void;
     /** Opens the account in Settings, or straight onto buying credits. */
-    onaccount?: (intent: "account" | "credits") => void;
+    onaccount?: ((intent: "account" | "credits") => void) | undefined;
     /** Opens Tasks. */
-    ontasks?: () => void;
+    ontasks?: (() => void) | undefined;
     /** Opens Time. */
     ontime?: () => void;
   } = $props();

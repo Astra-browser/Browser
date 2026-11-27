@@ -38,7 +38,7 @@
     axis?: boolean;
     selected?: number;
     /** Choosing a bucket, by click or Enter. */
-    onselect?: (index: number) => void;
+    onselect?: ((index: number) => void) | undefined;
   } = $props();
 
   const uid = $props.id();

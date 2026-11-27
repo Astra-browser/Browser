@@ -13,13 +13,13 @@
     inputProps = {},
   }: {
     inputProps?: Omit<HTMLInputAttributes, "value" | "oninput">;
-    oninput?: (value: string) => void;
+    oninput?: ((value: string) => void) | undefined;
     label: string;
-    ref?: HTMLInputElement;
+    ref?: HTMLInputElement | undefined;
     size?: "chrome" | "page";
-    placeholder?: string;
+    placeholder?: string | undefined;
     value?: string;
-    onsubmit?: (value: string) => void;
+    onsubmit?: ((value: string) => void) | undefined;
   } = $props();
   const uid = $props.id();
 </script>
