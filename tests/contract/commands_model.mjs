@@ -22,9 +22,8 @@ const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).h
 const { Commands, addEventListener, __resetForTests } = HostAPI;
 // The same module instance HostAPI re-exports (one URL, one cache entry), so
 // the reopen seam drives the Commands the product calls.
-const { __setReopenForTests, __resetCommandsForTests } = await import(
-  pathToFileURL(path.join(HOST, "Commands.sys.mjs")).href
-);
+const { __setReopenForTests, __resetCommandsForTests, __bindPrintWindow, __unbindPrintWindow } =
+  await import(pathToFileURL(path.join(HOST, "Commands.sys.mjs")).href);
 
 __resetForTests();
 
@@ -140,6 +139,7 @@ for (const id of [
   check("supported() includes browser.return", supported.includes("browser.return"));
   check("supported() lists the tools", supported.includes("tool.notes") && supported.includes("tool.ai"));
   check("supported() lists the settings sections", supported.includes("settings.ai"));
+  check("supported() lists page.print", supported.includes("page.print"));
   assert.ok(supported.includes("browser.work"));
 }
 
@@ -243,16 +243,83 @@ for (const id of [
   );
 }
 
-// === Print has no Astra surface yet =======================================
+// === Print opens the engine preview for the calling window's tab ==========
 {
-  const { seen, result } = await capture(() => Commands.run({ id: "page.print" }));
-  check("page.print is refused", result.accepted === false);
-  check("page.print names the refusal", result.reason === "unavailable");
-  check(
-    "page.print asks the app for a notice",
-    seen.length === 1 && seen[0] === "notice.print-unavailable",
+  const { Tabs } = HostAPI;
+  const made = await Tabs.create({
+    request_id: "print-tab",
+    url: "https://print.test/page",
+    window_id: "win-print",
+  });
+  await Tabs.select({ request_id: "print-sel", astra_tab_id: made.astra_tab_id });
+  const expected = (await Tabs.list({ request_id: "print-list", window_id: "win-print" }))
+    .selected_tab_id;
+
+  // No mounted window means no live browser: the press is refused by name,
+  // never admitted as a print that cannot happen.
+  const silent = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
   );
-  check("page.print never reaches the native print path", !seen.includes("page.print"));
+  check("page.print without a mounted window is refused", silent.result.accepted === false);
+  check("page.print without a window names the refusal", silent.result.reason === "unavailable");
+  check(
+    "page.print without a window asks for the notice",
+    silent.seen.length === 1 && silent.seen[0] === "notice.print-unavailable",
+  );
+
+  const calls = [];
+  __bindPrintWindow({
+    window_id: "win-print",
+    print: (id) => {
+      calls.push(id);
+      return true;
+    },
+  });
+  const printed = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("page.print is admitted when the preview opens", printed.result.accepted === true);
+  check(
+    "page.print prints the calling window's tab",
+    calls.length === 1 && calls[0] === expected,
+    JSON.stringify({ calls, expected }),
+  );
+  check("page.print announces nothing when it prints", printed.seen.length === 0);
+
+  // A second window does not borrow the mounted window's seam.
+  const other = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-other" }),
+  );
+  check("page.print is refused for a window with no mount", other.result.accepted === false);
+  check("page.print leaves the mounted window's seam alone", calls.length === 1);
+
+  // A preview that did not open is a refusal with the app's notice.
+  __bindPrintWindow({ window_id: "win-print", print: () => false });
+  const failed = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("page.print is refused when the preview does not open", failed.result.accepted === false);
+  check(
+    "a preview that did not open shows the notice",
+    failed.seen.length === 1 && failed.seen[0] === "notice.print-unavailable",
+  );
+
+  __bindPrintWindow({
+    window_id: "win-print",
+    print: () => {
+      throw new Error("gone");
+    },
+  });
+  const thrown = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("a throwing print seam is a refusal", thrown.result.accepted === false);
+
+  __unbindPrintWindow({ window_id: "win-print" });
+  const unbound = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("an unbound window prints nothing", unbound.result.accepted === false);
 }
 
 // === The launcher's key toggles once per press ============================
