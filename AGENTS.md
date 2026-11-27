@@ -51,6 +51,38 @@ is in `docs/astra/DECISIONS.md`, as numbered `D-nn` entries.
 - Never run the engine build without `--jobs 2` (OOM risk).
 - Brand lint, state check and the contract suites must stay green.
 
+## Engineering standards (binding, D-66)
+
+The four errand engineering standards are adopted project-wide and are
+mandatory here, not advisory. They are also in the global
+`C:\Users\Rem\.config\opencode\AGENTS.md`; source of record is
+`D:\errand\docs\adr\0001`–`0004`. Where a rule can be a check, the check is the
+rule (ADR-0002 applied to itself).
+
+- **No `any` (ADR-0001).** `any`, `@ts-ignore` and `as unknown as` are banned in
+  all first-party TypeScript, `ui/**` included, in every position. Use `unknown`
+  at an untrusted boundary and narrow it with a schema or type guard. Keep the
+  strictest compiler settings the code passes. A violation must fail
+  `typecheck`/the check suite; if no check expresses it, add one in the same
+  change rather than relying on review.
+- **Corrections become checks (ADR-0002).** Fix a mistake with a check that
+  fails the build, a type/schema that makes it uncompilable, or a restructure,
+  in that order. Never a new prose paragraph and never a comment. No
+  unreferenced TODO/FIXME/HACK/workaround/quick-fix/for-now language, no
+  commented-out code, and no file more than 20% comment by non-blank lines
+  (engine comments still follow `engine/AGENTS.md`'s strict-minimum rule).
+  Never weaken, delete or rewrite a failing check, contract or probe row to make
+  a change pass: a red probe row is evidence, and editing it is a failed ticket.
+- **Human undo authority (ADR-0003).** Where Astra has an undo/cleanup path,
+  authorise it by the user's action/session, not by a capability that may have
+  expired, been denied or been revoked. Use the same host/engine seam as the
+  forward action and record the outcome (applied/mismatched/failed).
+- **Trust settles on read (ADR-0004).** Where Astra has a trust/verdict model, a
+  read may settle state only when no scheduler exists and the read is the only
+  trigger that keeps the visible verdict truthful. Record it as a trade-off,
+  keep the pure verdict separate from the trigger, and test both. If a
+  scheduler is added, move the trigger in the same change.
+
 ## Agent skills
 
 ### Issue tracker

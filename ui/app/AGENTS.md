@@ -40,5 +40,9 @@ real caller, not a fixture.
 - Identify a native app by this checkout's executable/process before interacting;
   other Astra worktrees may be running. Static checks are not native visual,
   interaction, resource or cross-platform qualification.
+- TypeScript is held to the project's binding engineering standards (D-66): no
+  `any`, no `@ts-ignore`, no `as unknown as`; narrow `unknown` at boundaries. A
+  violation must fail a check, not review. Never weaken a failing check or test
+  to land a change.
 - Respect the user's current commit/push scope. Preserve unrelated existing changes
   and do not use a shared stash or bulk checkpoint commit to reorganize dirty work.
