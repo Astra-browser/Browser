@@ -341,7 +341,7 @@ export const SpaceHistory = {
     if (urls.length > 0) {
       try {
         const reply = await HistoryCall.call({ profile, call: { kind: "forget", urls } });
-        if (reply?.kind === "forgotten") removed = Number(reply.removed) || 0;
+        if (reply?.kind === "removed") removed = Number(reply.count) || 0;
       } catch {
         // The index is still cleared; the panel sees the bounded result.
       }
