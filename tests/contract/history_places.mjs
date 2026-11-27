@@ -220,6 +220,165 @@ const reset = __setHistoryCallBackend(store);
   counting();
 }
 
+// === Container scope: a space reads only its own visits ===================
+/**
+ * A store that carries the visit's container, exactly as this build's
+ * `moz_historyvisits.userContextId` does. `null`/absent reads every container.
+ */
+function makeContainerStore() {
+  const now = Date.now();
+  const rows = [
+    // Visits 102 and 101 share a second, and 102 shares its URL with 202 in
+    // the other container: the cursor must still be exact.
+    { id: "104", url: "https://one.example/wiki", title: "Wiki", visited_at: Math.floor(now / 1000) - 5, container: 0 },
+    { id: "103", url: "https://one.example/a", title: "A", visited_at: Math.floor(now / 1000) - 4, container: 0 },
+    { id: "102", url: "https://both.example/shared", title: "Shared in one", visited_at: Math.floor(now / 1000) - 3, container: 0 },
+    { id: "101", url: "https://one.example/b", title: "B", visited_at: Math.floor(now / 1000) - 3, container: 0 },
+    { id: "204", url: "https://two.example/help", title: "Help", visited_at: Math.floor(now / 1000) - 5, container: 1 },
+    { id: "203", url: "https://two.example/c", title: "C", visited_at: Math.floor(now / 1000) - 2, container: 1 },
+    { id: "202", url: "https://both.example/shared", title: "Shared in two", visited_at: Math.floor(now / 1000) - 1, container: 1 },
+  ];
+  const calls = [];
+  return {
+    rows,
+    calls,
+    async list({ beginTime, before, limit, search, container }) {
+      calls.push({ beginTime, before, limit, search, container });
+      return rows
+        .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => container === null || container === undefined || row.container === container)
+        .filter((row) => !before || Number(row.id) < before)
+        .filter((row) => {
+          if (!search) return true;
+          const needle = search.toLowerCase();
+          return row.url.toLowerCase().includes(needle) || row.title.toLowerCase().includes(needle);
+        })
+        .slice(0, limit);
+    },
+    async forget() {
+      return 0;
+    },
+    async clear() {
+      return 0;
+    },
+  };
+}
+
+{
+  const scoped = makeContainerStore();
+  const resetScoped = __setHistoryCallBackend(scoped);
+
+  const zero = await HistoryCall.call({ profile: P, container: 0, call: pageCall({ limit: 100 }) });
+  check("container 0 reads only container 0", zero.visits.every((visit) => ["104", "103", "102", "101"].includes(visit.id)) && zero.visits.length === 4);
+  check("container 0 keeps newest-first order", zero.visits.map((visit) => visit.id).join(",") === "104,103,102,101");
+  check("the reader passes the container to the store", scoped.calls.at(-1).container === 0);
+
+  const one = await HistoryCall.call({ profile: P, container: 1, call: pageCall({ limit: 100 }) });
+  check("container 1 reads only container 1", one.visits.map((visit) => visit.id).join(",") === "204,203,202");
+  check("containers share no row", one.visits.every((visit) => !zero.visits.some((row) => row.id === visit.id)));
+
+  const all = await HistoryCall.call({ profile: P, container: null, call: pageCall({ limit: 100 }) });
+  check("a null container reads every container", all.visits.length === 7);
+  check("the unscoped read passes null", scoped.calls.at(-1).container === null);
+
+  const omitted = await HistoryCall.call({ profile: P, call: pageCall({ limit: 100 }) });
+  check("an omitted container reads every container", omitted.visits.length === 7);
+
+  const searched = await HistoryCall.call({ profile: P, container: 0, call: pageCall({ query: "shared", limit: 100 }) });
+  check("a container read still applies the search", searched.visits.length === 1 && searched.visits[0].id === "102");
+
+  const bad = [
+    ["negative", -1],
+    ["fractional", 1.5],
+    ["string", "1"],
+    ["boolean", true],
+  ];
+  for (const [name, container] of bad) {
+    const res = await HistoryCall.call({ profile: P, container, call: pageCall() });
+    check(`a ${name} container is invalid`, res.kind === "error" && res.error === "invalid");
+  }
+  check("a malformed container never reaches the store", scoped.calls.length === 5);
+
+  // Same-second paging: two visits 102/101 share a second; the id cursor must
+  // neither repeat nor skip either.
+  const walked = [];
+  let cursor = null;
+  for (let i = 0; i < 10; i += 1) {
+    const page = await HistoryCall.call({ profile: P, container: 0, call: pageCall({ limit: 2, before: cursor }) });
+    walked.push(...page.visits.map((visit) => visit.id));
+    if (page.next === null) break;
+    cursor = page.next;
+  }
+  check("same-second visits are reachable exactly once", walked.join(",") === "104,103,102,101");
+  check("same-second paging repeats nothing", new Set(walked).size === walked.length);
+
+  resetScoped();
+}
+
+// === A Space's read is its container, through SpaceHistory ================
+{
+  const { SpaceHistory, __resetSpaceHistoryForTests } = await import(pathToFileURL(path.join(HOST, "SpaceHistory.sys.mjs")).href);
+  const { __applySpaces } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
+  __resetSpaceHistoryForTests();
+  __applySpaces(
+    [
+      { id: "space-1", name: "One", profile_id: "default" },
+      { id: "space-2", name: "Two", profile_id: "default" },
+    ],
+    "space-1",
+  );
+
+  const scoped = makeContainerStore();
+  const resetScoped = __setHistoryCallBackend(scoped);
+
+  const one = await SpaceHistory.list({ request_id: "s-1", space_id: "space-1", limit: 50 });
+  check("space 1's list is a page reply", one.kind === "page" && one.scope === "space");
+  check("space 1 reads only its container", one.visits.map((visit) => visit.id).join(",") === "104,103,102,101");
+  check("space 1 passes its container", scoped.calls.at(-1).container === 0);
+
+  const two = await SpaceHistory.list({ request_id: "s-2", space_id: "space-2", limit: 50 });
+  check("space 2 reads only its container", two.visits.map((visit) => visit.id).join(",") === "204,203,202");
+  check("space 2 passes its container", scoped.calls.at(-1).container === 1);
+  check("no visit appears in both spaces", two.visits.every((visit) => !one.visits.some((row) => row.id === visit.id)));
+
+  const sharedOne = one.visits.find((visit) => visit.url === "https://both.example/shared");
+  const sharedTwo = two.visits.find((visit) => visit.url === "https://both.example/shared");
+  check("a shared URL stays two distinct visits", sharedOne?.id === "102" && sharedTwo?.id === "202");
+
+  const all = await SpaceHistory.list({ request_id: "s-3", space_id: "space-1", limit: 50, show_other: true });
+  check("show-other reads every container", all.scope === "profile" && all.visits.length === 7);
+
+  const firstPage = await SpaceHistory.list({ request_id: "s-4", space_id: "space-2", limit: 2 });
+  check("a space page is bounded", firstPage.visits.map((visit) => visit.id).join(",") === "204,203");
+  check("a space page hands back the id cursor", firstPage.next === "203");
+  const secondPage = await SpaceHistory.list({ request_id: "s-5", space_id: "space-2", limit: 2, before: firstPage.next });
+  check("the next space page never repeats", secondPage.visits.map((visit) => visit.id).join(",") === "202");
+  check("the last space page is final", secondPage.next === null);
+
+  const savedPrefs = globalThis.Services;
+  globalThis.Services = {
+    wm: {
+      getMostRecentWindow: () => ({
+        document: { documentElement: { getAttribute: () => "temporary" } },
+      }),
+    },
+  };
+  const privateRead = await SpaceHistory.list({ request_id: "s-6", space_id: "space-1", window_id: "private" });
+  const privateNote = await SpaceHistory.note({ request_id: "s-7", url: "https://private.example/", space_id: "space-1", window_id: "private" });
+  const privateStatus = await SpaceHistory.status({ request_id: "s-8", space_id: "space-1", window_id: "private" });
+  const privateClear = await SpaceHistory.clear({ request_id: "s-9", space_id: "space-1", window_id: "private" });
+  check("a private window reads no history", privateRead.error?.code === "private_context" && privateRead.visits === undefined);
+  check("a private window records nothing", privateNote.error?.code === "private_context");
+  check("a private window counts nothing", privateStatus.error?.code === "private_context");
+  check("a private window clears nothing", privateClear.error?.code === "private_context");
+  globalThis.Services = savedPrefs;
+
+  const unknown = await SpaceHistory.list({ request_id: "s-10", space_id: "space-999" });
+  check("an unknown space is refused", unknown.error?.code === "space_not_owned");
+
+  resetScoped();
+}
+
 reset();
 console.log(`\nhistory_places: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
