@@ -2020,12 +2020,10 @@ model fetches or stores. `AIWindow` keeps its existing
 `browser.smartwindow.enabled` gate rather than a second suppression.
 
 Live proof: `tools/marionette-probe/native-surfaces-probe.py` against
-`D:\astra-build\obj-160-windows\dist\bin\firefox.exe` (160.0.1). The probe now
-carries 58 checks: the 48 rows of the first run plus 10 sidebar entry-point and
-8 AI entry-point checks added with D-65. On the first 48 rows the last recorded
-run passed 42; the amendment that added the entry-point rows is patch-only and
-did not itself run the probe, so those rows are the gate for the live run
-(#27), not a recorded pass. The startup
+`D:\astra-build\obj-160-windows\dist\bin\firefox.exe` (160.0.1). The probe
+carries 68 checks: the 48 rows of the first run, the 10 sidebar and 8 AI
+entry-point checks added with D-65, and the 2 split-contract rows added with
+#27. The live run on the amended build passed **68/68** (#27). The startup
 rows are the gate: sidebar not initialised / no observer (`fullscreen`,
 `locales`, `tabstrip`, `aiWindowState`, `windowRestored`, `density`,
 observer-service identity), and AI not initialised / no observer (`tabstrip`,
@@ -2037,9 +2035,10 @@ UI state or becomes visible — including a real temporary extension with
 `sidebar_action` and `open_at_install`. Places, pref and Nimbus registrations
 are not enumerable from outside the module; the guard is the first statement in
 `AIWindow.init`, so the post-guard canaries are the observable proof that none
-ran. The six remaining failures (divider ratio, leave, replace, drag-to-edge,
-arrangement save/list) are the same pre-existing rows that fail on the
-unmodified build; no row was weakened.
+ran. The six rows that failed before #27 (divider ratio, leave, replace,
+drag-to-edge, arrangement save/list) were a stale probe premise, fixed by
+reselecting a surviving pane after a detach; no assertion was weakened or
+reordered.
 
 Idle: `docs/astra/IDLE-BASELINE-U1.md`, method `tools/perf/idle-baseline.ps1`.
 Bracket 2 (ASTRA-0022 as amended, 2026-11-25, BuildID `20261125133840`): before
