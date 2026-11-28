@@ -38,7 +38,7 @@ function isRecord(value: unknown): value is { readonly [key: string]: unknown } 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function isSidebarMode(value: unknown): value is SidebarMode {
+function isSidebarMode(value: unknown): value is SidebarMode {
   return value === "default" || value === "compact" || value === "hidden";
 }
 
