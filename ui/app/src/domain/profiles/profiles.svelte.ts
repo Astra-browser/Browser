@@ -7,7 +7,9 @@ import { SvelteMap } from "svelte/reactivity";
 import {
   commands,
   type ProfileAvatarInputV1,
+  type ProfileAvatarView,
   type ProfileEntryView,
+  type ProfileKindView,
   type ProfilesView,
 } from "$shared/ipc/bindings";
 import { events } from "$shared/ipc/native-events";
@@ -20,9 +22,72 @@ let users = 0;
 let stop: (() => void) | null = null;
 let generation = 0;
 
+const KINDS: readonly ProfileKindView[] = ["default", "named", "incognito"];
+
+function avatarOf(value: unknown): ProfileAvatarView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const style = record.style;
+  if (style !== "initials" && style !== "symbol" && style !== "photo") return null;
+  if (
+    typeof record.color !== "number" ||
+    typeof record.symbol !== "number" ||
+    typeof record.revision !== "number"
+  ) {
+    return null;
+  }
+  return { style, color: record.color, symbol: record.symbol, revision: record.revision };
+}
+
+function entryOf(value: unknown): ProfileEntryView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const kind = record.kind;
+  const avatar = avatarOf(record.avatar);
+  if (
+    typeof record.id !== "string" ||
+    typeof record.name !== "string" ||
+    avatar === null ||
+    typeof kind !== "string" ||
+    !KINDS.includes(kind as ProfileKindView)
+  ) {
+    return null;
+  }
+  return { id: record.id, name: record.name, kind: kind as ProfileKindView, avatar };
+}
+
+/**
+ * The roster crosses an untrusted document boundary (`profiles_get` and the
+ * `profiles-changed` event). A payload without a roster used to reach
+ * `current()` and throw during the first render, which emptied `#root`; an
+ * unrecognised payload is now ignored instead of taking the frame down.
+ */
+export function asProfilesView(value: unknown): ProfilesView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.profiles)) return null;
+  const profiles: ProfileEntryView[] = [];
+  for (const candidate of record.profiles) {
+    const entry = entryOf(candidate);
+    if (entry === null) return null;
+    profiles.push(entry);
+  }
+  if (record.current !== null && typeof record.current !== "string") return null;
+  if (typeof record.private !== "boolean") return null;
+  const view: ProfilesView = {
+    current: record.current,
+    private: record.private,
+    profiles,
+  };
+  if (typeof record.private_tabs === "number" || record.private_tabs === null) {
+    view.private_tabs = record.private_tabs;
+  }
+  return view;
+}
+
 export const all = (): ProfileEntryView[] => view?.profiles ?? [];
 export const current = (): ProfileEntryView | null =>
-  view?.profiles.find((profile) => profile.id === view?.current) ?? null;
+  view?.profiles?.find((profile) => profile.id === view?.current) ?? null;
 export const inPrivate = () => view?.private ?? false;
 /** The tabs of the private window while one exists, in front or set aside. */
 export const privateTabs = (): number | null => view?.private_tabs ?? null;
@@ -38,7 +103,10 @@ async function read(started: number) {
     5000,
   );
   if (started !== generation || reply.state !== "received") return;
-  if (reply.value?.status === "ok" && reply.value.data) view = reply.value.data;
+  if (reply.value?.status === "ok") {
+    const next = asProfilesView(reply.value.data);
+    if (next !== null) view = next;
+  }
 }
 
 /** Listens while anything shows profiles; the first user reads them. */
@@ -50,7 +118,8 @@ export async function retain() {
   }
   const started = ++generation;
   const unlisten = await events.profilesChanged.listen((event) => {
-    if (started === generation) view = event.payload;
+    const next = asProfilesView(event.payload);
+    if (started === generation && next !== null) view = next;
   });
   if (started !== generation || users === 0) {
     unlisten();
