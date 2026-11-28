@@ -300,6 +300,48 @@ def main():
         for result in closed_api.get("results", []):
             check(f"after the private close {result['label']} resolves under 5 s",
                   result.get("ok") is True, json.dumps(result))
+
+        # Deferred rail check (#51/#52): after the private close the normal
+        # window still drives its page from a rail row, and the address field
+        # follows the selection.
+        made = json.loads(session.js(HOST_HELPERS + """return (async () => {
+  const w = windowById(arguments[0]);
+  const host = w ? hostOf(w) : null;
+  if (!host) return JSON.stringify({ error: "no normal host" });
+  return JSON.stringify(await host.Tabs.create({ request_id: "iso-rail",
+    window_id: arguments[0], url: arguments[1], background: true }));
+})();""", [normal["id"], URL + "?rail=1"]))
+        rail_id = made.get("astra_tab_id")
+        check("a normal tab can be created after the private close", bool(rail_id), json.dumps(made))
+
+        RAIL_STATE = """const w = windowById(arguments[0]);
+const d = w?.document.querySelector('iframe[data-astra-app-frame]')?.contentDocument;
+if (!d) return JSON.stringify({ error: "no app frame" });
+const field = d.querySelector('[data-astra-address]');
+const row = d.querySelector('[data-astra-tab-id="' + arguments[1] + '"]');
+return JSON.stringify({ address: field ? field.value : null, row: !!row });"""
+
+        def rail_state():
+            return json.loads(session.js(HOST_HELPERS + RAIL_STATE, [normal["id"], rail_id]))
+
+        appeared = wait(lambda: (lambda s: s if s.get("row") else None)(rail_state()), 10)
+        check("the normal rail shows the new row", bool(appeared), json.dumps(appeared or {}))
+        before_address = (appeared or {}).get("address")
+        clicked = session.js(HOST_HELPERS + """const w = windowById(arguments[0]);
+const d = w?.document.querySelector('iframe[data-astra-app-frame]')?.contentDocument;
+if (!d) return 'no app frame';
+const row = d.querySelector('[data-astra-tab-id="' + arguments[1] + '"]');
+if (!row) return 'no row';
+(row.querySelector('button.tab-open') || row).click();
+return 'clicked';""", [normal["id"], rail_id])
+        check("the normal rail row is clickable after the private close", clicked == "clicked", clicked)
+
+        want = URL.split("//", 1)[1].split("/", 1)[0]
+        after_address = wait(lambda: (lambda v: v if v and v != before_address else None)(
+            (rail_state() or {}).get("address")), 8)
+        check("clicking a normal rail row changes the address field",
+              bool(after_address) and after_address == want,
+              f"before={before_address!r} after={after_address!r} want={want!r}")
     finally:
         try:
             if session:
