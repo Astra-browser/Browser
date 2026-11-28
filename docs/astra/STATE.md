@@ -50,6 +50,24 @@ in the Extensions page (and the action in the door with the page in front),
 invokes the extension's own handler (badge A9, `sidebarAction.open()`), and
 finds `SidebarController` uninitialised with no sidebar box at every step.
 
+## A page's popup is marked by `popup-window` on Firefox 160 (2026-11-29, branch `fix/wave3-extpopup`, #57)
+
+The wave-2 run reported that a `window.open` popup kept full chrome and the
+`popup_window` probe failed. Firefox 160 removed the `chromehidden` attribute
+the shell and the probe used as the engine's popup marker; the engine now
+marks the window with `popup-window` (`browser-init.js` sets it when
+`!window.toolbar.visible`). The settled behaviour was already correct
+(`toolbar.visible` false, 520x640 page, no Astra shell), but the first-paint
+CSS guard matched nothing, so a popup could paint the product's chrome
+suppression rules before the shell script moved aside.
+
+`ui/shell/src/popup.js` and `shell-chrome.css` now read `popup-window`
+(keeping the older `chromehidden` and toolbar-flag signals), the probe
+identifies a popup by the engine marker or the toolbar flag and asserts the
+marker, and `native_surfaces` pins the marker in the CSS. `node --test
+ui/shell/src` **94/94**; `popup-window-probe.py` **21/21 PASS** on the
+packaged Windows dev build; `native_surfaces` **145/145**.
+
 ## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
 
 The merged base `f47096bb` (github/feat/firefox-160-base) was verified in a fresh
