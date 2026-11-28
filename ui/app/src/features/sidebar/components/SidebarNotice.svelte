@@ -25,7 +25,8 @@
   let leaving = $state(false);
 
   $effect(() => {
-    if (current?.kind === "focus" || current?.kind === "download") attention.hold();
+    if (current?.kind !== "focus" && current?.kind !== "download") return;
+    return attention.hold();
   });
 
   $effect(() => {
