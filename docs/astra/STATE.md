@@ -11,6 +11,45 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## An installed extension has an Astra action again, and an Astra page keeps it (2026-11-29, branch `fix/wave3-extpopup`, #53)
+
+**Symptom (wave-2 live run):** a `sidebar_action` extension installed on the
+live build had no Astra entry point. Its row said "No action on this page",
+no `[data-row-action="extension"]` existed, and the engine's own
+`gUnifiedExtensions.browserActionFor(policy).action` was live.
+
+**Cause, four stacked defects:**
+
+| Layer | Why the row was empty | Fix |
+|---|---|---|
+| Trigger | The projection only refreshed on tab events and on Astra's own mutation calls; nothing followed `AddonManager`. An install/update/enable performed by the engine or another surface never republished it. | `WebExtensions.install` registers one process-wide `AddonManager` listener (install/enable/disable/uninstall/startup), removed with the last window. |
+| Readiness | `onInstalled` fires before the extension's own manifest entry registers `browserAction`, so the first projection legitimately had no action and nothing republished once it appeared. | `scheduleActionSettle()` republishes at 40 ms and again at 300/1200 ms after a change (bounded, deduped, cleared on teardown). |
+| Enumeration | The host module runs in the shell's document realm, whose `AddonManager`/`WebExtensionPolicy` can enumerate only the builtins while its event stream still delivers the extension. `actionsForWindow` therefore skipped every installed extension. | The projection merges what `getAddonsByTypes` lists with the addons `AddonManager` reported, resolves policies through `win.WebExtensionPolicy`, and guards a null manifest (`manifest?.action`). |
+| UI context | The Extensions page is an Astra tab (`astra-page:extensions`); `activeActions` required the projection's native `tab_id`, so every action disappeared while the page was in front. `policy.manifest.action` also threw here and aborted the whole projection. | `pickActions` keeps the projection's actions when the tab in front is an Astra page (`isPageTabId`), and the projection no longer assumes a readable manifest. |
+
+A sidebar-only extension (no browser action) now states the refusal in both
+surfaces — "Sidebar panels are not shown in Astra" — per D-65; the native
+sidebar stays inert. Additive wire field `WebExtensionView.sidebar_only?:
+boolean` (bindings updated; no command or event name changed).
+
+The window teardown was also dead: two `uninstall` keys existed in the
+`WebExtensions` object, so the later (addon removal) always won and
+`uninstall({window})` installed nothing but a rejected promise. It is now
+`detach({window})`, called by the shell and by the window's own `unload`.
+
+**Verification:** `node tests/contract/webext_view.mjs` **39/39** (new: the
+projection republishes on an AddonManager install with no tab event,
+sidebar-only classification, the teardown removes the listener);
+`native_surfaces` **145/145**; full contracts **76 passed, 1 SKIP**; shell
+`node --test` 94/94; unit 22/22 for the touched domains; typecheck 0/0.
+Live on the packaged Windows dev build: new
+`tools/marionette-probe/extension-entry-probe.py` **18/18 PASS** — installs a
+browser-action + sidebar_action package and a sidebar-only package through
+`AddonManager`, sees the projection republish, shows `data-row-action="extension"`
+in the Extensions page (and the action in the door with the page in front),
+invokes the extension's own handler (badge A9, `sidebarAction.open()`), and
+finds `SidebarController` uninitialised with no sidebar box at every step.
+
 ## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
 
 The merged base `f47096bb` (github/feat/firefox-160-base) was verified in a fresh

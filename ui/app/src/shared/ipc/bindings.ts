@@ -3884,6 +3884,8 @@ export type WebExtensionView = {
 	held_update: string | null,
 	sideloaded: boolean,
 	pinned: boolean,
+	/**  The manifest declares only a sidebar panel, which Astra does not show. */
+	sidebar_only?: boolean,
 	/**  `firefox` or `chrome`, when Astra has a package record. */
 	source?: string,
 	compatibility?: string,

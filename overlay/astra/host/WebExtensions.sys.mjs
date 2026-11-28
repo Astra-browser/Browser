@@ -67,6 +67,13 @@ let _actionRevision = 0;
 let _actionPublish = Promise.resolve();
 let _actionTimer = null;
 let _actionsOff = null;
+let _addonWatchManager = null;
+let _addonWatch = null;
+// Extensions AddonManager reported. A module-realm AddonManager can enumerate
+// only the builtins while still delivering the extension in its events, so the
+// projection merges what it lists with what it was told about.
+const _knownAddons = new Map();
+const _settleTimers = new Set();
 
 function promptStub(promptId) {
   return {
@@ -351,8 +358,9 @@ async function actionsForWindow(win, revision) {
   } catch {
     // Default profile.
   }
-  if (!manager || !selected || tabId === null)
+  if (!manager || !selected || tabId === null) {
     return emptyActions(revision, profileId, tabId);
+  }
 
   let IconDetails = null;
   try {
@@ -363,7 +371,12 @@ async function actionsForWindow(win, revision) {
     IconDetails = null;
   }
 
-  const addons = await manager.getAddonsByTypes(["extension"]);
+  const listedAddons = await manager.getAddonsByTypes(["extension"]);
+  const addonsById = new Map();
+  for (const addon of [...listedAddons, ..._knownAddons.values()]) {
+    if (addon && typeof addon.id === "string") addonsById.set(addon.id, addon);
+  }
+  const addons = [...addonsById.values()];
   const actions = [];
   for (const addon of addons) {
     if (
@@ -375,12 +388,7 @@ async function actionsForWindow(win, revision) {
     ) {
       continue;
     }
-    let policy = null;
-    try {
-      policy = globalThis.WebExtensionPolicy?.getByID(addon.id) ?? null;
-    } catch {
-      policy = null;
-    }
+    const policy = policyFor(win, addon.id);
     const manifest = policy?.manifest ?? null;
     if (!policy) continue;
     let api = null;
@@ -405,22 +413,22 @@ async function actionsForWindow(win, revision) {
     }
     const title =
       data?.title ||
-      manifest.action?.default_title ||
-      manifest.browser_action?.default_title ||
+      manifest?.action?.default_title ||
+      manifest?.browser_action?.default_title ||
       addon.name ||
       addon.id ||
       "";
     const popup =
       data?.popup ||
-      manifest.action?.default_popup ||
-      manifest.browser_action?.default_popup ||
+      manifest?.action?.default_popup ||
+      manifest?.browser_action?.default_popup ||
       "";
     let iconUrl = typeof addon.iconURL === "string" ? addon.iconURL : null;
     try {
       const icons =
         data?.icon && typeof data.icon === "object"
           ? data.icon
-          : (manifest.icons ?? {});
+          : (manifest?.icons ?? {});
       const preferred = IconDetails?.getPreferredIcon(
         icons,
         policy.extension,
@@ -458,9 +466,15 @@ function publishActions() {
       const windows = [...ACTION_WINDOWS].filter(
         (win) => win && win.closed !== true,
       );
-      if (windows.length === 0) return;
+      const targets =
+        windows.length > 0
+          ? windows
+          : [mostRecentBrowserWindow()].filter(
+              (win) => win && win.closed !== true,
+            );
+      if (targets.length === 0) return;
       const revision = String(++_actionRevision).padStart(32, "0");
-      for (const win of windows) {
+      for (const win of targets) {
         try {
           const view = await actionsForWindow(win, revision);
           emit("extension-actions-changed", view);
@@ -479,6 +493,95 @@ function scheduleActions() {
     _actionTimer = null;
     void publishActions();
   }, 40);
+}
+
+/**
+ * An addon change is not the same as the extension's APIs being ready: the
+ * browser action is registered by the extension's own manifest entry, which
+ * runs after AddonManager's event. Publish now, then again once the started
+ * extension has had time to register, so the row can never stay on the
+ * projection from before the change.
+ */
+function scheduleActionSettle() {
+  scheduleActions();
+  if (_settleTimers.size > 0) return;
+  for (const delay of [300, 1_200]) {
+    const timer = setTimeout(() => {
+      _settleTimers.delete(timer);
+      void publishActions();
+    }, delay);
+    _settleTimers.add(timer);
+  }
+}
+
+/**
+ * The projection follows AddonManager rather than only the calls Astra makes
+ * itself. An install, update, enable or uninstall that the engine or another
+ * surface performs still has a live action in the engine; without this the row
+ * kept saying it had none.
+ */
+function addonChangeListener() {
+  const changed = () => scheduleActionSettle();
+  const known = (addon) => {
+    if (addon && typeof addon.id === "string") _knownAddons.set(addon.id, addon);
+    changed();
+  };
+  const forgot = (addon) => {
+    if (addon && typeof addon.id === "string") _knownAddons.delete(addon.id);
+    changed();
+  };
+  return {
+    onInstalling: changed,
+    onInstalled: known,
+    onEnabling: changed,
+    onEnabled: known,
+    onDisabling: changed,
+    onDisabled: known,
+    onUninstalling: forgot,
+    onUninstalled: forgot,
+    onStartup: known,
+  };
+}
+
+/** Resolve a policy through the window that owns the action. */
+function policyFor(win, id) {
+  try {
+    return (
+      (win?.WebExtensionPolicy ?? globalThis.WebExtensionPolicy)?.getByID(id) ??
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function watchAddons() {
+  if (_addonWatch !== null) return;
+  const manager = await addonManager();
+  if (!manager?.addAddonListener) return;
+  const listener = addonChangeListener();
+  try {
+    manager.addAddonListener(listener);
+  } catch {
+    return;
+  }
+  _addonWatchManager = manager;
+  _addonWatch = listener;
+}
+
+function unwatchAddons() {
+  for (const timer of _settleTimers) clearTimeout(timer);
+  _settleTimers.clear();
+  if (_addonWatch === null) return;
+  const manager = _addonWatchManager;
+  const listener = _addonWatch;
+  _addonWatch = null;
+  _addonWatchManager = null;
+  try {
+    manager?.removeAddonListener?.(listener);
+  } catch {
+    // The manager is already gone with the process.
+  }
 }
 
 async function openActionPopup(win, api, popupUrl, anchor) {
@@ -586,7 +689,7 @@ function hasSiteAccess(addon) {
 /** Pure mapper, exported for the contract test. */
 export function viewForAddon(
   addon,
-  { profileId = "default", pinned = false } = {},
+  { profileId = "default", pinned = false, sidebarOnly = false } = {},
 ) {
   if (!addon) return null;
   const disabled = addon.userDisabled === true;
@@ -615,7 +718,33 @@ export function viewForAddon(
     held_update: addon.pendingUpgrade?.version ?? null,
     sideloaded: addon.foreignInstall === true,
     pinned: pinned === true,
+    sidebar_only: sidebarOnly === true,
   };
+}
+
+/**
+ * A Firefox extension that declares only `sidebar_action` has no toolbar
+ * action to project: the native sidebar is permanently inert (D-65), so its
+ * row carries the refusal instead of a dead open control.
+ */
+export function addonSidebarOnly(addon, win = null) {
+  if (!addon || typeof addon.id !== "string" || addon.id === "") return false;
+  const policy = policyFor(win, addon.id);
+  if (!policy) return false;
+  const manifest = policy.manifest ?? policy.extension?.manifest ?? null;
+  let hasAction = false;
+  try {
+    hasAction =
+      (win?.gUnifiedExtensions?.browserActionFor?.(policy) ?? null) !== null;
+  } catch {
+    hasAction = false;
+  }
+  if (!hasAction) {
+    hasAction = (manifest?.action ?? manifest?.browser_action ?? null) !== null;
+  }
+  if (hasAction) return false;
+  const sidebar = manifest?.sidebar_action ?? manifest?.side_panel ?? null;
+  return sidebar !== null || policy.extension?.sidebarAction != null;
 }
 
 async function findAddon(id) {
@@ -641,6 +770,7 @@ export const WebExtensions = {
     if (!win) return false;
     hookPromptWindow(win);
     ACTION_WINDOWS.add(win);
+    void watchAddons();
     if (!_actionsOff) {
       _actionsOff = addEventListener((event) => {
         if (
@@ -656,7 +786,7 @@ export const WebExtensions = {
         win.__astraExtensionPromptUnload = true;
         win.addEventListener(
           "unload",
-          () => void WebExtensions.uninstall({ window: win }),
+          () => void WebExtensions.detach({ window: win }),
           {
             once: true,
           },
@@ -671,7 +801,11 @@ export const WebExtensions = {
     return true;
   },
 
-  uninstall({ window: win = null } = {}) {
+  /**
+   * Release one window's prompt bridge and action projection. Addon removal is
+   * `uninstall`; this is the window teardown the shell calls.
+   */
+  detach({ window: win = null } = {}) {
     if (!win) return false;
     unhookPromptWindow(win);
     ACTION_WINDOWS.delete(win);
@@ -684,6 +818,7 @@ export const WebExtensions = {
       _actionsOff();
       _actionsOff = null;
     }
+    if (ACTION_WINDOWS.size === 0) unwatchAddons();
     return true;
   },
 
@@ -713,7 +848,7 @@ export const WebExtensions = {
       throw fail("the engine refused the answer");
     }
     emit("web-extension-prompt-changed", { prompt: null });
-    scheduleActions();
+    scheduleActionSettle();
     return null;
   },
 
@@ -733,12 +868,7 @@ export const WebExtensions = {
     if (id === "") throw fail("no such extension");
     const win = mostRecentBrowserWindow();
     if (!win?.gBrowser) throw fail("no browser window");
-    let policy = null;
-    try {
-      policy = globalThis.WebExtensionPolicy?.getByID(id) ?? null;
-    } catch {
-      policy = null;
-    }
+    const policy = policyFor(win, id);
     if (!policy) throw fail("no such extension");
     let api = null;
     try {
@@ -777,8 +907,13 @@ export const WebExtensions = {
     if (!manager) return [];
     try {
       const addons = await manager.getAddonsByTypes(["extension"]);
+      const byId = new Map();
+      for (const addon of [...addons, ..._knownAddons.values()]) {
+        if (addon && typeof addon.id === "string") byId.set(addon.id, addon);
+      }
+      const win = mostRecentBrowserWindow();
       const pinned = pinnedIds();
-      const views = addons
+      const views = [...byId.values()]
         .filter(
           (addon) =>
             addon &&
@@ -787,7 +922,12 @@ export const WebExtensions = {
             addon.hidden !== true &&
             typeof addon.id === "string",
         )
-        .map((addon) => viewForAddon(addon, { pinned: pinned.has(addon.id) }))
+        .map((addon) =>
+          viewForAddon(addon, {
+            pinned: pinned.has(addon.id),
+            sidebarOnly: addonSidebarOnly(addon, win),
+          }),
+        )
         .filter(Boolean)
         .sort((a, b) => a.name.localeCompare(b.name));
       // Chrome provenance (source, verdict, security, how the package
@@ -807,7 +947,7 @@ export const WebExtensions = {
       if (enabled === true) await addon.enable();
       else await addon.disable();
       await ChromeExtensions.setEnabled({ id, enabled }).catch(() => {});
-      scheduleActions();
+      scheduleActionSettle();
       return null;
     } catch {
       throw fail("the engine refused the change");
@@ -907,6 +1047,7 @@ export const WebExtensions = {
         return await ChromeExtensions.confirm({ review_id: key });
       } finally {
         _autoAnswer = null;
+        scheduleActionSettle();
       }
     }
     const entry = REVIEWS.get(key);
@@ -921,7 +1062,7 @@ export const WebExtensions = {
     _autoAnswer = entry.review.warnings.length > 0 ? choice : null;
     try {
       await entry.install.install();
-      scheduleActions();
+      scheduleActionSettle();
       return null;
     } catch {
       throw fail("the engine refused the install");
@@ -975,6 +1116,7 @@ export const WebExtensions = {
     }
     try {
       await addon.reload();
+      scheduleActionSettle();
       return null;
     } catch {
       throw fail("the engine could not restart the extension");

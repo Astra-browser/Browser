@@ -197,6 +197,7 @@ else
     "tab_switch_seam:tools/marionette-probe/tab-switch-seam-probe.py:dirs"
     "tab_reassert:tools/marionette-probe/tab-reassert-probe.py:outdir"
     "popup_window:tools/marionette-probe/popup-window-probe.py:outdir"
+    "extension_entry:tools/marionette-probe/extension-entry-probe.py:outdir"
     "sidebar_strip:tools/marionette-probe/sidebar-strip-probe.py:outdir"
     "chrome_ext:tools/perf/stress/chrome_ext_probe.py:outdir"
     "real_extensions:tools/perf/stress/real_extensions_probe.py:outdir"

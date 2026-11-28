@@ -9,6 +9,11 @@ import { isBrowserPage, type BrowserPage } from "./surfaces";
 export type { BrowserPage } from "./surfaces";
 /** The pages that stand in the tab list as their own tab. */
 export type PageTab = "settings" | "extensions";
+/** The synthetic tab ids page tabs carry; native tabs never use this shape. */
+export const PAGE_TAB_PREFIX = "astra-page:";
+
+/** Whether a tab id belongs to an Astra page rather than a native tab. */
+export const isPageTabId = (id: string) => id.startsWith(PAGE_TAB_PREFIX);
 let page = $state<BrowserPage | null>(null);
 // A page is also a tab: switching to a web tab parks it (it stays in the list)
 // instead of forcing the person to walk back out. `selected` is whether that

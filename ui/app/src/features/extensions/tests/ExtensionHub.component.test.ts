@@ -143,6 +143,13 @@ test("a live action is invoked from the row, and the panel leaves", async () => 
   );
 });
 
+test("a sidebar-only extension says why it has no action", async () => {
+  native.extensions = [extension({ sidebar_only: true })];
+  const screen = await render(ExtensionHub);
+  await expect.element(screen.getByText("Sidebar panels are not shown in Astra")).toBeVisible();
+  expect(document.body.textContent).not.toContain("No action on this page");
+});
+
 test("the switch turns the extension off through the host", async () => {
   native.extensions = [extension()];
   const screen = await render(ExtensionHub);

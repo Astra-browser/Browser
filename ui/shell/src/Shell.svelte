@@ -1442,7 +1442,7 @@
         // Already gone with the window.
       }
       try {
-        void host.WebExtensions?.uninstall?.({ window: win });
+        void host.WebExtensions?.detach?.({ window: win });
       } catch {
         // Already gone with the window.
       }
