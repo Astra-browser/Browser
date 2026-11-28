@@ -2046,6 +2046,11 @@ function registerActor() {
       },
       allFrames: true,
       includeChrome: false,
+      // Firefox 160 refuses an actor in a web content process unless it declares
+      // itself safe for an untrusted one (dom.jsipc.check_safeForUntrustedWebProcess
+      // is on by default). Without this the actor is never created and no page
+      // layer runs: no cosmetic CSS, no scriptlet, network blocking unaffected.
+      safeForUntrustedWebProcess: true,
     });
     _actorRegistered = true;
   } catch {
@@ -2066,6 +2071,7 @@ function registerProcessActor() {
       child: {
         esModuleURI: "resource://astra/actors/AstraBlockerProcess.sys.mjs",
       },
+      safeForUntrustedWebProcess: true,
     });
     _processActorRegistered = true;
   } catch {

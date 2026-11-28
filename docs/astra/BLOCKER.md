@@ -191,6 +191,26 @@ installs the scriptlet at `DOMContentLoaded`, which catches later player fetches
 but not the document's first inline response. Closing that last case needs a
 content-script-style preload hook in the engine, not a JS actor.
 
+## Firefox 160: the page actors must be admitted to a web content process
+
+Firefox 160 added `dom.jsipc.check_safeForUntrustedWebProcess` (on by default)
+and `safeForUntrustedWebProcess` on `JSActorOptions`. A dynamic actor that does
+not set it is refused for every `web*`/`file` remote type, and the refusal is
+silent at the call site:
+
+```
+Window protocol 'AstraBlocker' doesn't match remote type 'webIsolated=http://...'
+```
+
+`ChromeUtils.registerWindowActor` / `registerProcessActor` still succeed, so the
+network channel hook keeps blocking while the whole page layer - cosmetic CSS,
+scriptlet prefetch and procedural actions - never runs. Both registrations in
+`overlay/astra/host/Blocker.sys.mjs` therefore set
+`safeForUntrustedWebProcess: true`: the child half only does page work, and the
+parent half reads the page's URL plus bounded class/id strings and answers with
+the compiled payload. `blocker_coverage` pins the flag on both registrations so
+a later edit cannot drop it silently.
+
 ## Deferred / limits (honest)
 
 - **CNAME uncloaking is first-party-only and the first request can pass.** The
