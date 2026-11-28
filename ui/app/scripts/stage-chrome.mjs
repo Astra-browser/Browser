@@ -55,6 +55,39 @@ for (const document of ["browser-chrome.html", "onboarding.html"]) {
 // None: the app ships only its bundled document + assets (P3-T21).
 files.sort();
 
+// --- bundle closure ---
+// A document that names an asset the build did not emit boots to an empty
+// `#root` with an unrelated TypeError from the missing chunk. That used to be
+// only visible in the running browser; fail the build instead.
+const emitted = new Set(files);
+const unresolved = [];
+for (const rel of files) {
+  const text = await readFile(join(appDir, rel), "utf8");
+  if (rel.endsWith(".html")) {
+    for (const m of text.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)) {
+      const url = m[1];
+      if (!url.startsWith("./")) continue;
+      const target = url.slice(2).split(/[?#]/)[0];
+      if (!emitted.has(target)) unresolved.push(`${rel} -> ${url}`);
+    }
+  }
+  if (rel.endsWith(".js")) {
+    for (const m of text.matchAll(/\bfrom\s*["'](\.\.?\/[^"']+)["']/g)) {
+      const parts = rel.split("/").slice(0, -1);
+      for (const segment of m[1].split("/")) {
+        if (segment === "." || segment === "") continue;
+        if (segment === "..") parts.pop();
+        else parts.push(segment);
+      }
+      const target = parts.join("/");
+      if (!emitted.has(target)) unresolved.push(`${rel} -> ${m[1]}`);
+    }
+  }
+}
+if (unresolved.length) {
+  throw new Error(`stage-chrome: emitted bundle is not closed:\n  - ${unresolved.join("\n  - ")}`);
+}
+
 // --- CSP audit (U-04) ---
 const failures = [];
 for (const rel of files.filter((f) => f.endsWith(".html"))) {
