@@ -343,9 +343,11 @@ function sessionStore() {
   _sessionStoreRead = true;
   try {
     const CU = globalThis.ChromeUtils;
+    // 160 moved SessionStore out of `resource:///modules/`; the old URI throws
+    // and the closed-tab stack reads as empty.
     _sessionStore =
       CU?.importESModule?.(
-        "resource:///modules/sessionstore/SessionStore.sys.mjs",
+        "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
       )?.SessionStore ?? null;
   } catch {
     _sessionStore = null;
