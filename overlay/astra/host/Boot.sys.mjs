@@ -21,7 +21,7 @@
 import { emit, eventSeq } from "./Events.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
 import { HOST_API_VERSION, err, ok } from "./Envelope.sys.mjs";
-import { __ensureDefaultWindow } from "./Windows.sys.mjs";
+import { __ensureDefaultWindow, __windowIdFor } from "./Windows.sys.mjs";
 import { PageDialogs } from "./PageDialogs.sys.mjs";
 
 const FRAME_CAP = 16 * 1024 * 1024;
@@ -347,6 +347,75 @@ function sharedServices() {
   }
 }
 
+/** The live chrome windows this process can see, in enumerator order. */
+function liveBrowserWindows(services) {
+  const found = [];
+  try {
+    const e = services?.wm?.getEnumerator?.("navigator:browser");
+    while (e?.hasMoreElements?.()) {
+      const win = e.getNext();
+      if (win && win.closed !== true) found.push(win);
+    }
+  } catch {
+    // No window mediator in this context.
+  }
+  return found;
+}
+
+/**
+ * Point `Services.astraHost` at a live window's Host API.
+ *
+ * The shell publishes its window's instance there, but every new window
+ * overwrote it: a caller then addressed the newest window's tab model, and
+ * once that window closed every call ran in its dead realm and no promise
+ * ever settled. The process-wide slot therefore names a window that is still
+ * alive — the one that owns `win-1` (the window a caller means by "the
+ * window"), otherwise the lowest live id — and it is re-pointed when the
+ * window that held it unloads.
+ */
+export function __publishLiveHost({ exclude = null } = {}) {
+  const services = sharedServices();
+  const hosts = services?.astraHosts;
+  if (!hosts || typeof hosts.get !== "function") return false;
+  const ranked = liveBrowserWindows(services)
+    .filter((win) => win !== exclude)
+    .map((win) => ({ win, id: __windowIdFor(win) }))
+    .filter((entry) => entry.id !== "")
+    .sort((a, b) => {
+      const primary = (entry) => (entry.id === "win-1" ? 0 : 1);
+      if (primary(a) !== primary(b)) return primary(a) - primary(b);
+      return Number(a.id.slice(4)) - Number(b.id.slice(4));
+    });
+  for (const { win } of ranked) {
+    const host = hosts.get(win);
+    if (!host) continue;
+    try {
+      services.astraHost = host;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** Re-point the slot when this window goes, so it never names a dead realm. */
+function releasePublishedHost() {
+  const win = globalThis;
+  if (!sharedServices() || typeof win?.addEventListener !== "function") return;
+  try {
+    win.addEventListener(
+      "unload",
+      () => {
+        __publishLiveHost({ exclude: win });
+      },
+      { once: true },
+    );
+  } catch {
+    // A window that refuses listeners keeps the last published host.
+  }
+}
+
 function currentCore() {
   const shared = sharedServices();
   if (shared && "astraCore" in shared) return shared.astraCore;
@@ -396,6 +465,7 @@ export const Boot = {
     // The app's boot is the next moment the window is guaranteed to exist;
     // the import-time attempt can lose a race with the native tab browser.
     installPageDialogHook();
+    __publishLiveHost();
     const result = ok(request_id, {
       core_version,
       event_seq: eventSeq(),
@@ -507,6 +577,7 @@ export const Boot = {
   },
 
   async status({ request_id = "boot-status" } = {}) {
+    __publishLiveHost();
     return ok(request_id, {
       ready: true,
       event_seq: eventSeq(),
@@ -623,3 +694,4 @@ function installPageDialogHook() {
 }
 
 installPageDialogHook();
+releasePublishedHost();
