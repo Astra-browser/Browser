@@ -203,7 +203,7 @@ def main():
             "range:'hour',history:false,cookies:true,cache:false,downloads:false}})",
         )
         cookies = m.js(
-            "return Services.cookies.countCookiesFromHost('clear-probe.example',{});"
+            "return Services.cookies.getCookiesFromHost('clear-probe.example',{}).length;"
         )
         check("clear browsing data answers cleared", cleared.get("kind") == "cleared", cleared)
         check("clear browsing data removes the cookie", cookies == 0, cookies)

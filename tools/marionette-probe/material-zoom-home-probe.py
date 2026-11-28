@@ -159,12 +159,15 @@ def main():
 
         # --- Material capability and the attributes it drives -------------
         info = m.js(host("System.uiInfo()"))
-        check("ui_info names the opaque tier", info.get("material") == "none", info)
-        check("Linux offers only the solid tier", info.get("materials") == ["none"], info)
+        offered = ["none", "mica"] if os.name == "nt" else ["none"]
+        check("ui_info names an offered tier", info.get("material") in offered, info)
+        check("the platform offers only its supported tiers",
+              info.get("materials") == offered, info)
         material = m.js(app("return d.documentElement.dataset.material;"))
         materials = m.js(app("return d.documentElement.dataset.materials;"))
-        check("root data-material agrees with ui_info", material == "none", material)
-        check("root data-materials lists the same tiers", materials == "none", materials)
+        check("root data-material agrees with ui_info", material == info.get("material"), material)
+        check("root data-materials lists the same tiers",
+              materials == ",".join(offered), materials)
         m.shot("material-solid.png")
 
         # --- Density moves chrome tokens, not only Settings rows ----------

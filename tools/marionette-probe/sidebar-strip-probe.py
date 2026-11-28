@@ -29,7 +29,7 @@ import astra_env  # noqa: E402
 
 astra_env.require()
 
-HOST, PORT = "127.0.0.1", 2851
+HOST, PORT = "127.0.0.1", 2828
 WEB_PORT = 8877
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIREFOX = astra_env.BINARY

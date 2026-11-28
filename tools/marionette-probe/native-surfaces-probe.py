@@ -503,6 +503,10 @@ const done = arguments[arguments.length - 1];
         const settings = PrintUtils.getPrintSettings(PrintUtils.SAVE_TO_PDF_PRINTER);
         settings.printerName = PrintUtils.SAVE_TO_PDF_PRINTER;
         settings.outputDestination = Ci.nsIPrintSettings.kOutputDestinationFile;
+        // Windows resolves SAVE_TO_PDF_PRINTER only when the output format is
+        // PDF; without this, nsDeviceContextSpecWin falls through to a real
+        // printer lookup and throws NS_ERROR_GFX_PRINTER_NAME_NOT_FOUND.
+        settings.outputFormat = Ci.nsIPrintSettings.kOutputFormatPDF;
         settings.toFileName = pdfPath;
         settings.printSilent = true;
         await gBrowser.selectedBrowser.browsingContext.print(settings);
