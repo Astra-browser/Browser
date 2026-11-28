@@ -59,7 +59,9 @@ check(
 );
 check(
   "chrome-entry forwards preference_changed onto the DOM",
-  /"preference_changed":\s*"astra:preference-changed"/u.test(chromeEntry),
+  // Prettier drops the quotes an identifier key does not need, so pin the
+  // mapping, not its quoting style.
+  /["']?preference_changed["']?\s*:\s*["']astra:preference-changed["']/u.test(chromeEntry),
 );
 check(
   "wire_coverage.mjs requires astra:preference-changed",
