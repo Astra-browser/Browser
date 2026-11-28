@@ -1868,7 +1868,12 @@ fn objdir_from_mozconfig(mozconfig: &Path, engine: &Path) -> Option<PathBuf> {
     for line in text.lines() {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("mk_add_options MOZ_OBJDIR=") {
-            let path = PathBuf::from(value.trim());
+            // The generated mozconfigs keep `@TOPSRCDIR@`; expand it before
+            // resolving, or the stamp lands under a literal placeholder dir.
+            let expanded = value
+                .trim()
+                .replace("@TOPSRCDIR@", &engine.to_string_lossy());
+            let path = PathBuf::from(expanded);
             return Some(if path.is_absolute() {
                 path
             } else {

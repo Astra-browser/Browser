@@ -72,7 +72,9 @@ for (const rel of files) {
     }
   }
   if (rel.endsWith(".js")) {
-    for (const m of text.matchAll(/\bfrom\s*["'](\.\.?\/[^"']+)["']/g)) {
+    // Static imports (`from "./x"`), side-effect imports (`import "./x"`) and
+    // lazy imports (`import("./x")`) all name a chunk the build must emit.
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.\.?\/[^"']+)["']/g)) {
       const parts = rel.split("/").slice(0, -1);
       for (const segment of m[1].split("/")) {
         if (segment === "." || segment === "") continue;

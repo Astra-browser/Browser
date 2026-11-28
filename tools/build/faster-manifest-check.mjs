@@ -89,12 +89,17 @@ export function checkManifest({ manifest, appDir, jarText, exists = existsSync, 
 
 function objdirFromMozconfig(root) {
   if (process.env.ASTRA_OBJDIR) return resolve(process.env.ASTRA_OBJDIR);
+  const engine = join(root, "engine");
   const name = process.platform === "win32" ? "mozconfig.windows" : "mozconfig.linux";
   const path = join(root, "out", name);
   if (!existsSync(path)) return null;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     const match = /^\s*mk_add_options\s+MOZ_OBJDIR=(.+)\s*$/.exec(line);
-    if (match) return resolve(match[1].trim());
+    if (match) {
+      // Generated mozconfigs keep the placeholder; relative paths are
+      // relative to the engine source, not the caller's working directory.
+      return resolve(engine, match[1].trim().replaceAll("@TOPSRCDIR@", engine));
+    }
   }
   return null;
 }
@@ -122,8 +127,22 @@ function selfTest() {
       appDir,
       jarText,
     });
-    const ok = clean.length === 0 && stale.length > 0;
-    console.log(`${ok ? "PASS" : "FAIL"} self-test: clean=${clean.length} stale=${stale.length}`);
+    const mozRoot = join(dir, "repo");
+    mkdirSync(join(mozRoot, "out"), { recursive: true });
+    for (const name of ["mozconfig.windows", "mozconfig.linux"]) {
+      writeFileSync(
+        join(mozRoot, "out", name),
+        "mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-astra-test\n",
+      );
+    }
+    const resolvedObjdir = objdirFromMozconfig(mozRoot);
+    const expectedObjdir = join(mozRoot, "engine", "obj-astra-test");
+    const objdirOk = resolvedObjdir === expectedObjdir;
+    const ok = clean.length === 0 && stale.length > 0 && objdirOk;
+    console.log(
+      `${ok ? "PASS" : "FAIL"} self-test: clean=${clean.length} stale=${stale.length} ` +
+        `objdir=${resolvedObjdir}`,
+    );
     return ok ? 0 : 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
