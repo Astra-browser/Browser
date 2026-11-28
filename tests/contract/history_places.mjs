@@ -511,6 +511,7 @@ function makeContainerStore() {
       },
     };
     const oldVisit = Math.floor(Date.now() / 1000) - 20;
+    const midVisit = Math.floor(Date.now() / 1000) - 5;
     const oldClear = Date.now() - 10_000;
     prefs.set("astra.history.spaces.v1", JSON.stringify([
       { url: "https://legacy.example/", space_id: "space-1", container: 0, visited_at: oldVisit * 1000, cleared_at: oldClear },
@@ -540,6 +541,16 @@ function makeContainerStore() {
     check("closing flushes a migrated clear",
       typeof savedClear === "string" && JSON.parse(savedClear)["space-1"] === oldClear,
       savedClear);
+    // A visit newer than the migrated cutoff is visible until another window
+    // writes a newer cutoff. Both states are needed: the first proves the old
+    // cutoff is applied, the second proves loadCleared() re-reads the pref.
+    legacyStore.rows.push({
+      id: "901", url: "https://legacy.example/mid", title: "Mid", visited_at: midVisit, container: 0,
+    });
+    const betweenCutoffs = await SpaceHistory.list({ request_id: "s-21b", space_id: "space-1", limit: 50 });
+    check("a visit after the migrated cutoff is visible",
+      betweenCutoffs.visits.length === 1 && betweenCutoffs.visits[0].id === "901",
+      JSON.stringify(betweenCutoffs));
     prefs.set("astra.history.spaces.cleared.v1", JSON.stringify({ "space-1": Date.now() }));
     const afterOtherWindow = await SpaceHistory.list({ request_id: "s-22", space_id: "space-1", limit: 50 });
     check("a clear written by another window is read on the next list",
