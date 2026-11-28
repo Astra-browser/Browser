@@ -114,21 +114,27 @@ function indexKey(row) {
 
 /** Durable per-space clear instants, in milliseconds since the epoch. */
 function loadCleared() {
-  if (_cleared) return _cleared;
-  _cleared = new Map();
+  // Each window has its own Host API module, so a cached map goes stale when
+  // another window clears. Re-read the pref and merge this window's pending
+  // values; a read is cheap and Clear must not be invisible to a sibling.
+  const next = new Map();
   try {
     const raw = services()?.prefs?.getStringPref(CLEAR_PREF, "{}") ?? "{}";
     const rows = JSON.parse(raw);
     if (rows && typeof rows === "object" && !Array.isArray(rows)) {
       for (const [spaceId, at] of Object.entries(rows)) {
         if (typeof spaceId === "string" && Number.isFinite(at) && at > 0) {
-          _cleared.set(spaceId, at);
+          next.set(spaceId, at);
         }
       }
     }
   } catch {
-    _cleared = new Map();
+    // A corrupt record is replaced by the merge below.
   }
+  for (const [spaceId, at] of _cleared ?? []) {
+    if ((next.get(spaceId) ?? 0) < at) next.set(spaceId, at);
+  }
+  _cleared = next;
   return _cleared;
 }
 
@@ -374,6 +380,9 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
+    // Load the index before the watermark read: this is where pre-watermark
+    // `cleared_at` rows migrate, and a History open can precede any visit.
+    load();
     const size = Math.min(500, Math.max(1, Number(limit) || PAGE_LIMIT));
     const showOther = show_other === true;
     // The space's container identity is the filter. Places applies it before
@@ -472,9 +481,10 @@ export const SpaceHistory = {
   },
 };
 
-/** Flush a pending index write before a window goes away. */
+/** Flush every pending write (index and migrated clear) before close. */
 export function __flushSpaceHistory() {
   if (_timer !== null) flush();
+  if (_clearTimer !== null) flushCleared();
 }
 
 export function __resetSpaceHistoryForTests() {

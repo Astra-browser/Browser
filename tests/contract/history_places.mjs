@@ -318,7 +318,7 @@ function makeContainerStore() {
 
 // === A Space's read is its container, through SpaceHistory ================
 {
-  const { SpaceHistory, __resetSpaceHistoryForTests } = await import(pathToFileURL(path.join(HOST, "SpaceHistory.sys.mjs")).href);
+  const { SpaceHistory, __resetSpaceHistoryForTests, __flushSpaceHistory } = await import(pathToFileURL(path.join(HOST, "SpaceHistory.sys.mjs")).href);
   const { __applySpaces } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
   __resetSpaceHistoryForTests();
   __applySpaces(
@@ -492,6 +492,62 @@ function makeContainerStore() {
   check("a visit after the clear appears",
     afterNewVisit.visits.length === 1 && afterNewVisit.visits[0].id === "703");
   resetWatermark();
+
+  // A pre-watermark `cleared_at` row must migrate before the first read, be
+  // flushed on close even if the debounce has not fired, and a clear written
+  // by another window must be visible on the next read.
+  {
+    __resetSpaceHistoryForTests();
+    const savedServices = globalThis.Services;
+    const prefs = new Map();
+    globalThis.Services = {
+      prefs: {
+        getStringPref(key, fallback = "") {
+          return prefs.has(key) ? prefs.get(key) : fallback;
+        },
+        setStringPref(key, value) {
+          prefs.set(key, value);
+        },
+      },
+    };
+    const oldVisit = Math.floor(Date.now() / 1000) - 20;
+    const oldClear = Date.now() - 10_000;
+    prefs.set("astra.history.spaces.v1", JSON.stringify([
+      { url: "https://legacy.example/", space_id: "space-1", container: 0, visited_at: oldVisit * 1000, cleared_at: oldClear },
+    ]));
+    const legacyStore = {
+      rows: [
+        { id: "900", url: "https://legacy.example/", title: "Legacy", visited_at: oldVisit, container: 0 },
+      ],
+      async list({ beginTime, before, limit, container, clearedBefore }) {
+        return this.rows
+          .filter((row) => row.visited_at * 1000 >= beginTime)
+          .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
+          .filter((row) => container === null || container === undefined || row.container === container)
+          .filter((row) => !before || Number(row.id) < before)
+          .slice(0, limit);
+      },
+      async clearContainer() { return 0; },
+      async forget() { return 0; },
+      async clear() { return 0; },
+    };
+    const resetLegacy = __setHistoryCallBackend(legacyStore);
+    const beforeLegacy = await SpaceHistory.list({ request_id: "s-21", space_id: "space-1", limit: 50 });
+    check("a legacy clear migrates before the first read", beforeLegacy.visits.length === 0,
+      JSON.stringify(beforeLegacy));
+    __flushSpaceHistory();
+    const savedClear = prefs.get("astra.history.spaces.cleared.v1");
+    check("closing flushes a migrated clear",
+      typeof savedClear === "string" && JSON.parse(savedClear)["space-1"] === oldClear,
+      savedClear);
+    prefs.set("astra.history.spaces.cleared.v1", JSON.stringify({ "space-1": Date.now() }));
+    const afterOtherWindow = await SpaceHistory.list({ request_id: "s-22", space_id: "space-1", limit: 50 });
+    check("a clear written by another window is read on the next list",
+      afterOtherWindow.visits.length === 0, JSON.stringify(afterOtherWindow));
+    resetLegacy();
+    globalThis.Services = savedServices;
+    __resetSpaceHistoryForTests();
+  }
 
   resetScoped();
 }
