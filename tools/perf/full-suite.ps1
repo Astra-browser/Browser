@@ -10,8 +10,8 @@
   variables under test are the platform's own `engine/obj-astra-windows` build.
 
   Results go to out/full-suite-<UTC stamp>/ (contract-*.log, probe-*.json,
-  probe-*.err, summary.txt, results.json). Set ASTRA_SUITE_OUT to choose
-  another directory.
+  probe-*.err, probe-*.rc, summary.txt, results.json). Set ASTRA_SUITE_OUT to
+  choose another directory.
 
   Build is a separate step (forge build --os windows --faster); pass -Build to
   run the UI bundles and the engine build from here.
@@ -41,6 +41,71 @@ $ErrorActionPreference = "Continue"
 if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
     $PSNativeCommandUseErrorActionPreference = $false
 }
+
+# --- probe process plumbing -------------------------------------------------
+# Windows PowerShell 5.1 leaves Start-Process -PassThru .ExitCode $null after
+# WaitForExit(), so every probe used to land in FAIL (rc=) and exit 2 could
+# never become SKIP (#37). Each probe therefore runs through a generated .cmd
+# that writes %ERRORLEVEL% to a file; the runner never reads .ExitCode.
+
+function Get-AstraProbeOutcome {
+    param(
+        [AllowNull()][object]$ExitCode,
+        [bool]$TimedOut = $false
+    )
+    if ($TimedOut) { return "TIMEOUT" }
+    if ($null -eq $ExitCode) { return "NOEXIT" }
+    switch ([int]$ExitCode) {
+        0 { return "PASS" }
+        2 { return "SKIP" }
+        default { return "FAIL" }
+    }
+}
+
+function Invoke-AstraProbeProcess {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [Parameter(Mandatory)][string]$StdOutPath,
+        [Parameter(Mandatory)][string]$StdErrPath,
+        [Parameter(Mandatory)][string]$RcPath,
+        [Parameter(Mandatory)][string]$ScratchDir,
+        [Parameter(Mandatory)][int]$TimeoutSeconds
+    )
+    $token = [guid]::NewGuid().ToString("N")
+    $wrapper = Join-Path $ScratchDir "probe-$token.cmd"
+    $command = '"' + $FilePath + '"'
+    foreach ($argument in $ArgumentList) { $command += ' "' + $argument + '"' }
+    $command += ' > "' + $StdOutPath + '" 2> "' + $StdErrPath + '"'
+    $rcLine = '> "' + $RcPath + '" echo %ERRORLEVEL%'
+    $body = New-Object System.Collections.Generic.List[string]
+    $body.Add("@echo off")
+    $body.Add($command)
+    $body.Add($rcLine)
+    [System.IO.File]::WriteAllLines($wrapper, $body, (New-Object System.Text.ASCIIEncoding))
+
+    $proc = Start-Process -FilePath $env:ComSpec `
+        -ArgumentList @('/d', '/c', ('"' + $wrapper + '"')) `
+        -NoNewWindow -PassThru
+    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+        & taskkill.exe /PID $proc.Id /T /F *> $null
+        $null = $proc.WaitForExit(10000)
+        return [pscustomobject]@{ TimedOut = $true; ExitCode = $null }
+    }
+
+    $exitCode = $null
+    if (Test-Path -LiteralPath $RcPath) {
+        $text = Get-Content -LiteralPath $RcPath -Raw -ErrorAction SilentlyContinue
+        if ($null -ne $text) {
+            $parsed = 0
+            if ([int]::TryParse($text.Trim(), [ref]$parsed)) { $exitCode = $parsed }
+        }
+    }
+    return [pscustomobject]@{ TimedOut = $false; ExitCode = $exitCode }
+}
+
+# full-suite-selftest.ps1 dot-sources this file for the functions above.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 # --- arguments (accept PowerShell and `--kebab-case` spellings) --------------
 $SkipBuild = $false
@@ -367,40 +432,45 @@ if ($SkipLive) {
         }
         $stdout = Join-Path $Out "probe-$name.json"
         $stderr = Join-Path $Out "probe-$name.err"
-        $quoted = '"' + $path + '"'
+        $rcFile = Join-Path $Out "probe-$name.rc"
+        if (Test-Path -LiteralPath $rcFile) { Remove-Item -LiteralPath $rcFile -Force }
         $started = Get-Date
-        $proc = Start-Process -FilePath $Python -ArgumentList $quoted -NoNewWindow -PassThru `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-        $rc = $null
-        if (-not $proc.WaitForExit($Timeout * 1000)) {
-            & taskkill.exe /PID $proc.Id /T /F *> $null
-            $rc = 124
-        } else {
-            $proc.WaitForExit()
-            $rc = $proc.ExitCode
-        }
+        $run = Invoke-AstraProbeProcess -FilePath $Python -ArgumentList @() `
+            -StdOutPath $stdout -StdErrPath $stderr -RcPath $rcFile `
+            -ScratchDir (Join-Path $Out "tmp") -TimeoutSeconds $Timeout
         $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
-        if ($rc -eq 0) {
-            Write-Host "PASS $name ($seconds s)"
-            $Pass += 1
-            Add-Result "probe" $name "PASS" "" $seconds
-        } elseif ($rc -eq 2) {
-            $why = ""
-            if (Test-Path $stderr) {
-                $why = (Get-Content $stderr -TotalCount 3 | Where-Object { $_ -match "SKIP" } | Select-Object -First 1)
+        switch (Get-AstraProbeOutcome -ExitCode $run.ExitCode -TimedOut $run.TimedOut) {
+            "PASS" {
+                Write-Host "PASS $name ($seconds s)"
+                $Pass += 1
+                Add-Result "probe" $name "PASS" "" $seconds
             }
-            if (-not $why) { $why = "exit 2 (environment)" }
-            Write-Host "SKIP $name ($why; $seconds s)"
-            $Skip += 1
-            Add-Result "probe" $name "SKIP" $why $seconds
-        } elseif ($rc -eq 124) {
-            Write-Host "FAIL $name (timeout ${Timeout}s; $stderr)"
-            $Fail += 1
-            Add-Result "probe" $name "FAIL" "timeout ${Timeout}s" $seconds
-        } else {
-            Write-Host "FAIL $name (rc=$rc, $seconds s; $stdout)"
-            $Fail += 1
-            Add-Result "probe" $name "FAIL" "exit $rc" $seconds
+            "SKIP" {
+                $why = ""
+                if (Test-Path $stderr) {
+                    $why = (Get-Content $stderr -TotalCount 3 | Where-Object { $_ -match "SKIP" } | Select-Object -First 1)
+                }
+                if (-not $why) { $why = "exit 2 (environment)" }
+                Write-Host "SKIP $name ($why; $seconds s)"
+                $Skip += 1
+                Add-Result "probe" $name "SKIP" $why $seconds
+            }
+            "TIMEOUT" {
+                Write-Host "FAIL $name (timeout ${Timeout}s; $stderr)"
+                $Fail += 1
+                Add-Result "probe" $name "FAIL" "timeout ${Timeout}s" $seconds
+            }
+            "NOEXIT" {
+                Write-Host "FAIL $name (exit code not captured; $rcFile)"
+                $Fail += 1
+                Add-Result "probe" $name "FAIL" "exit code not captured" $seconds
+            }
+            default {
+                $rc = $run.ExitCode
+                Write-Host "FAIL $name (rc=$rc, $seconds s; $stdout)"
+                $Fail += 1
+                Add-Result "probe" $name "FAIL" "exit $rc" $seconds
+            }
         }
     }
 }
