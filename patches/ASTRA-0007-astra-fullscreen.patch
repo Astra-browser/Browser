@@ -5,7 +5,7 @@ Upstream-Files: browser/base/content/browser-fullScreenAndPointerLock.js
 Intent: allow a page loaded in an Astra standalone <browser> (the content stage) to enter DOM fullscreen, e.g. YouTube's player; the engine otherwise aborts because that browser is never gBrowser's selected one
 Risk: low (one condition, marker attribute already owned by the Astra overlay; tabbrowser tabs behave unchanged)
 Test: forge lint; open a page in the dev build, requestFullscreen on the Astra browser, verify inDOMFullscreen + window fullscreen, then exit and confirm the chrome returns
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: none anticipated; drop when the content stage is tabbrowser-backed
 ---
 diff --git a/browser/base/content/browser-fullScreenAndPointerLock.js b/browser/base/content/browser-fullScreenAndPointerLock.js

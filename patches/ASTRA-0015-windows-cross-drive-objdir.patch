@@ -5,7 +5,7 @@ Upstream-Files: python/mozbuild/mozbuild/backend/visualstudio.py, gfx/layers/d3d
 Intent: the supported Windows layout keeps the source on E: and the objdir on D:. Two build-time helpers call os.path.relpath between those trees: the Visual Studio backend (topsrcdir versus topobjdir) and the D3D11 shader generator (shader source under topsrcdir versus the objdir cwd). Both raise ValueError across drives and abort `mach configure` / the first build. Emit an absolute MSYS path for the VS backend and an absolute Windows path for fxc; same-drive output is unchanged.
 Risk: low (the new branches only run on the cross-drive ValueError that previously aborted the build; same-drive relative paths are byte-identical)
 Test: `forge lint`; `mach configure` with topsrcdir E: and objdir D: (junction) completes and writes msvc/mach.bat plus msvc/mach.ps1; `mach build --jobs 2` passes the D3D11 shader-generation step; Linux same-drive path unaffected
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: drop when upstream handles a cross-drive objdir itself; re-check with `git -C engine diff FETCH_HEAD -- python/mozbuild/mozbuild/backend/visualstudio.py gfx/layers/d3d11/genshaders.py`
 ---
 diff --git a/python/mozbuild/mozbuild/backend/visualstudio.py b/python/mozbuild/mozbuild/backend/visualstudio.py
