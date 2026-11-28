@@ -192,6 +192,22 @@ for (const id of [
   }
 }
 
+// === F6 opens the address field ==========================================
+// The keymap row is the command row: F6 is the `url.focus` alternate, and its
+// id runs the same surface command as Ctrl+L.
+{
+  const entries = await HostAPI.Keymap.entries({ platform: "other" });
+  const f6 = entries.find((entry) => entry.accelerator === "F6");
+  check("F6 is bound to a command", f6?.id === "url.focus.alt", JSON.stringify(f6));
+  const { seen, result } = await capture(() => Commands.run({ id: "url.focus.alt" }));
+  check("the F6 row is admitted", result.accepted === true);
+  check(
+    "the F6 row announces the address field",
+    seen.length === 1 && seen[0] === "url.focus",
+    JSON.stringify(seen),
+  );
+}
+
 // === Reopen a closed tab ==================================================
 // The engine owns the closed-tab stack (SessionStore), per window. The command
 // must reopen in the window that pressed the key and must never claim a reopen

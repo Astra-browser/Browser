@@ -145,6 +145,113 @@ def main():
                 "return JSON.stringify([...gBrowser.tabs].map(t => "
                 "t.linkedBrowser?.currentURI?.spec ?? null));"))
 
+        def focus_state():
+            raw = session.js("return (()=>{" + APP + """
+              const active = d.activeElement;
+              const isAddress = !!active && active.hasAttribute('data-astra-address');
+              const field = isAddress ? active.closest('.address-field') : null;
+              const style = field ? d.defaultView.getComputedStyle(field) : null;
+              const addresses = [...d.querySelectorAll('[data-astra-address]')];
+              return JSON.stringify({
+                app: active ? (active.tagName + '#' + active.id) : null,
+                address: isAddress,
+                focusVisible: isAddress ? active.matches(':focus-visible') : null,
+                ring: style ? style.boxShadow : null,
+                outline: style ? (style.outlineStyle + ' ' + style.outlineWidth) : null,
+                native: document.activeElement
+                  ? (document.activeElement.id || document.activeElement.tagName) : null,
+                activeHtml: active ? active.outerHTML.slice(0, 120) : null,
+                addresses: addresses.map((node) => ({
+                  type: node.type, active: node === active,
+                  width: node.getBoundingClientRect().width,
+                })),
+              });
+            })()""")
+            return json.loads(raw or "{}")
+
+        # --- Ctrl+Shift+T: close a page tab, then take it back -------------
+        created = json.loads(session.js(
+            "return Services.astraHost.Tabs.create({request_id:'marker',"
+            " window_id: arguments[0], url: arguments[1]})"
+            ".then(r => JSON.stringify(r));", [window_id, page_url]))
+        loaded = wait(lambda: any(tab.get("url") == page_url for tab in model()), 25)
+        check("the page tab opened", bool(loaded), json.dumps(created))
+        check("the page actually loaded",
+              (wait(lambda: page_url in native_urls(), 20) or False),
+              json.dumps(native_urls()))
+        count_before = native_count()
+
+        closed = json.loads(session.js(
+            "return Services.astraHost.Commands.run({request_id:'close',"
+            " id:'tab.close', window_id: arguments[0]})"
+            ".then(r => JSON.stringify(r));", [window_id]))
+        check("closing the tab is admitted", closed.get("accepted") is True,
+              json.dumps(closed))
+        check("the tab closed", (wait(lambda: native_count() == count_before - 1, 10) or False),
+              native_count())
+        closed_count = session.js("""return (()=>{
+          const win = Services.wm.getMostRecentWindow("navigator:browser");
+          const store = ChromeUtils.importESModule(
+            "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs"
+          ).SessionStore;
+          try { return store.getClosedTabCountForWindow(win); }
+          catch (e) { return "throw " + e; }
+        })()""")
+        check("the engine kept the closed tab", isinstance(closed_count, int)
+              and closed_count >= 1, closed_count)
+
+        press(session, CTRL, SHIFT, "t")
+        reopened = wait(lambda: native_count() == count_before, 6)
+        check("Ctrl+Shift+T reopens the closed tab", bool(reopened),
+              f"{native_count()} of {count_before}")
+        check("the reopened tab is the same page",
+              (wait(lambda: page_url in native_urls(), 10) or False),
+              json.dumps(native_urls()))
+        check("the reopened tab is in front",
+              session.js("return gBrowser.selectedTab?.linkedBrowser"
+                         "?.currentURI?.spec === arguments[0];", [page_url]) is True,
+              session.js("return gBrowser.selectedTab?.linkedBrowser"
+                         "?.currentURI?.spec ?? null;"))
+
+        # --- F6: focus the address field, ring visible ----------------------
+        # The issue's state is the New Tab in front: `MAIN#astra-stage` has
+        # focus and the column owns the one address field. (On a page the
+        # address is edited in the launcher, which Ctrl+L also opens.)
+        home = next((tab.get("astra_tab_id") for tab in model() if not tab.get("url")), None)
+        if home is not None:
+            session.js("return Services.astraHost.Tabs.select({request_id:'home',"
+                       " astra_tab_id: arguments[0]}).then(r => JSON.stringify(r));",
+                       [home])
+            wait(lambda: session.js("(()=>{" + APP +
+                 "return !!d.querySelector('main#astra-stage[data-astra-new-tab]');"
+                 "})()"), 10)
+        session.js("return (()=>{" + APP +
+                   "const stage = d.querySelector('main') || d.body;"
+                   "stage.setAttribute('tabindex', '-1'); stage.focus();"
+                   "return d.activeElement.tagName;})()")
+        time.sleep(0.3)
+        before = focus_state()
+        check("focus starts outside the address field", before.get("address") is False,
+              json.dumps(before))
+        press(session, F6)
+        time.sleep(0.6)
+        after = focus_state()
+        check("F6 focuses the address field", after.get("address") is True,
+              json.dumps(after))
+        check("F6 shows the focus ring", after.get("focusVisible") is True,
+              json.dumps(after))
+        check("the ring is drawn", bool(after.get("ring"))
+              and after.get("ring") != "none", json.dumps(after))
+
+        # --- Ctrl+L still reaches the same field ---------------------------
+        session.js("return (()=>{" + APP + "d.querySelector('[data-astra-address]')"
+                   ".blur(); (d.querySelector('main') || d.body).focus();"
+                   "return true;})()")
+        press(session, CTRL, "l")
+        time.sleep(0.6)
+        ctrl_l = focus_state()
+        check("Ctrl+L still focuses the address field", ctrl_l.get("address") is True,
+              json.dumps(ctrl_l))
     finally:
         try:
             if session:
