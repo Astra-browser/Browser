@@ -23,6 +23,7 @@ doc below stays reachable.
 | File | Covers |
 |---|---|
 | [`astra/UPSTREAM.md`](astra/UPSTREAM.md) | pinned Firefox ESR source, update policy |
+| [`astra/PATCH_CHURN_160.md`](astra/PATCH_CHURN_160.md) | Firefox 160 patch footprint and churn |
 | [`astra/ASSEMBLY.md`](astra/ASSEMBLY.md) | overlay assembly and frame builders |
 | [`astra/BUILD_FLAGS.md`](astra/BUILD_FLAGS.md) | configure flags and build variants |
 | [`astra/BUILD_TIMES.md`](astra/BUILD_TIMES.md) | measured build durations, LTO notes |
