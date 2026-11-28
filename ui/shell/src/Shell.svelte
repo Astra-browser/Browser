@@ -745,6 +745,9 @@
         if (moduleName === "HistoryCall" && methodName === "call") {
           return { payload: { kind: "page", visits: [], next: null, profile: "incognito" } };
         }
+        if (moduleName === "HistoryCall" && methodName === "clearContainer") {
+          return { payload: { kind: "error", error: "private_context", profile: "incognito" } };
+        }
         if (moduleName === "History" && methodName === "visit") {
           return { payload: { mirrored: false, private: true } };
         }

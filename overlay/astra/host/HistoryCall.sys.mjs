@@ -114,6 +114,43 @@ function isClearedBefore(value) {
   return value === undefined || (Number.isSafeInteger(value) && value >= 0);
 }
 
+/** The same private-window test SpaceHistory uses, for the public clear path. */
+function services() {
+  try {
+    return globalThis.Services ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function privateWindow(window_id = "") {
+  let win = null;
+  try {
+    win = __nativeBinding(window_id)?.win ?? null;
+  } catch {
+    // A direct caller may not have the split binding loaded.
+  }
+  if (!win) {
+    try {
+      win = services()?.wm?.getMostRecentWindow("navigator:browser") ?? null;
+    } catch {
+      win = null;
+    }
+  }
+  const CU = globalThis.ChromeUtils;
+  if (win && CU) {
+    try {
+      const { PrivateBrowsingUtils } = CU.importESModule(
+        "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+      );
+      return PrivateBrowsingUtils.isWindowPrivate(win) === true;
+    } catch {
+      // Fall through to the document marker.
+    }
+  }
+  return win?.document?.documentElement?.getAttribute("privatebrowsingmode") === "temporary";
+}
+
 /** `{ query, range, before, limit }`, exactly as the panel sends it. */
 function isPageCall(call) {
   const { query, range, before, limit } = call;
@@ -163,6 +200,7 @@ function escapeLike(value) {
 }
 
 import { Favicons, originOf } from "./Favicons.sys.mjs";
+import { __nativeBinding } from "./SplitView.sys.mjs";
 
 /** One Places row as a `HistoryVisitView`; `icon` is filled by `attachIcons`. */
 function toVisit(row) {
@@ -517,7 +555,10 @@ export const HistoryCall = {
    * Clear path, not a wire call: the History page's Clear is space-scoped,
    * and deleting the URL globally would take a sibling space's visit with it.
    */
-  async clearContainer({ profile = "", container = null, before = 0 } = {}) {
+  async clearContainer({ profile = "", container = null, before = 0, window_id = "" } = {}) {
+    if (privateWindow(window_id)) {
+      return error(profile, "private_context");
+    }
     if (
       !isText(profile) ||
       !Number.isSafeInteger(container) ||

@@ -549,6 +549,35 @@ function makeContainerStore() {
     __resetSpaceHistoryForTests();
   }
 
+  // The public container clear is reachable through HostAPI; a private
+  // window must not be able to delete the normal profile's history with it.
+  {
+    const savedServices = globalThis.Services;
+    const savedChromeUtils = globalThis.ChromeUtils;
+    const fakeWin = { document: { documentElement: { getAttribute: () => "temporary" } } };
+    globalThis.Services = { wm: { getMostRecentWindow: () => fakeWin } };
+    globalThis.ChromeUtils = {
+      importESModule: () => ({ PrivateBrowsingUtils: { isWindowPrivate: () => true } }),
+    };
+    let backendCalled = false;
+    const resetPrivate = __setHistoryCallBackend({
+      async list() { return []; },
+      async forget() { return 0; },
+      async clear() { return 0; },
+      async clearContainer() { backendCalled = true; return 1; },
+    });
+    const refused = await HistoryCall.clearContainer({
+      profile: "default", container: 0, before: Date.now(),
+    });
+    check("a private window cannot clear a container",
+      refused?.kind === "error" && refused.error === "private_context" && !backendCalled,
+      JSON.stringify(refused));
+    resetPrivate();
+    globalThis.Services = savedServices;
+    if (savedChromeUtils === undefined) delete globalThis.ChromeUtils;
+    else globalThis.ChromeUtils = savedChromeUtils;
+  }
+
   resetScoped();
 }
 

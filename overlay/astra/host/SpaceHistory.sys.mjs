@@ -438,6 +438,7 @@ export const SpaceHistory = {
       profile,
       container: space.container,
       before: clearedAt,
+      window_id,
     });
     if (!removed || removed.kind !== "removed") {
       return err(
