@@ -93,6 +93,13 @@ function normalise(url) {
   }
 }
 
+// A cleared URL that a sibling space still needs keeps no visit row of its
+// own: the index row is replaced by a tombstone (`cleared_at`) so the read
+// can tell a retained Places visit from a live one for this space.
+function isClearedRow(row) {
+  return Number.isFinite(row?.cleared_at) && row.cleared_at > 0;
+}
+
 /** The container identity of an index row, including rows from an old pref. */
 function containerOf(row) {
   if (Number.isSafeInteger(row?.container) && row.container >= 0) {
@@ -122,6 +129,10 @@ function load() {
           container,
           title: typeof row.title === "string" ? row.title : "",
           visited_at: Number.isFinite(row.visited_at) ? row.visited_at : 0,
+          cleared_at:
+            Number.isFinite(row.cleared_at) && row.cleared_at > 0
+              ? row.cleared_at
+              : 0,
         });
       }
     }
@@ -173,6 +184,26 @@ function ownedSpace(spaceId) {
   const space = spaces.find((row) => row.id === id);
   if (!space || space.profile_id !== __activeProfileId()) return null;
   return { id, container: userContextForSpace(id) };
+}
+
+/** The cleared URLs of one space, with the instant each Clear removed them. */
+function clearedUrls(spaceId) {
+  const map = new Map();
+  for (const row of load().values()) {
+    if (row.space_id === spaceId && isClearedRow(row)) {
+      map.set(row.url, row.cleared_at);
+    }
+  }
+  return map;
+}
+
+/** A visit a Clear removed for this space, though a sibling still needs it. */
+function clearedVisit(visit, cleared) {
+  if (cleared.size === 0) return false;
+  const at = cleared.get(visit?.url);
+  if (!at) return false;
+  const visited = Number(visit.visited_at) * 1000;
+  return !Number.isFinite(visited) || visited <= at;
 }
 
 /** Pure URL filter, kept for the space-filter contract test. */
@@ -308,12 +339,16 @@ export const SpaceHistory = {
     if (!reply || reply.kind !== "page") {
       return err(request_id, "history_unavailable", "the history store is not reachable");
     }
+    const cleared = showOther ? new Map() : clearedUrls(space.id);
+    const visits = (Array.isArray(reply.visits) ? reply.visits : []).filter(
+      (visit) => !clearedVisit(visit, cleared),
+    );
     return ok(request_id, {
       kind: "page",
       profile,
       scope: showOther ? "profile" : "space",
       space_id: space.id,
-      visits: Array.isArray(reply.visits) ? reply.visits : [],
+      visits,
       next: reply.next ?? null,
     });
   },
@@ -330,11 +365,23 @@ export const SpaceHistory = {
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
     const index = load();
-    const mine = [...index.values()].filter((row) => row.space_id === space.id);
+    const rows = [...index.values()];
+    const mine = rows.filter(
+      (row) => row.space_id === space.id && !isClearedRow(row),
+    );
     const otherUrls = new Set(
-      [...index.values()].filter((row) => row.space_id !== space.id).map((row) => row.url),
+      rows
+        .filter((row) => row.space_id !== space.id && !isClearedRow(row))
+        .map((row) => row.url),
     );
     for (const row of mine) index.delete(indexKey(row));
+    const clearedAt = Date.now();
+    for (const row of mine) {
+      if (!otherUrls.has(row.url)) continue;
+      // The sibling's Places visit stays, so this space keeps a tombstone
+      // instead of a visit row and the read filters the retained visit out.
+      index.set(indexKey(row), { ...row, cleared_at: clearedAt });
+    }
     flush();
     const urls = mine.map((row) => row.url).filter((url) => !otherUrls.has(url));
     let removed = 0;
@@ -356,7 +403,7 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    const rows = [...load().values()];
+    const rows = [...load().values()].filter((row) => !isClearedRow(row));
     return ok(request_id, {
       space_id: space.id,
       entries: rows.filter((row) => row.space_id === space.id).length,
