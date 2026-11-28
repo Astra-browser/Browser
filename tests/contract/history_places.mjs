@@ -376,6 +376,45 @@ function makeContainerStore() {
   const unknown = await SpaceHistory.list({ request_id: "s-10", space_id: "space-999" });
   check("an unknown space is refused", unknown.error?.code === "space_not_owned");
 
+  // Clearing one space must not keep that space's own visit to a URL that the
+  // other space also visited. The shared Places row is retained to protect the
+  // sibling, so the cleared space must stop resolving it too.
+  const sharedClear = {
+    rows: [
+      { id: "102", url: "https://both.example/shared", title: "Shared in one", visited_at: Math.floor(Date.now() / 1000) - 2, container: 0 },
+      { id: "202", url: "https://both.example/shared", title: "Shared in two", visited_at: Math.floor(Date.now() / 1000) - 1, container: 1 },
+    ],
+    async list({ beginTime, before, limit, container }) {
+      return this.rows
+        .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => container === null || container === undefined || row.container === container)
+        .filter((row) => !before || Number(row.id) < before)
+        .slice(0, limit);
+    },
+    async forget(urls) {
+      const targets = new Set(urls);
+      const before = this.rows.length;
+      this.rows = this.rows.filter((row) => !targets.has(row.url));
+      return before - this.rows.length;
+    },
+    async clear() {
+      return 0;
+    },
+  };
+  const resetShared = __setHistoryCallBackend(sharedClear);
+  await SpaceHistory.note({ request_id: "s-11", url: "https://both.example/shared", space_id: "space-1" });
+  await SpaceHistory.note({ request_id: "s-12", url: "https://both.example/shared", space_id: "space-2" });
+  const clearedShared = await SpaceHistory.clear({ request_id: "s-13", space_id: "space-1" });
+  const oneAfterClear = await SpaceHistory.list({ request_id: "s-14", space_id: "space-1", limit: 50 });
+  const twoAfterClear = await SpaceHistory.list({ request_id: "s-15", space_id: "space-2", limit: 50 });
+  check("clearing a space reports the shared index row",
+    clearedShared.cleared === 1 && !clearedShared.error, JSON.stringify(clearedShared));
+  check("a cleared space keeps no shared-URL row",
+    oneAfterClear.visits.length === 0, JSON.stringify(oneAfterClear));
+  check("the sibling space keeps its shared visit",
+    twoAfterClear.visits.length === 1 && twoAfterClear.visits[0].id === "202");
+  resetShared();
+
   resetScoped();
 }
 
