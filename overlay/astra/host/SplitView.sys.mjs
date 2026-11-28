@@ -25,6 +25,7 @@ import {
   clearPanelWidth,
   createSplitView,
   panelList,
+  setPanelParked,
   setPanelWidth,
   splitViewOf,
   splitViewsOf,
@@ -315,6 +316,27 @@ export function paneWidths(total, shares, min = MIN_PANE_PX) {
   return widths;
 }
 
+/** Apply remembered shares to one split at the current stage width.
+ *
+ * Takes the split explicitly so a split that is not the front tab's can still
+ * be laid out at its shares: leaving a pane rebuilds the remaining panes while
+ * the detached tab is in front, and those panes must keep real widths.
+ * Returns whether widths were written. */
+function applySplitWidths(binding, splitview) {
+  const panels = panelList(splitview);
+  if (!splitview || panels.length < 2) return false;
+  const total = stageWidth(binding);
+  if (total <= 0) return false;
+  const ratios = ratiosOf(splitview);
+  if (!ratios) return false;
+  const widths = paneWidths(total, ratios);
+  if (!widths) return false;
+  for (let index = 0; index < panels.length - 1; index += 1)
+    setPanelWidth(panels[index], widths[index]);
+  clearPanelWidth(panels[panels.length - 1]);
+  return true;
+}
+
 /** Apply the remembered shares to the current stage width.
  *
  * The engine stores pane sizes as pixel `width` attributes. Those go stale
@@ -335,17 +357,64 @@ function applyPaneWidths(binding) {
     positionResizers(binding);
     return;
   }
-  const ratios = ratiosOf(splitview);
-  if (!ratios) return;
-  const widths = paneWidths(total, ratios);
-  if (!widths) return;
-  for (let index = 0; index < panels.length - 1; index += 1)
-    setPanelWidth(panels[index], widths[index]);
-  clearPanelWidth(panels[panels.length - 1]);
+  if (!applySplitWidths(binding, splitview)) return;
   // Reading the panel rects in the same turn as the width change can still
   // see the previous flex layout. Place the handles on the next frame so a
   // sidebar change never leaves them on the old boundary.
   scheduleResizerPosition(binding);
+}
+
+/** The marker for a split laid out behind the front tab. */
+const PARKED_ATTR = "astra-parked-split";
+/** Splits this window parked behind the front tab. */
+const _parked = new WeakSet();
+
+/** Lay a split out at its shares but keep it out of paint and hit testing.
+ *
+ * The engine leaves a rebuilt split's panels in the deck's flex layout while
+ * the detached tab is in front. Left as they are, those panels paint over the
+ * front tab and take its pointer. Hiding them keeps their geometry (so a
+ * return to the split never reflows the pages) without letting them answer. */
+function parkSplit(splitview) {
+  if (!splitview) return;
+  _parked.add(splitview);
+  for (const panel of panelList(splitview)) {
+    try {
+      panel.setAttribute(PARKED_ATTR, "true");
+      setPanelParked(panel, true);
+    } catch {
+      // A panel that already left the deck.
+    }
+  }
+}
+
+/** Put a split that is the front tab's back into paint and hit testing. */
+function unparkSplit(splitview) {
+  if (!splitview) return;
+  _parked.delete(splitview);
+  for (const panel of panelList(splitview)) {
+    try {
+      if (!panel.hasAttribute(PARKED_ATTR)) continue;
+      panel.removeAttribute(PARKED_ATTR);
+      setPanelParked(panel, false);
+    } catch {
+      // A panel that already left the deck.
+    }
+  }
+}
+
+/** Re-apply the shares of every parked split, after the stage changed width.
+ *
+ * The engine clears a departing split's pane widths when its wrapper is torn
+ * down, which lands one microtask after the rebuilt pair was given its own.
+ * Re-applying here (and on a stage resize) keeps the parked panes at their
+ * shares without putting them back into paint. */
+function applyParkedWidths(binding) {
+  for (const splitview of splitViewsIn(binding)) {
+    if (!_parked.has(splitview)) continue;
+    if (splitview === splitViewOf(selectedTab(binding))) continue;
+    applySplitWidths(binding, splitview);
+  }
 }
 
 function scheduleResizerPosition(binding) {
@@ -687,6 +756,10 @@ function refresh(binding) {
   try {
     const tab = selectedTab(binding);
     const splitview = splitViewOf(tab);
+    // A split that becomes the front tab's is painted again; one that just
+    // stopped being it is left with the geometry it had.
+    if (splitview) unparkSplit(splitview);
+    applyParkedWidths(binding);
     syncResizers(binding, splitview);
     scheduleReflow(binding);
     const members = splitview
@@ -768,6 +841,7 @@ export function __bindSplitWindow({ window_id, win, tabOf, idOf: idMap }) {
   const onResize = () => {
     if (binding.dragging) positionResizers(binding);
     else applyPaneWidths(binding);
+    applyParkedWidths(binding);
     scheduleReflow(binding);
   };
   try {
@@ -1084,6 +1158,7 @@ function expandSplit(binding, existing, outsider) {
   if (previous.length + 1 > configuredPanes()) return null;
   const members = [...previous, outsider];
   const before = ratiosOf(existing);
+  unparkSplit(existing);
   try {
     unsplitView(existing, "astra_add");
   } catch {
@@ -1517,6 +1592,7 @@ export const SplitView = {
       return err(request_id, "already_member", "that tab is already a pane");
     }
     const shares = ratiosOf(splitview);
+    unparkSplit(splitview);
     try {
       unsplitView(splitview, "astra_replace");
     } catch {
@@ -1566,6 +1642,7 @@ export const SplitView = {
       : null;
     // The leaving tab becomes the ordinary tab in front, so "remove from
     // split" ends on the page the person took out, not on a sibling.
+    unparkSplit(splitview);
     focusTab(binding, tab);
     try {
       unsplitView(splitview, "astra_leave");
@@ -1581,10 +1658,12 @@ export const SplitView = {
           "the remaining panes could not stay split",
         );
       }
-      if (keptShares) {
-        _paneRatios.set(rebuilt, keptShares);
-        applyPaneWidths(binding);
-      }
+      if (keptShares) _paneRatios.set(rebuilt, keptShares);
+      // The rebuilt pair is laid out while the detached tab is in front, so
+      // it keeps the shares it had and re-entering it never reflows its
+      // pages; it is hidden until one of its panes is the front tab.
+      applySplitWidths(binding, rebuilt);
+      parkSplit(rebuilt);
     }
     scheduleRefresh(binding);
     return ok(request_id, {
@@ -1602,6 +1681,7 @@ export const SplitView = {
     const splitview = splitViewOf(anchor);
     if (!splitview) return ok(request_id, { unsplit: false, members: [] });
     const members = tabList(splitview).map((tab) => idOf(binding, tab));
+    unparkSplit(splitview);
     unsplitView(splitview, "astra_unsplit");
     resetRatio(binding);
     scheduleRefresh(binding);
