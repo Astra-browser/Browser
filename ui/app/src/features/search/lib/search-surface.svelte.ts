@@ -594,9 +594,11 @@ export function createSearchSurface(options: {
         if (disposed) return;
         listening = true;
         if (anchored || context) {
-          void initialize();
-          return;
+          // Keep the promise in the chain so a rejected newtab context
+          // reaches the catch below and shows the failed state.
+          return initialize();
         }
+        return undefined;
       })
       .catch(() => {
         if (!disposed) failed = true;
