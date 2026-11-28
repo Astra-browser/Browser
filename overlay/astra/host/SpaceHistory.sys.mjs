@@ -421,13 +421,29 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    const mine = [...load().values()].filter((row) => row.space_id === space.id);
     const clearedAt = Date.now();
+    // Delete the space's container visits in Places, not just hide them. A
+    // URL shared with a sibling keeps the sibling's visit: the container is
+    // part of the delete filter.
+    const removed = await HistoryCall.clearContainer({
+      profile,
+      container: space.container,
+      before: clearedAt,
+    });
+    if (!removed || removed.kind !== "removed") {
+      return err(
+        request_id,
+        "history_unavailable",
+        "the history store did not remove this space's visits",
+      );
+    }
+    // A race that inserts a visit at the same instant is still hidden; the
+    // durable watermark is a backstop, not the deletion mechanism.
     rememberCleared(space.id, clearedAt);
     flushCleared();
     return ok(request_id, {
-      cleared: mine.length,
-      removed: 0,
+      cleared: removed.count,
+      removed: removed.count,
       cleared_at: clearedAt,
       space_id: space.id,
     });

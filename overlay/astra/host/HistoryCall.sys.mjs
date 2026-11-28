@@ -343,6 +343,26 @@ function createPlacesBackend(PlacesUtils) {
       }
       return count;
     },
+
+    /**
+     * Delete visits in one container up to `before` (milliseconds). Places
+     * owns the visit rows, the orphan-page cleanup and the observer
+     * notifications; the container predicate keeps a sibling space's visits
+     * to the same URL.
+     */
+    async clearContainer({ container, before }) {
+      let removed = 0;
+      await PlacesUtils.history.removeVisitsByFilter(
+        {
+          userContextId: container,
+          endDate: new Date(before),
+        },
+        () => {
+          removed += 1;
+        },
+      );
+      return removed;
+    },
   };
 }
 
@@ -489,6 +509,33 @@ export const HistoryCall = {
       // stays in the reply's own vocabulary: history is not reachable, which
       // is what `unavailable` says.
       return error(asked, "unavailable");
+    }
+  },
+
+  /**
+   * Delete the visits of one container up to `before`. This is the host
+   * Clear path, not a wire call: the History page's Clear is space-scoped,
+   * and deleting the URL globally would take a sibling space's visit with it.
+   */
+  async clearContainer({ profile = "", container = null, before = 0 } = {}) {
+    if (
+      !isText(profile) ||
+      !Number.isSafeInteger(container) ||
+      container < 0 ||
+      !Number.isSafeInteger(before) ||
+      before <= 0
+    ) {
+      return error(profile, "invalid");
+    }
+    try {
+      const store = await backend();
+      if (!store || typeof store.clearContainer !== "function") {
+        return error(profile, "unavailable");
+      }
+      const count = await store.clearContainer({ container, before });
+      return { kind: "removed", count, profile };
+    } catch {
+      return error(profile, "unavailable");
     }
   },
 };

@@ -399,6 +399,13 @@ function makeContainerStore() {
       this.rows = this.rows.filter((row) => !targets.has(row.url));
       return before - this.rows.length;
     },
+    async clearContainer({ container, before }) {
+      const start = this.rows.length;
+      this.rows = this.rows.filter(
+        (row) => !(row.container === container && row.visited_at * 1000 <= before),
+      );
+      return start - this.rows.length;
+    },
     async clear() {
       return 0;
     },
@@ -445,6 +452,13 @@ function makeContainerStore() {
       this.forgetCalls += 1;
       return 0;
     },
+    async clearContainer({ container, before }) {
+      const start = this.rows.length;
+      this.rows = this.rows.filter(
+        (row) => !(row.container === container && row.visited_at * 1000 <= before),
+      );
+      return start - this.rows.length;
+    },
     async clear() {
       return 0;
     },
@@ -461,12 +475,16 @@ function makeContainerStore() {
     JSON.stringify(oneWatermark));
   check("a shared sibling survives a clear with no index row",
     twoWatermark.visits.length === 1 && twoWatermark.visits[0].id === "702");
-  check("clear never forgets a URL from Places",
-    watermarkStore.forgetCalls === 0 && watermarkStore.rows.length === 3);
+  check("clear deletes only the space's container visits",
+    watermarkStore.forgetCalls === 0 &&
+      watermarkStore.rows.length === 1 &&
+      watermarkStore.rows[0].id === "702");
   check("a space read carries the clear watermark",
     Number.isSafeInteger(watermarkAt) && watermarkAt > 0);
-  check("a profile read is not watermarked",
-    allWatermark.visits.length === 3 && watermarkStore.lastClearedBefore === 0);
+  check("a profile read sees only the sibling visit after the delete",
+    allWatermark.visits.length === 1 &&
+      allWatermark.visits[0].id === "702" &&
+      watermarkStore.lastClearedBefore === 0);
   watermarkStore.rows.push({
     id: "703", url: "https://one.example/new", title: "New", visited_at: now + 5, container: 0,
   });

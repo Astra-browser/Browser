@@ -1,0 +1,63 @@
+Patch-Id: ASTRA-0023
+Title: Scope history deletion to one container
+Tier: P2
+Upstream-Files: toolkit/components/places/History.sys.mjs
+Intent: History.removeVisitsByFilter gains an optional userContextId filter. It validates a non-negative integer, includes the value in the non-empty filter check, and adds `v.userContextId = :userContextId` to the same conditions list the other filters use. Places keeps ownership of the visit rows, orphan-page cleanup and observer notifications. Astra uses it for a space-scoped Clear so only that space's container visits are deleted; a sibling space's visits to the same URL remain.
+Risk: low (optional filter; every existing filter path is unchanged when userContextId is absent; the predicate is bound SQL, not interpolated; a malformed value is a TypeError before the query)
+Test: tests/contract/history_places.mjs 79/79 (shared clear, no-index-row clear, sibling survival, container-only delete, profile scope, later visit) and a live real-Places clear on the packaged dev build: visit /old, Clear, space list empty and status 0, profile list empty, visit /new shows only /new; native-surfaces-probe.py 69/69.
+Verified-On: 160.0.1
+Removal-Plan: drop when upstream History.removeVisitsByFilter accepts a container/userContextId scope, or when Astra's history store is not Places
+---
+diff --git a/toolkit/components/places/History.sys.mjs b/toolkit/components/places/History.sys.mjs
+index 8c78869701..c6a5e24e07 100644
+--- a/toolkit/components/places/History.sys.mjs
++++ b/toolkit/components/places/History.sys.mjs
+@@ -417,6 +417,10 @@ export var History = Object.freeze({
+    *   Only remove visits to this URL.
+    * @param {nsINavHistoryService.TransitionType} filter.transition
+    *   The type of the transition (see TRANSITIONS below).
++   * @param {number} filter.userContextId
++   *   Only remove visits recorded in this container. This is a host-side
++   *   scope for Astra's per-space clear; a sibling container's visits to the
++   *   same URL are not touched.
+    * @param {(visit: VisitInfo) => void} [onResult]
+    *   A callback invoked for each visit found and removed. Note that the
+    *   referrer property of `VisitInfo` is NOT populated.
+@@ -436,6 +440,16 @@ export var History = Object.freeze({
+     let hasURL = "url" in filter;
+     let hasLimit = "limit" in filter;
+     let hasTransition = "transition" in filter;
++    let hasUserContextId = "userContextId" in filter;
++    if (hasUserContextId) {
++      if (
++        typeof filter.userContextId != "number" ||
++        !Number.isInteger(filter.userContextId) ||
++        filter.userContextId < 0
++      ) {
++        throw new TypeError("`userContextId` should be a non-negative integer");
++      }
++    }
+     if (hasBeginDate) {
+       this.ensureDate(filter.beginDate);
+     }
+@@ -453,7 +467,8 @@ export var History = Object.freeze({
+       !hasEndDate &&
+       !hasURL &&
+       !hasLimit &&
+-      !hasTransition
++      !hasTransition &&
++      !hasUserContextId
+     ) {
+       throw new TypeError("Expected a non-empty filter");
+     }
+@@ -1217,6 +1232,10 @@ var removeVisitsByFilter = async function (db, filter, onResult = null) {
+     args.transition = filter.transition;
+     transition = filter.transition;
+   }
++  if ("userContextId" in filter) {
++    conditions.push("v.userContextId = :userContextId");
++    args.userContextId = filter.userContextId;
++  }
+ 
+   let optionalJoin = "";
+   if ("url" in filter) {
