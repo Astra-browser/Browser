@@ -386,6 +386,10 @@ class Marionette:
                 return msg[3]
 
     def async_script(self, script, args=None, timeout=120):
+        # The socket must outlive the script limit: readiness waits inside the
+        # script spend their own bounded allowance, and a shorter socket timeout
+        # would cut a slow run short before that allowance is used.
+        self.sock.settimeout(timeout + 60)
         self.cmd("WebDriver:SetTimeouts", {"script": timeout * 1000})
         reply = self.cmd("WebDriver:ExecuteAsyncScript", {"script": script, "args": args or []})
         return reply.get("value")
