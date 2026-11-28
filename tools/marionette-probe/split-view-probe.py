@@ -213,6 +213,46 @@ try {
   out.checks.fullRow = !!full && full.disabled === true;
   await closeMenu();
 
+  // 4b. Detaching from a THREE-pane split (not the two-pane case above) must
+  //     leave the detached tab painting the stage and the parked pair keeping
+  //     real shares. The old probe only detached from a pair, where the split
+  //     ends cleanly, so it could not see this.
+  const three = gBrowser.selectedTab.splitview;
+  const threeFront = gBrowser.selectedTab.getAttribute("astra-tab-id");
+  const stageEl = document.getElementById("tabbrowser-tabbox");
+  const stageRect = stageEl.getBoundingClientRect();
+  const threeCard = [...app.querySelectorAll(".split-group")].find((entry) =>
+    entry.querySelector(`[data-astra-tab-id="${CSS.escape(threeFront)}"]`));
+  const threeDetach = threeCard?.querySelector(".tab-detach");
+  threeDetach?.click();
+  await waitFor(() => !tabOfId(threeFront).splitview, "three-pane detach");
+  await sleep(600);
+  const frontTab = tabOfId(threeFront);
+  const frontPanel = document.getElementById(frontTab.linkedPanel);
+  const frontRect = frontPanel.getBoundingClientRect();
+  const hits = [
+    [stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2],
+    [stageRect.left + stageRect.width * 0.25, stageRect.top + stageRect.height / 2],
+    [stageRect.left + stageRect.width * 0.75, stageRect.top + stageRect.height / 2],
+  ].map(([x, y]) => document.elementFromPoint(x, y));
+  out.checks.leaveThreePanesFront =
+    gBrowser.selectedTab === frontTab &&
+    frontRect.width > stageRect.width * 0.9 &&
+    frontRect.height > 0 &&
+    hits.every((hit) => hit && (frontPanel.contains(hit) || frontPanel === hit));
+  const parkedPair = [...gBrowser.splitViews].find((view) => view.tabs.length === 2);
+  const shares = parkedPair
+    ? parkedPair.tabs.map((tab) => document.getElementById(tab.linkedPanel).getBoundingClientRect().width)
+    : [];
+  out.checks.leaveThreePanesShares =
+    shares.length === 2 &&
+    shares.every((width) => width > 200) &&
+    Math.abs(shares.reduce((sum, width) => sum + width, 0) - stageRect.width) < 8;
+  out.checks.leaveThreePanesFrontDetail = {
+    frontWidth: Math.round(frontRect.width), stageWidth: Math.round(stageRect.width),
+    shares: shares.map((width) => Math.round(width)),
+  };
+
   // 5. Dragging a tab onto another tab opens a split, and the setting turns
   //    the gesture off again.
   async function dragTabOnto(sourceId, targetId) {
@@ -436,6 +476,8 @@ def main():
         "threePanes": True,
         "twoHandles": True,
         "fullRow": True,
+        "leaveThreePanesFront": True,
+        "leaveThreePanesShares": True,
         "dragDefault": True,
         "dragGesture": True,
         "dragOff": True,
