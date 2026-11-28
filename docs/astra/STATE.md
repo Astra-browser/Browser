@@ -837,6 +837,20 @@ staged 0.1.745 build (`tools/package-alpha.sh`, configs in
 holds the install matrix. Not installed system-wide here (no sudo) â€” install
 paths are layout-verified from extracted trees, not live-installed.
 
+## Windows passkeys: Windows Hello, not a generic unsupported code (2026-11-29, lane G, issue #47)
+
+**Symptom:** on the packaged Windows dev build, Settings → Privacy → Passkeys answered `platform_unsupported` from `Passkeys.sys.mjs`, and `passkeys-probe.py` reported 5/22 (the vault was never created). On Windows there is no `@astra/passkeys;1` class because ASTRA-0014 and `passkeys/engine` are Linux-only by D-51, so `available()` was false and every verb returned the same generic code.
+
+**Root cause:** the host module treated "no Astra vault class" as one platform-neutral state. It never distinguished a Linux build without the patch from Windows, where the platform authenticator is Gecko's own `WinWebAuthnService` (`webauthn.dll` → Windows Hello). The Settings card therefore showed "Passkeys aren't available on this build" on a platform that has a real platform authenticator.
+
+**Fix:** `overlay/astra/host/Passkeys.sys.mjs` now reads `Services.appinfo.OS`. On `WINNT` it never looks up the vault class, leaves `astra.passkeys.ui` unset so the engine's Windows Hello prompt answers WebAuthn, and reports `error`/`reason` = `windows_hello` with `system_auth_available` from `nsIWebAuthnService.isUVPAA` (the same source as `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable`). `unsupported()` and `list()` now carry that platform code instead of a hard-coded generic one. The Settings card (`PasskeysGroup.svelte`, `passkey-model.ts`) renders a line that names Windows Hello, and says Windows Hello is not set up when `isUVPAA` is false. ASTRA-0014 is unchanged: excluding it on Windows is the intended behaviour (D-51), so no engine patch is needed for this refusal.
+
+**Platform evidence:** `dsregcmd /status` on this machine reports `NgcSet : NO` and `PreReqResult : WillNotProvision`, so `isUVPAA` is genuinely false here. `forge overlay --os windows` logs `passkeys/engine skipped on windows (ASTRA-0014 is Linux-only; Windows passkeys go through Windows Hello)`.
+
+**Verification:** `node tests/contract/passkeys_model.mjs` **37/37** (new Windows row: no vault lookup, pref untouched, `windows_hello` status, `isUVPAA` propagated, vault create refused, no vault verb run); `passkey-model.test.ts` **4/4** (Windows Hello copy, not-set-up copy, generic build copy); live `tools/marionette-probe/passkeys-probe.py` on `D:\astra-build\obj-160-windows` **11/11 PASS** — status names Windows Hello, no vault path or file, `system_auth_available` equals the engine's `isUVPAA`, the Settings card renders "Windows Hello" and not "Passkeys aren't available on this build". Linux behaviour is untouched (the Windows branch is the only new path; the generic `platform_unsupported` branch still runs when the OS is not `WINNT`).
+
+**Deferred:** a provisioned Windows Hello device was not available on this machine, so the OS prompt itself was not answered by the probe; the probe proves the platform authenticator state and that Astra delegates to it. ASTRA-0014 metadata is Lane A's file and was not touched.
+
 ## Owner report: passkeys on Linux â€” Astra's platform authenticator (2026-11-11)
 
 **Surface:** a person can create a passkey on a site and sign in with it, with

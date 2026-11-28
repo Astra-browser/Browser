@@ -4061,6 +4061,8 @@
   "passkey_error_pin_policy": "Use 6 to 63 characters.",
   "passkey_error_unavailable": "Passkeys are unavailable.",
   "passkey_unavailable_build": "Passkeys aren't available on this build.",
+  "passkey_windows_hello": "On Windows, passkeys use Windows Hello. Astra does not keep its own passkey vault on this platform.",
+  "passkey_windows_hello_unavailable": "On Windows, passkeys use Windows Hello, but it isn't set up on this device. Set up Windows Hello in Windows Settings to use passkeys.",
   "passkey_error_locked": "Too many attempts. Try again later.",
   "passkey_never": "Never",
   "passkey_added": "Added {date}",

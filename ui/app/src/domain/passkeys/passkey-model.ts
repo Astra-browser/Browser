@@ -1,4 +1,4 @@
-import type { PasskeyPrompt } from "$shared/ipc/bindings";
+import type { PasskeyPrompt, PasskeyStatusView } from "$shared/ipc/bindings";
 import * as m from "$shared/i18n/messages";
 
 /** Closed copy for a vault operation's error code. */
@@ -48,4 +48,21 @@ export function passkeyStateLabel(enabled: boolean, exists: boolean, unlocked: b
   if (!enabled) return m.passkey_state_off();
   if (!exists) return m.passkey_state_off();
   return unlocked ? m.passkey_unlocked() : m.passkey_locked();
+}
+
+/**
+ * The one line a build without Astra's vault shows. Windows is not a generic
+ * "unsupported" case: the platform authenticator is Windows Hello, and the
+ * line must name it.
+ */
+export function passkeyUnavailableMessage(
+  status: Pick<PasskeyStatusView, "error" | "system_auth_available"> | null,
+): string {
+  if (status?.error === "windows_hello") {
+    return status.system_auth_available
+      ? m.passkey_windows_hello()
+      : m.passkey_windows_hello_unavailable();
+  }
+  if (status?.error === "platform_unsupported") return m.passkey_unavailable_build();
+  return "";
 }
