@@ -74,6 +74,27 @@ suite and green isolated on the same build: the same readiness class as #39,
 still open for those three probes.
 
 
+### Wave-3 housekeeping: adoption tickets checked on `92b32c57` (2026-11-29)
+
+Lane E checked the still-open adoption tickets against the merged base instead of
+re-running the shipped work. Three are demonstrably shipped and were closed on
+GitLab (`kyoiske/astra`) and the GitHub mirror; three are not, with the exact
+remainder recorded so the next lane starts from the truth.
+
+| Ticket | Result | Evidence on `92b32c57` |
+|---|---|---|
+| #18 sidebar persistence (GitLab #16) | closed | `6ed7d784` adds `ui/app/src/session/sidebar-store.ts` (versioned `sidebar.state`, whole-record validation, default fallback, `sidebar.mode` kept as the Settings mirror) and the `sidebar-mode` read/write; `e65a7491` adds `sidebar-restart-probe.py` (28 checks over four real quit/relaunch phases); the post-merge gate above records `sidebar-restart 28/28` |
+| #19 history parity (GitLab #17) | closed | `HistoryCall.sys.mjs` (paged Places read, `v.id < :before` visit-id cursor, container predicate before `LIMIT`) plus `SpaceHistory.sys.mjs`, parity added by `fe145c1e`; re-run here: `history_places` 84/84, `history_mirror` 42/42, `history_model` 187/187; the live space-history rows are part of `native-surfaces` 69/69 |
+| #21 print (GitLab #19) | closed | `b4a00c7f` routes `page.print` to the calling window's live print seam, `6aee190f` adds the Astra Print row, `c97de0bc` admits a silent print, `766d4d53` adds the probe row (menu -> preview over the stage, usable `%PDF`, history untouched); re-run here: `commands_model` 112/112, `native_surfaces` 144/144 |
+| #20 delete the history mirror (GitLab #18) | open | Parity is green, but the mirror is still installed: `overlay/astra/host/History.sys.mjs` is imported by `HostAPI.sys.mjs:35` and exported at `:99`, packaged at `jar.mn:58`, and `visit`/`clear`/`isVisited` still write Places through it |
+| #25 split adapter (GitLab #23) | open | `addTabSplitView` is confined to `SplitAdapter.sys.mjs`, but `Content.sys.mjs:2029-2030` still reads `gb.splitViews` and calls `splitview.unsplitTabs("astra_setting")` directly, four `tab.splitview` reads (`:1021`, `:1382`, `:1487`, `:1681`) bypass `splitViewOf`, and the contract guards `addTabSplitView` only |
+| #13 matrix green (GitLab #11) | open, lane A | The post-merge gate ran its live subset isolated, not the registered matrix; the base-level reds below and the blocked `ASTRA-0014` footprint are still there, so the matrix and footprint are not green on this base |
+
+`state-check` is clean. One gate-hygiene follow-up found here:
+`sidebar-restart-probe.py` is not registered in `tools/perf/full-suite.ps1` or
+`.sh`, so its 28/28 above is an isolated run; registering it belongs to the
+matrix ticket's probe list.
+
 ## Engine base: 153.6.0 ESR → 160.0.1 (2026-11-23, branch `feat/firefox-160-base`)
 
 Owner direction: move the whole stack off the 153 ESR base onto Firefox 160.0.1.
