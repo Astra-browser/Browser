@@ -302,5 +302,58 @@ check(
   windowsModule.__resetWindowsForTests();
   delete globalThis.Services;
 }
+
+// === The process-wide host slot is a live window's family ================
+// `Services.astraHost` is what probes and the app-frame fallback address. It
+// must name a live window's Host API: a closed window's realm never settles a
+// promise, which is how every Host call hung after a private close.
+{
+  const shared = {};
+  globalThis.Services = shared;
+  const windowsModule = await import(
+    `${pathToFileURL(path.join(HOST, "Windows.sys.mjs")).href}?scope=host-slot`,
+  );
+  const Boot = await import(
+    `${pathToFileURL(path.join(HOST, "Boot.sys.mjs")).href}?scope=host-slot`,
+  );
+  const nativeA = fakeWindow();
+  const nativeB = fakeWindow();
+  windowsModule.__bindCurrentWindow(nativeA);
+  windowsModule.__bindCurrentWindow(nativeB);
+  const hostA = { name: "a" };
+  const hostB = { name: "b" };
+  shared.astraHosts = new WeakMap([
+    [nativeA, hostA],
+    [nativeB, hostB],
+  ]);
+  const live = [nativeA, nativeB];
+  shared.wm = {
+    getEnumerator: () => {
+      let at = 0;
+      return {
+        hasMoreElements: () => at < live.length,
+        getNext: () => live[at++],
+      };
+    },
+  };
+  shared.astraHost = hostB;
+  check(
+    "the process-wide slot is re-pointed at the primary window",
+    Boot.__publishLiveHost() === true && shared.astraHost === hostA,
+  );
+  check(
+    "the slot moves to a survivor when the primary window is excluded",
+    Boot.__publishLiveHost({ exclude: nativeA }) === true && shared.astraHost === hostB,
+  );
+  shared.astraHost = hostA;
+  nativeA.closed = true;
+  check(
+    "a closed window never keeps the process-wide slot",
+    Boot.__publishLiveHost() === true && shared.astraHost === hostB,
+  );
+  windowsModule.__resetWindowsForTests();
+  delete globalThis.Services;
+}
+
 console.log(`\nwindow_scope: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
