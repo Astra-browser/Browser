@@ -134,6 +134,17 @@ function Get-AstraProbeArguments {
     }
 }
 
+function Get-AstraProbeInvocation {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Mode,
+        [Parameter(Mandatory)][string]$ProfileDir,
+        [Parameter(Mandatory)][string]$EvidenceDir
+    )
+    # Python needs the script first; the modes only add its positional dirs.
+    return @($Path) + @(Get-AstraProbeArguments -Mode $Mode -ProfileDir $ProfileDir -EvidenceDir $EvidenceDir)
+}
+
 function Get-AstraProbeOutcome {
     param(
         [AllowNull()][object]$ExitCode,
@@ -460,7 +471,7 @@ if ($SkipLive) {
         $evidenceDir = Join-Path $EvidenceRoot $name
         New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
         if (Test-Path -LiteralPath $rcFile) { Remove-Item -LiteralPath $rcFile -Force }
-        $probeArgs = @(Get-AstraProbeArguments -Mode $entry.args -ProfileDir $profileDir -EvidenceDir $evidenceDir)
+        $probeArgs = @(Get-AstraProbeInvocation -Path $path -Mode $entry.args -ProfileDir $profileDir -EvidenceDir $evidenceDir)
         $started = Get-Date
         $run = Invoke-AstraProbeProcess -FilePath $Python -ArgumentList $probeArgs `
             -StdOutPath $stdout -StdErrPath $stderr -RcPath $rcFile `

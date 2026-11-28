@@ -111,6 +111,9 @@ try {
     Check "outdir mode passes exactly the evidence dir" ($out.Count -eq 1 -and $out[0] -eq $evidenceDir) ($out -join ",")
     $none = @(Get-AstraProbeArguments -Mode "none" -ProfileDir $profileDir -EvidenceDir $evidenceDir)
     Check "none mode passes no arguments" ($none.Count -eq 0) ($none -join ",")
+    $scriptPath = Join-Path $Scratch "exit0.py"
+    $invoked = @(Get-AstraProbeInvocation -Path $scriptPath -Mode "dirs" -ProfileDir $profileDir -EvidenceDir $evidenceDir)
+    Check "the invocation starts with the probe script" ($invoked.Count -eq 3 -and $invoked[0] -eq $scriptPath -and $invoked[1] -eq $profileDir -and $invoked[2] -eq $evidenceDir) ($invoked -join ",")
     $threw = $false
     try { $null = Get-AstraProbeArguments -Mode "bogus" -ProfileDir $profileDir -EvidenceDir $evidenceDir } catch { $threw = $true }
     Check "an unknown argument mode is rejected" $threw
