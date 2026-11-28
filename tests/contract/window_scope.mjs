@@ -235,5 +235,72 @@ check(
   delete globalThis.Services;
 }
 
+// === One tab id space, one model per window ===============================
+// Two windows' models must never hand out the same `tab-N`: a private window
+// that reuses the normal window's id makes `Tabs.select`/`close` address the
+// wrong page. Each window keeps its own model; only the number is shared.
+{
+  const shared = {};
+  globalThis.Services = shared;
+  const windowsModule = await import(
+    `${pathToFileURL(path.join(HOST, "Windows.sys.mjs")).href}?scope=tab-ids`,
+  );
+  const tabsA = await import(
+    `${pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href}?scope=window-a`,
+  );
+  const tabsB = await import(
+    `${pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href}?scope=window-b`,
+  );
+  const nativeA = fakeWindow();
+  const nativeB = fakeWindow();
+  const idA = windowsModule.__bindCurrentWindow(nativeA);
+  const idB = windowsModule.__bindCurrentWindow(nativeB);
+  // `resource://` modules run inside their window: the document's window is
+  // the one an unnamed call belongs to.
+  globalThis.document = { defaultView: nativeA };
+  await tabsA.Tabs.bootstrap({ request_id: "boot-a" });
+  const bootA = await tabsA.Tabs.list({ request_id: "list-a", window_id: idA });
+  globalThis.document = { defaultView: nativeB };
+  await tabsB.Tabs.bootstrap({ request_id: "boot-b" });
+  delete globalThis.document;
+  const bootAAfter = await tabsA.Tabs.list({ request_id: "list-a2", window_id: idA });
+  const bootB = await tabsB.Tabs.list({ request_id: "list-b", window_id: idB });
+  const idsA = bootA.tabs.map((tab) => tab.astra_tab_id);
+  const idsB = bootB.tabs.map((tab) => tab.astra_tab_id);
+  check(
+    "bootstrapping the second window creates its own New Tab",
+    idsB.length === 1 && bootB.tabs[0].window_id === idB,
+    JSON.stringify(bootB.tabs.map((tab) => [tab.astra_tab_id, tab.window_id])),
+  );
+  check(
+    "the first window's Tabs.list is unchanged by the second window",
+    JSON.stringify(bootAAfter.tabs) === JSON.stringify(bootA.tabs),
+    JSON.stringify({ before: idsA, after: bootAAfter.tabs.map((tab) => tab.astra_tab_id) }),
+  );
+  check(
+    "two windows never share a tab id",
+    idsB.every((id) => !idsA.includes(id)),
+    `a=${idsA.join()} b=${idsB.join()}`,
+  );
+  check(
+    "a window's model does not contain the other window's tabs",
+    (await tabsA.Tabs.list({ request_id: "cross", window_id: idB })).tabs.length === 0,
+  );
+
+  // An unnamed create in the second window belongs to the second window.
+  globalThis.document = { defaultView: nativeB };
+  const created = await tabsB.Tabs.create({ request_id: "create-b", url: "https://b.test/" });
+  delete globalThis.document;
+  check(
+    "an unnamed tab create lands in the calling window",
+    created.window_id === idB && !idsA.includes(created.astra_tab_id),
+    JSON.stringify({ window_id: created.window_id, id: created.astra_tab_id }),
+  );
+
+  tabsA.__resetTabsForTests();
+  tabsB.__resetTabsForTests();
+  windowsModule.__resetWindowsForTests();
+  delete globalThis.Services;
+}
 console.log(`\nwindow_scope: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
