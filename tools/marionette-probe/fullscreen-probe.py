@@ -372,6 +372,13 @@ def main():
         require("no chrome is above the fullscreen page",
                 hits_are_page(full), json.dumps(full.get("hits"))[:400])
 
+        # The entry click is the probe's own gesture, not evidence about the
+        # fullscreen page. Clear both counters now so the rows below can only
+        # pass on events that reach the page after it owns the window.
+        m.context("content")
+        m.js("window.__moves = []; window.__clicks = 0;")
+        m.context("chrome")
+
         m.move(w // 2, h // 2)
         time.sleep(0.6)
         m.context("content")
@@ -386,6 +393,9 @@ def main():
         clicks = m.js("return window.__clicks;")
         require("the fullscreen page receives a click", int(clicks or 0) >= 1, str(clicks))
 
+        # Same for the exit row: only moves recorded after fullscreen ends can
+        # prove the page gets the pointer back.
+        m.js("window.__moves = [];")
         m.js("document.exitFullscreen();")
         time.sleep(1.5)
         m.context("chrome")
