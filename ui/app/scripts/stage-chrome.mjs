@@ -25,6 +25,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { htmlAssetRefs, jsImportRefs, resolveRelative } from "./bundle-closure.mjs";
 
 const appRoot = new URL(".", import.meta.url);
 const appDir = fileURLToPath(new URL("../../../overlay/astra/chrome/app", appRoot));
@@ -64,25 +65,14 @@ const unresolved = [];
 for (const rel of files) {
   const text = await readFile(join(appDir, rel), "utf8");
   if (rel.endsWith(".html")) {
-    for (const m of text.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)) {
-      const url = m[1];
-      if (!url.startsWith("./")) continue;
-      const target = url.slice(2).split(/[?#]/)[0];
-      if (!emitted.has(target)) unresolved.push(`${rel} -> ${url}`);
+    for (const target of htmlAssetRefs(text)) {
+      if (!emitted.has(target)) unresolved.push(`${rel} -> ./${target}`);
     }
   }
   if (rel.endsWith(".js")) {
-    // Static imports (`from "./x"`), side-effect imports (`import "./x"`) and
-    // lazy imports (`import("./x")`) all name a chunk the build must emit.
-    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.\.?\/[^"']+)["']/g)) {
-      const parts = rel.split("/").slice(0, -1);
-      for (const segment of m[1].split("/")) {
-        if (segment === "." || segment === "") continue;
-        if (segment === "..") parts.pop();
-        else parts.push(segment);
-      }
-      const target = parts.join("/");
-      if (!emitted.has(target)) unresolved.push(`${rel} -> ${m[1]}`);
+    for (const spec of jsImportRefs(text)) {
+      const target = resolveRelative(rel, spec);
+      if (!emitted.has(target)) unresolved.push(`${rel} -> ${spec}`);
     }
   }
 }
