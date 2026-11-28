@@ -5,7 +5,7 @@ Upstream-Files: browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs
 Intent: the async tab switcher dereferences requestedBrowser.currentURI in updateDisplay() without a null check; when the switch races a tab that has no document yet (newly created, discarded/crashed, or torn down mid-switch) it throws "can't access property 'schemeIs', requestedBrowser.currentURI is null" out of updateDisplay() and leaves that switch half-applied. Treat a missing URI as an unloaded about: page, which is the blank-tab branch the comment already describes, so the switch lands and the console stays clean
 Risk: low (one guarded property read; when currentURI exists the computed value is identical, and the null case previously threw, so no working behaviour depends on the old result)
 Test: forge lint; incremental `build --faster --jobs 2`; packaged-module check that the guard ships inside browser/omni.ja. The null window is a race, so there is no deterministic live reproduction; the existing URI path is unchanged and stays covered by the tabbrowser switch suites
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: drop when the pinned engine null-guards this access itself (upstream firefox-main still reads requestedBrowser.currentURI.schemeIs at 2026-11-08); re-check after a base bump with `git -C engine diff FETCH_HEAD -- browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs`
 ---
 diff --git a/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs b/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs

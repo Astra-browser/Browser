@@ -11,6 +11,69 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
+
+The merged base `f47096bb` (github/feat/firefox-160-base) was verified in a fresh
+worktree from a clean `bun install --frozen-lockfile`, `build:chrome`
+(806 files staged, CSP audit clean), `forge overlay` and `forge build --faster
+--os windows --jobs 2` (mach faster 16 s, 0 warnings, exit 0). Dist backup and
+per-file SHA-256 manifest: `out/dist-backup/dist.zip`,
+`out/dist-backup.sha256` (29 879 files, BuildID 20261128184635).
+
+| Gate | Result |
+|---|---|
+| contracts | 76 pass, 1 SKIP (`sidecar_spike`: `out/sidecar-stub` not built) |
+| frame check | PASS: typecheck 0, eslint 0, stylelint 0, prettier 0, knip 0, 1393 unit tests / 2 skips |
+| shell unit | PASS |
+| static | `no-any` clean, `state-check` clean, `brand-lint` clean, `docs-check` ok, `full-suite-selftest` PASS, `faster-manifest-check --self-test` PASS |
+| live, isolated | version 8/8, fresh-mount 8/8, split-view 33/33, native-surfaces 69/69, multi-window 23/23, sidebar-restart 28/28 |
+
+Two base defects blocked the frame check before any probe ran: `browser-chrome.ts`
+kept a quoted `"preference_changed"` key that Prettier removes (and
+`preference_event.mjs` pinned that exact quoting, so the two gates could not both
+pass), and `isSidebarMode` was exported but unused (knip). Both are fixed:
+Prettier owns the key, the contract now pins the mapping instead of its quoting,
+and the guard function is module-private.
+
+Cheap gates closed in this pass:
+
+| Issue | Cause | Fix |
+|---|---|---|
+| #59 | `isSidebarMode` exported, no importer | export dropped; callers were all in the module |
+| #41 | scripted `requestFullscreen()` has no transient activation, and a probe window is not the focused tab | trusted `WebDriver:PerformActions` click on the page after focusing `gBrowser.selectedBrowser`; a denial now names the engine's console reason and SKIPs (exit 2) instead of failing |
+| #45 | the Windows temp path was interpolated into a JS string literal, so `\Users` became an invalid `\U` escape | the path is `json.dumps`-quoted; the probe also resolves `astra_env.BINARY` (it asked for `firefox`, not `firefox.exe`) |
+| #46 | a release build ignores `xpinstall.signatures.required` and refuses the unsigned fixture | explicit SKIP with the refusal recorded (`AddonSettings.REQUIRE_SIGNING`), no 240 s script timeout; `webext_ui` uses the `ERROR_SIGNEDSTATE_REQUIRED` pre-check `webext_probe` already had |
+| #39 | probes slept a fixed time and then read rows that had not been created or laid out | shared `tools/perf/stress/astra_ready.py` (`__astraReady`, `__astraReadyDeck`, `__astraSettled`, `__astraPoll`); `split_view` compares the probe server's own request counts around the split and the detach instead of a load counter read from a browser that may not be presented |
+
+#39 evidence: `split_view` 33/33 and `native_surfaces` 69/69 in all six runs
+each (three with explicit profile/outdir, three suite-style with no arguments;
+logs in `out/cmp39/`). Row names and statuses are identical across all twelve
+runs; only volatile detail fields differ (request ids, visit timestamps, one
+observer count).
+
+**Footprint (#51-style red).** 19 patches reverse-apply cleanly against the
+160.0.1 engine source and carry `Verified-On: 160.0.1` now (0001-0013,
+0015-0020). `ASTRA-0014` (Linux passkeys) is **BLOCKED**: it neither
+reverse-applies nor applies forward, because 160 vendored `authenticator`
+into `dom/webauthn/authrs_bridge` (`Cargo.toml` line 5, an in-tree path instead
+of the `v0.6.0` git dependency), so the patch body is still 153-shaped. Its
+header stays at 153.6.0 and `forge lint` still reports it.
+
+**Base-level reds, reported and not fixed here** (none of them caused by this
+branch; each reproduces isolated on `f47096bb`):
+
+| Probe | First error |
+|---|---|
+| `blocker`, `blocker_lifecycle`, `shields`, `adblocktester` | cosmetic CSS and scriptlets never reach the page (`cosmetic rule hid the element :: display=block`, `scriptlet: false`), while network blocking and the 202 150 installed rules work |
+| `containers_space`, `containers_private` | space 2's tab lands in container 1 and no `Astra space-2` identity exists: `getPublicIdentities()` in 160 returns `l10nId` instead of `name`, so `userContextForSpace` throws into its `space-N -> N-1` fallback |
+| `passkeys` | `platform_unsupported` on this Windows build (the vault is Linux-only by design) |
+| `media_card`, `owner_report`, `tab_switch_seam` | reproduced isolated; see the run logs |
+
+`sessionstore`, `first_load` and `material_zoom_home` are red only in the serial
+suite and green isolated on the same build: the same readiness class as #39,
+still open for those three probes.
+
+
 ## Engine base: 153.6.0 ESR → 160.0.1 (2026-11-23, branch `feat/firefox-160-base`)
 
 Owner direction: move the whole stack off the 153 ESR base onto Firefox 160.0.1.

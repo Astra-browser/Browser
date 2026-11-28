@@ -5,7 +5,7 @@ Upstream-Files: browser/actors/WebRTCParent.sys.mjs
 Intent: let Astra's own page-permission prompt answer camera/microphone requests for Astra tabs, instead of Firefox's webRTC-shareDevices doorhanger; the shell publishes one entry per window on Services, the actor hands the request to it and keeps the engine's grant/deny wiring
 Risk: medium (only Astra tabs whose window registered an entry are intercepted; screen share, audio capture, speaker picker, add-on prompts, unsafe delegation, insecure and non-http(s) requests, and the browser-chrome test harness keep the native prompt; the actor still owns device choice, OS permission, MediaManagerVideo, activateDevicePerm and webrtc:Allow/Deny)
 Test: forge lint; `tools/perf/stress/webrtc_permission_probe.py` (real getUserMedia over loopback: allow/deny/dismiss/auto-allow, Services.perms, sharing state, FakeDevice stream); engine browser-chrome WebRTC suite must still see the native doorhanger
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: drop when the engine exposes a first-class permission-prompt integration point for getUserMedia, or when Astra no longer renders its own prompt
 ---
 diff --git a/browser/actors/WebRTCParent.sys.mjs b/browser/actors/WebRTCParent.sys.mjs

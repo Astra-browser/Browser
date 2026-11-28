@@ -26,6 +26,7 @@ import time
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "perf", "stress"))
 import astra_env  # noqa: E402
+import astra_ready  # noqa: E402
 
 HOST, PORT = "127.0.0.1", 2828
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -67,6 +68,10 @@ class Marionette:
                 return msg[3]
 
     def async_script(self, script, args=None, timeout=90):
+        # The socket must outlive the script limit: readiness waits inside the
+        # script spend their own bounded allowance, and a shorter socket timeout
+        # would cut a slow run short before that allowance is used.
+        self.sock.settimeout(timeout + 60)
         self.cmd("WebDriver:SetTimeouts", {"script": timeout * 1000})
         reply = self.cmd("WebDriver:ExecuteAsyncScript", {"script": script, "args": args or []})
         return reply.get("value")
@@ -169,21 +174,43 @@ const done = arguments[arguments.length - 1];
   };
   try {
     await host.Tabs.bootstrap({ request_id: "probe-boot" });
+    // Readiness, not a fixed sleep: every row below reads the app frame and
+    // the native deck, and a loaded serial run lays both out later (#39).
+    const appDoc = await __astraReady();
+    if (!appDoc) throw new Error("timeout: app frame never booted");
+    const tabFor = (id) =>
+      [...gBrowser.tabs].find((t) => t.getAttribute("astra-tab-id") === id) ?? null;
+    const tabLoaded = (id) => {
+      const tab = tabFor(id);
+      if (!tab || tab.getAttribute("busy") === "true") return null;
+      try {
+        const spec = tab.linkedBrowser?.currentURI?.spec ?? "";
+        return spec && spec !== "about:blank" ? tab : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    const waitTab = async (id, ms = 90000) => {
+      const tab = await __astraPoll(ms, () => tabLoaded(id));
+      if (!tab) throw new Error("timeout: page never loaded for " + id);
+      return tab;
+    };
     let list = await host.Tabs.list({ request_id: "probe-list" });
     const first = list.tabs[0];
     await host.Navigation.loadURL({ request_id: "probe-a", astra_tab_id: first.astra_tab_id,
       url: "https://en.wikipedia.org/wiki/Firefox" });
-    await sleep(4500);
+    await waitTab(first.astra_tab_id);
     const made = await host.Tabs.create({ request_id: "probe-b", url: "https://developer.mozilla.org/en-US/" });
     const secondId = made.astra_tab_id;
     await host.Tabs.select({ request_id: "probe-bs", astra_tab_id: secondId });
-    await sleep(4500);
+    await waitTab(secondId);
     // Back to the first tab: the split's source is the pane in front.
     await host.Tabs.select({ request_id: "probe-as", astra_tab_id: first.astra_tab_id });
     await sleep(600);
     const before = await host.SplitView.state({ request_id: "probe-state0" });
     out.before = before;
-    const appFrame = document.querySelector("iframe[data-astra-app-frame]")?.contentWindow;
+    const appFrame = appDoc.defaultView;
+    await __astraReadyDeck();
     out.invokeSeam = typeof appFrame?.__astraInvoke === "function";
     out.routeOpen = appFrame
       ? await appFrame.__astraInvoke("tabs_split", { other: secondId })
@@ -254,11 +281,12 @@ const done = arguments[arguments.length - 1];
     await sleep(600);
     out.bgBackState = await host.SplitView.state({ request_id: "probe-state-bg-b" });
     out.ratio = await host.SplitView.ratio({ request_id: "probe-ratio", ratio: 0.36 });
-    await sleep(300);
-    out.widths = (() => {
+    // The panes can only take their shares once the deck has width; a ratio
+    // read against an unlaid-out deck left both panes at the 140 px minimum.
+    out.widths = await __astraSettled(() => {
       const sv = gBrowser.selectedTab.splitview;
-      return sv ? sv.panels.map((p) => Math.round(p.getBoundingClientRect().width)) : [];
-    })();
+      return sv ? sv.panels.map((p) => Math.round(p.getBoundingClientRect().width)) : null;
+    });
     out.peek = appFrame
       ? await appFrame.__astraInvoke("peek_open", { tab_id: first.astra_tab_id, source: "probe" })
       : await host.Peek.open({ request_id: "probe-peek", tab_id: first.astra_tab_id, source: "probe" });
@@ -426,11 +454,21 @@ const done = arguments[arguments.length - 1];
     if (frontNow) {
       out.navReply = await host.Navigation.loadURL({ request_id: "probe-h2", astra_tab_id: frontNow.astra_tab_id,
         url: "https://www.iana.org/help/example-domains" });
-      await sleep(6000);
+      await waitTab(frontNow.astra_tab_id);
       out.afterNav = await host.Tabs.get({ request_id: "probe-get2", astra_tab_id: frontNow.astra_tab_id });
     }
-    out.histSpace1 = await host.SpaceHistory.list({ request_id: "probe-h1", space_id: "space-1", limit: 50 });
-    out.histSpace2 = await host.SpaceHistory.list({ request_id: "probe-h2l", space_id: "space-2", limit: 50 });
+    // A visit reaches the store after the page loads. Reading the list once on
+    // a timer reported an empty space while the visit was still being written.
+    const historyWith = async (space, needle) => {
+      const request = { space_id: space, limit: 50 };
+      const reply = await __astraPoll(60000, async () => {
+        const rows = await host.SpaceHistory.list({ request_id: "probe-hist-wait", ...request });
+        return (rows?.visits ?? []).some((v) => String(v.url ?? "").includes(needle)) ? rows : null;
+      });
+      return reply ?? (await host.SpaceHistory.list({ request_id: "probe-hist-last", ...request }));
+    };
+    out.histSpace1 = await historyWith("space-1", "wikipedia.org");
+    out.histSpace2 = await historyWith("space-2", "help/example-domains");
     out.histStatus2 = await host.SpaceHistory.status({ request_id: "probe-hs2", space_id: "space-2" });
     out.histAll = await host.SpaceHistory.list({ request_id: "probe-hall", space_id: "space-1", limit: 50, show_other: true });
     out.lightTheme = (() => {
@@ -477,7 +515,17 @@ const done = arguments[arguments.length - 1];
           return null;
         }
       };
-      result.historyBefore = historyPref();
+      result.historyBefore = await (async () => {
+        // The pref mirrors the store after a debounce. The visit made just
+        // above reached the store already, so wait for it to reach the pref;
+        // otherwise this row compares print against a history that is still
+        // being written and reports a change the print never made.
+        const settled = await __astraPoll(30000, () => {
+          const value = historyPref() ?? "";
+          return value.includes("help/example-domains") ? value : null;
+        });
+        return settled ?? historyPref();
+      })();
       const before = dialogCount().length;
       const appDoc = appFrame?.document;
       const button = appDoc?.querySelector("button.page-print");
@@ -517,7 +565,7 @@ const done = arguments[arguments.length - 1];
       } catch (e) {
         result.pdfError = String(e && e.message || e);
       }
-      result.historyAfter = historyPref();
+      result.historyAfter = await __astraSettled(() => historyPref(), 30000);
       return result;
     })();
 
@@ -938,7 +986,8 @@ def main():
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(18)
-        raw = m.async_script(SPLIT_SCRIPT, [os.path.abspath(ext_dir)], timeout=180)
+        raw = m.async_script(astra_ready.PRELUDE + SPLIT_SCRIPT,
+                             [os.path.abspath(ext_dir)], timeout=420)
         results = json.loads(raw) if isinstance(raw, str) else raw
         with open(os.path.join(outdir, "native-surfaces.json"), "w") as f:
             json.dump(results, f, indent=2)
