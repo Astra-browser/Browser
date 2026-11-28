@@ -185,6 +185,61 @@ test("letting go in the room below the last row drops the tab at the end", async
   expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
 });
 
+test("a first move that jumps to the room below the last row still drops at the end", async () => {
+  const { row, screen } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const start = handle.getBoundingClientRect();
+  const room = screen.container.getBoundingClientRect();
+  const to = { x: start.left + 20, y: room.bottom - 8 };
+  const init = { bubbles: true, pointerId: 1, button: 0, buttons: 1, isPrimary: true };
+  handle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      ...init,
+      clientX: start.left + 20,
+      clientY: start.top + start.height / 2,
+    }),
+  );
+  // One move carries the pointer all the way past the last row. The row keeps
+  // the grip it was pressed at, so it lands on the last slot rather than
+  // staying where the drag crossed its threshold.
+  handle.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: to.x, clientY: to.y }));
+  await frame();
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
+  await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
+  expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
+});
+
+test("a move the row never sees still steers the drag past the last row", async () => {
+  const { row, screen } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const start = handle.getBoundingClientRect();
+  const room = screen.container.getBoundingClientRect();
+  const to = { x: start.left + 20, y: room.bottom - 8 };
+  const init = { bubbles: true, pointerId: 1, button: 0, buttons: 1, isPrimary: true };
+  handle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      ...init,
+      clientX: start.left + 20,
+      clientY: start.top + start.height / 2,
+    }),
+  );
+  handle.dispatchEvent(
+    new PointerEvent("pointermove", {
+      ...init,
+      clientX: start.left + 20,
+      clientY: start.top + start.height / 2 + 12,
+    }),
+  );
+  // Past the last row the pointer is off the row; the window still follows it.
+  window.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: to.x, clientY: to.y }));
+  await frame();
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { ...init, buttons: 0, clientX: to.x, clientY: to.y }),
+  );
+  await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
+  expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
+});
+
 test("a tab carried out of its list shows a card with its title, and the far half of the last row means after it", async () => {
   const { row } = await list("pinned");
   const handle = row("a").querySelector<HTMLElement>(".tab-open")!;

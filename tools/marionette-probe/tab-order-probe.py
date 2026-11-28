@@ -64,6 +64,7 @@ def main():
         [FIREFOX, "-profile", profile, "-no-remote", "-remote-allow-system-access",
          "--marionette", "about:blank"],
         cwd=os.path.dirname(FIREFOX), stdout=log, stderr=subprocess.STDOUT,
+        env=dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1"),
     )
     session = None
     try:
@@ -126,6 +127,83 @@ def main():
             json.dumps({"native": native_ids, "model": model_ids}),
         )
         check("the moved tab is first", model_ids[0] == target, json.dumps(model_ids))
+
+        # --- dragging a row past the last one places it last --------------
+        for index in range(4):
+            session.js(
+                "return Services.astraHost.Tabs.create({request_id: 'drag-' + arguments[0],"
+                " window_id: arguments[1], url: 'about:blank', background: true})"
+                ".then(r => JSON.stringify(r));",
+                [index, window_id],
+            )
+        time.sleep(1.2)
+        before_drag = json.loads(session.js(
+            "return Services.astraHost.Tabs.list({request_id:'order3', window_id: arguments[0]})"
+            ".then(r => JSON.stringify(r));",
+            [window_id],
+        ))
+        drag_ids = [tab["astra_tab_id"] for tab in before_drag.get("tabs", [])]
+        check("eight rows before the drag", len(drag_ids) == 8, json.dumps(drag_ids))
+        rows = json.loads(session.js("""return (()=>{
+          const frame = document.querySelector('iframe[data-astra-app-frame]');
+          const app = frame && frame.contentDocument;
+          const box = frame.getBoundingClientRect();
+          const rows = [...(app ? app.querySelectorAll('[data-motion-key^="tab:"]') : [])]
+            .map((row) => {
+              const rect = row.getBoundingClientRect();
+              return {
+                id: row.getAttribute('data-astra-tab-id'),
+                x: box.left + rect.left + rect.width / 2,
+                top: box.top + rect.top,
+                bottom: box.top + rect.bottom,
+                height: rect.height,
+              };
+            });
+          return JSON.stringify(rows);
+        })()"""))
+        check("every row has a screen position", len(rows) == 8, json.dumps(rows)[:200])
+        if len(rows) == 8:
+            first, last = rows[0], rows[-1]
+            from_y = first["top"] + first["height"] / 2
+            to_y = last["bottom"] + 24
+            steps = 3
+            actions = [
+                {"type": "pointerMove", "duration": 0, "x": first["x"], "y": from_y,
+                 "origin": "viewport"},
+                {"type": "pointerDown", "button": 0},
+                {"type": "pause", "duration": 80},
+            ]
+            for step in range(1, steps + 1):
+                actions.append({
+                    "type": "pointerMove", "duration": 60, "x": first["x"],
+                    "y": from_y + (to_y - from_y) * step / steps, "origin": "viewport",
+                })
+            actions.append({"type": "pause", "duration": 300})
+            actions.append({"type": "pointerUp", "button": 0})
+            session.cmd("WebDriver:PerformActions", {"actions": [
+                {"type": "pointer", "id": "mouse",
+                 "parameters": {"pointerType": "mouse"}, "actions": actions}]})
+            time.sleep(1.5)
+            after_drag = json.loads(session.js(
+                "return Services.astraHost.Tabs.list({request_id:'order4', window_id: arguments[0]})"
+                ".then(r => JSON.stringify(r));",
+                [window_id],
+            ))
+            after_ids = [tab["astra_tab_id"] for tab in after_drag.get("tabs", [])]
+            check(
+                "a row dropped below the last row is last",
+                after_ids and after_ids[-1] == drag_ids[0],
+                json.dumps({"before": drag_ids, "after": after_ids}),
+            )
+            native_after = json.loads(session.js(
+                "return JSON.stringify([...gBrowser.tabs]"
+                ".map(t => t.getAttribute('astra-tab-id')).filter(Boolean));"
+            ))
+            check(
+                "the native strip agrees after the drag",
+                native_after == after_ids,
+                json.dumps({"native": native_after, "model": after_ids}),
+            )
     finally:
         try:
             if session:
@@ -143,3 +221,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

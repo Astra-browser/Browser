@@ -126,7 +126,7 @@ export class RowDrag {
         ? Reorder.begin(
             this.#options.list(),
             `tab:${this.#id}`,
-            event.clientY,
+            start.y,
             this.#options.region?.(),
           )
         : null;
@@ -263,6 +263,7 @@ export class RowDrag {
     this.up(event);
   };
   #onPointerCancel = (event: PointerEvent) => this.cancel(event);
+  #onPointerMove = (event: PointerEvent) => this.move(event);
   #onLostCapture = (event: PointerEvent) => {
     if (!this.#dragging || this.#down === null) return;
     // Capture is lost only while the gesture is still live when the row is
@@ -282,6 +283,10 @@ export class RowDrag {
   };
 
   #listen() {
+    // Moves are followed on the window as well as the row: a pointer that
+    // leaves the row (past the last row, over the list's own room) still
+    // steers the gesture, even where pointer capture could not be taken.
+    window.addEventListener("pointermove", this.#onPointerMove, true);
     window.addEventListener("pointerup", this.#onPointerUp, true);
     window.addEventListener("pointercancel", this.#onPointerCancel, true);
     window.addEventListener("blur", this.#onBlur);
@@ -291,6 +296,7 @@ export class RowDrag {
   }
 
   #unlisten() {
+    window.removeEventListener("pointermove", this.#onPointerMove, true);
     window.removeEventListener("pointerup", this.#onPointerUp, true);
     window.removeEventListener("pointercancel", this.#onPointerCancel, true);
     window.removeEventListener("blur", this.#onBlur);

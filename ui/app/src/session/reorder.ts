@@ -14,30 +14,64 @@ const KEY = "data-motion-key";
 
 type Slot = { element: HTMLElement; rect: DOMRect };
 
+/** The part of a slot the pointer math reads. */
+export type Band = { top: number; height: number };
+
+/**
+ * The slot the pointer at `y` holds the dragged row over. The row keeps the
+ * offset it was grabbed at, so its centre follows the pointer from the press
+ * (not from wherever a coarse first move crossed the drag threshold). Below the
+ * last row the row waits on the last slot, so a release past the end means the
+ * end even when the pointer jumped there in one move.
+ */
+export function slotFor(bands: readonly Band[], from: number, y: number, grab: number): number {
+  const dragged = bands[from];
+  const first = bands[0];
+  const last = bands[bands.length - 1];
+  if (dragged === undefined || first === undefined || last === undefined) return from;
+  const top = Math.min(Math.max(y - grab, first.top), last.top);
+  // The clamped row is resting on the first or the last slot. Comparing its
+  // centre against them would hinge on the row's own height, which differs
+  // from its neighbours' by a fraction of a pixel; resting on a slot is that
+  // slot, at either end.
+  if (top <= first.top) return 0;
+  if (top >= last.top) return bands.length - 1;
+  const centre = top + dragged.height / 2;
+  let index = 0;
+  for (const [at, band] of bands.entries()) {
+    if (at === from) continue;
+    if (band.top + band.height / 2 <= centre) index += 1;
+  }
+  return index;
+}
+
 export class Reorder {
   #slots: Slot[];
+  #bands: Band[];
   #from: number;
   #index: number;
-  #startY: number;
+  #grab: number;
   #step: number;
   #reach: number;
   #inside = false;
 
-  private constructor(slots: Slot[], from: number, startY: number, step: number, reach: number) {
+  private constructor(slots: Slot[], from: number, grab: number, step: number, reach: number) {
     this.#slots = slots;
+    this.#bands = slots.map((slot) => ({ top: slot.rect.top, height: slot.rect.height }));
     this.#from = from;
     this.#index = from;
-    this.#startY = startY;
+    this.#grab = grab;
     this.#step = step;
     this.#reach = reach;
   }
 
   /** Starts a reorder of the direct row `key` in `list`, or declines when
-   *  the row is not one the list can reorder by itself. */
+   *  the row is not one the list can reorder by itself. `pressY` is where the
+   *  pointer went down: the row keeps that grip for the whole gesture. */
   static begin(
     list: HTMLElement | undefined,
     key: string,
-    pointerY: number,
+    pressY: number,
     region?: HTMLElement,
   ): Reorder | null {
     if (!list) return null;
@@ -64,7 +98,8 @@ export class Reorder {
     dragged.dataset.lifted = "";
     // Past the last row the list's own space still means the end of it.
     const reach = Math.max(slots.at(-1)!.rect.bottom, region?.getBoundingClientRect().bottom ?? 0);
-    return new Reorder(slots, from, pointerY, Math.abs(step), reach);
+    const grab = Math.min(Math.max(pressY - slots[from]!.rect.top, 0), slots[from]!.rect.height);
+    return new Reorder(slots, from, grab, Math.abs(step), reach);
   }
 
   /** Follows the pointer. Returns whether it is over the list, where a drop
@@ -88,18 +123,7 @@ export class Reorder {
 
     // Where the row would land if let go decides the slot; the row itself
     // waits there.
-    const travel = Math.max(
-      first.top - dragged.rect.top,
-      Math.min(last.top - dragged.rect.top, y - this.#startY),
-    );
-    const centre = dragged.rect.top + dragged.rect.height / 2 + travel;
-    let index = 0;
-    for (const [at, slot] of this.#slots.entries()) {
-      if (at === this.#from) continue;
-      // A tie counts as passed: travel stops with the row's centre on the
-      // last row's, and the end of the list must still be reachable.
-      if (slot.rect.top + slot.rect.height / 2 <= centre) index += 1;
-    }
+    const index = slotFor(this.#bands, this.#from, y, this.#grab);
     dragged.element.style.transform =
       index === this.#from ? "" : `translateY(${(index - this.#from) * this.#step}px)`;
     this.#index = index;
