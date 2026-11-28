@@ -102,3 +102,18 @@ export function clearPanelWidth(panel) {
     // Detached.
   }
 }
+
+/** Keep a laid-out pane out of paint and hit testing, or put it back.
+ *
+ * A parked split keeps its boxes and its pane widths so re-entering it never
+ * resizes or reloads its pages, but a parked split is not the page in front:
+ * `visibility` is the one property that leaves the box laid out while making
+ * it neither painted nor a hit-test target. */
+export function setPanelParked(panel, parked) {
+  try {
+    if (parked) panel.style.visibility = "hidden";
+    else panel.style.removeProperty("visibility");
+  } catch {
+    // Detached.
+  }
+}
