@@ -109,6 +109,11 @@ function isContainer(value) {
   );
 }
 
+/** A host-side clear watermark in milliseconds; 0 means no clear. */
+function isClearedBefore(value) {
+  return value === undefined || (Number.isSafeInteger(value) && value >= 0);
+}
+
 /** `{ query, range, before, limit }`, exactly as the panel sends it. */
 function isPageCall(call) {
   const { query, range, before, limit } = call;
@@ -225,7 +230,7 @@ async function backend() {
  */
 async function listRows(
   PlacesUtils,
-  { beginTime, before, limit, search, container },
+  { beginTime, before, limit, search, container, clearedBefore },
 ) {
   const pattern = search ? `%${escapeLike(search)}%` : "";
   // A negative scope is the "every container" sentinel; a real container is a
@@ -245,6 +250,7 @@ async function listRows(
           WHERE p.hidden = 0
             AND v.visit_type != :embed
             AND v.visit_date >= :begin
+            AND (:clearedBefore = 0 OR v.visit_date > :clearedBefore * 1000)
             AND (:before = 0 OR v.id < :before)
             AND (:container < 0 OR v.userContextId = :container)
             AND (:pattern = ''
@@ -256,6 +262,9 @@ async function listRows(
           embed: TRANSITION_EMBED,
           begin,
           before,
+          clearedBefore: Number.isSafeInteger(clearedBefore) && clearedBefore > 0
+            ? clearedBefore
+            : 0,
           container: scope,
           pattern,
           limit,
@@ -292,13 +301,14 @@ async function countVisits(PlacesUtils, beginTime) {
 
 function createPlacesBackend(PlacesUtils) {
   return {
-    list({ beginTime, before, limit, search, container }) {
+    list({ beginTime, before, limit, search, container, clearedBefore }) {
       return listRows(PlacesUtils, {
         beginTime,
         before,
         limit,
         search,
         container,
+        clearedBefore,
       });
     },
 
@@ -352,7 +362,7 @@ async function attachIcons(visits) {
   }
 }
 
-async function pageReply(profile, call, container) {
+async function pageReply(profile, call, container, clearedBefore = 0) {
   const store = await backend();
   if (!store) {
     // No store to read: the honest page is empty and final. Visits are flat;
@@ -368,6 +378,7 @@ async function pageReply(profile, call, container) {
     limit: limit + 1,
     search: call.query.trim(),
     container,
+    clearedBefore,
   });
   const visits = rows.slice(0, limit).map(toVisit);
   await attachIcons(visits);
@@ -395,7 +406,7 @@ async function clearReply(profile, range) {
   return { kind: "removed", count, profile };
 }
 
-async function answer(profile, call, container) {
+async function answer(profile, call, container, clearedBefore = 0) {
   if (
     call === null ||
     typeof call !== "object" ||
@@ -408,7 +419,7 @@ async function answer(profile, call, container) {
   switch (call.kind) {
     case "page":
       return isPageCall(call)
-        ? pageReply(profile, call, container)
+        ? pageReply(profile, call, container, clearedBefore)
         : error(profile, "invalid");
 
     case "forget":
@@ -448,6 +459,7 @@ export const HistoryCall = {
   async call(args = {}) {
     let asked = "";
     let container = null;
+    let clearedBefore = 0;
     let call = null;
     try {
       const scope = args === null || typeof args !== "object" ? {} : args;
@@ -457,10 +469,11 @@ export const HistoryCall = {
         : isText(scope.expected_profile)
           ? scope.expected_profile
           : "";
-      if (!isContainer(scope.container)) {
+      if (!isContainer(scope.container) || !isClearedBefore(scope.cleared_before)) {
         return error(asked, "invalid");
       }
       container = scope.container ?? null;
+      clearedBefore = scope.cleared_before ?? 0;
     } catch {
       // A payload whose properties throw cannot name a profile or a call.
       return error("", "invalid");
@@ -469,7 +482,7 @@ export const HistoryCall = {
       return error("", "invalid");
     }
     try {
-      return await answer(asked, call, container);
+      return await answer(asked, call, container, clearedBefore);
     } catch {
       // Defensive: a hostile payload or a Places failure must not take the
       // host down. `runtime` is not one of `HistoryError`, so the refusal

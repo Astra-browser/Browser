@@ -242,10 +242,11 @@ function makeContainerStore() {
   return {
     rows,
     calls,
-    async list({ beginTime, before, limit, search, container }) {
-      calls.push({ beginTime, before, limit, search, container });
+    async list({ beginTime, before, limit, search, container, clearedBefore }) {
+      calls.push({ beginTime, before, limit, search, container, clearedBefore });
       return rows
         .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
         .filter((row) => container === null || container === undefined || row.container === container)
         .filter((row) => !before || Number(row.id) < before)
         .filter((row) => {
@@ -384,9 +385,10 @@ function makeContainerStore() {
       { id: "102", url: "https://both.example/shared", title: "Shared in one", visited_at: Math.floor(Date.now() / 1000) - 2, container: 0 },
       { id: "202", url: "https://both.example/shared", title: "Shared in two", visited_at: Math.floor(Date.now() / 1000) - 1, container: 1 },
     ],
-    async list({ beginTime, before, limit, container }) {
+    async list({ beginTime, before, limit, container, clearedBefore }) {
       return this.rows
         .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
         .filter((row) => container === null || container === undefined || row.container === container)
         .filter((row) => !before || Number(row.id) < before)
         .slice(0, limit);
@@ -414,6 +416,64 @@ function makeContainerStore() {
   check("the sibling space keeps its shared visit",
     twoAfterClear.visits.length === 1 && twoAfterClear.visits[0].id === "202");
   resetShared();
+
+  // The clear must not depend on the bounded index. A visit Places already
+  // holds with no index row (restored session, older profile, evicted row)
+  // must still disappear, and a sibling's shared visit must survive even when
+  // no index row names it.
+  __resetSpaceHistoryForTests();
+  const now = Math.floor(Date.now() / 1000);
+  const watermarkStore = {
+    rows: [
+      { id: "700", url: "https://one.example/old", title: "Old", visited_at: now - 10, container: 0 },
+      { id: "701", url: "https://both.example/shared", title: "Shared one", visited_at: now - 9, container: 0 },
+      { id: "702", url: "https://both.example/shared", title: "Shared two", visited_at: now - 8, container: 1 },
+    ],
+    forgetCalls: 0,
+    lastClearedBefore: null,
+    async list({ beginTime, before, limit, container, clearedBefore }) {
+      this.lastClearedBefore = clearedBefore;
+      return this.rows
+        .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
+        .filter((row) => container === null || container === undefined || row.container === container)
+        .filter((row) => !before || Number(row.id) < before)
+        .sort((a, b) => Number(b.id) - Number(a.id))
+        .slice(0, limit);
+    },
+    async forget() {
+      this.forgetCalls += 1;
+      return 0;
+    },
+    async clear() {
+      return 0;
+    },
+  };
+  const resetWatermark = __setHistoryCallBackend(watermarkStore);
+  await SpaceHistory.clear({ request_id: "s-16", space_id: "space-1" });
+  const oneWatermark = await SpaceHistory.list({ request_id: "s-17", space_id: "space-1", limit: 50 });
+  const watermarkAt = watermarkStore.lastClearedBefore;
+  const twoWatermark = await SpaceHistory.list({ request_id: "s-18", space_id: "space-2", limit: 50 });
+  const allWatermark = await SpaceHistory.list({
+    request_id: "s-19", space_id: "space-1", limit: 50, show_other: true,
+  });
+  check("a visit with no index row is cleared", oneWatermark.visits.length === 0,
+    JSON.stringify(oneWatermark));
+  check("a shared sibling survives a clear with no index row",
+    twoWatermark.visits.length === 1 && twoWatermark.visits[0].id === "702");
+  check("clear never forgets a URL from Places",
+    watermarkStore.forgetCalls === 0 && watermarkStore.rows.length === 3);
+  check("a space read carries the clear watermark",
+    Number.isSafeInteger(watermarkAt) && watermarkAt > 0);
+  check("a profile read is not watermarked",
+    allWatermark.visits.length === 3 && watermarkStore.lastClearedBefore === 0);
+  watermarkStore.rows.push({
+    id: "703", url: "https://one.example/new", title: "New", visited_at: now + 5, container: 0,
+  });
+  const afterNewVisit = await SpaceHistory.list({ request_id: "s-20", space_id: "space-1", limit: 50 });
+  check("a visit after the clear appears",
+    afterNewVisit.visits.length === 1 && afterNewVisit.visits[0].id === "703");
+  resetWatermark();
 
   resetScoped();
 }

@@ -35,11 +35,17 @@ import { __nativeBinding } from "./SplitView.sys.mjs";
 import { userContextForSpace } from "./Containers.sys.mjs";
 
 export const INDEX_PREF = "astra.history.spaces.v1";
+export const CLEAR_PREF = "astra.history.spaces.cleared.v1";
 export const MAX_ENTRIES = 5000;
 export const PAGE_LIMIT = 100;
 
 let _index = null; // Map (container, url) -> entry
 let _timer = null;
+// space_id -> the instant its history was last cleared, in milliseconds. The
+// read applies it to the Places query itself; it is not a bounded row set, so
+// an evicted index row or a pre-existing visit cannot survive a Clear.
+let _cleared = null;
+let _clearTimer = null;
 
 function services() {
   try {
@@ -93,13 +99,6 @@ function normalise(url) {
   }
 }
 
-// A cleared URL that a sibling space still needs keeps no visit row of its
-// own: the index row is replaced by a tombstone (`cleared_at`) so the read
-// can tell a retained Places visit from a live one for this space.
-function isClearedRow(row) {
-  return Number.isFinite(row?.cleared_at) && row.cleared_at > 0;
-}
-
 /** The container identity of an index row, including rows from an old pref. */
 function containerOf(row) {
   if (Number.isSafeInteger(row?.container) && row.container >= 0) {
@@ -113,6 +112,77 @@ function indexKey(row) {
   return `${containerOf(row)}\u0000${row.url}`;
 }
 
+/** Durable per-space clear instants, in milliseconds since the epoch. */
+function loadCleared() {
+  if (_cleared) return _cleared;
+  _cleared = new Map();
+  try {
+    const raw = services()?.prefs?.getStringPref(CLEAR_PREF, "{}") ?? "{}";
+    const rows = JSON.parse(raw);
+    if (rows && typeof rows === "object" && !Array.isArray(rows)) {
+      for (const [spaceId, at] of Object.entries(rows)) {
+        if (typeof spaceId === "string" && Number.isFinite(at) && at > 0) {
+          _cleared.set(spaceId, at);
+        }
+      }
+    }
+  } catch {
+    _cleared = new Map();
+  }
+  return _cleared;
+}
+
+function rememberCleared(spaceId, at) {
+  if (typeof spaceId !== "string" || spaceId === "" || !Number.isFinite(at) || at <= 0) {
+    return;
+  }
+  const cleared = loadCleared();
+  if ((cleared.get(spaceId) ?? 0) < at) cleared.set(spaceId, at);
+  scheduleFlushCleared();
+}
+
+/** The instant this space's history was last cleared, or 0. */
+function clearedBefore(spaceId) {
+  return loadCleared().get(spaceId) ?? 0;
+}
+
+function flushCleared() {
+  if (_clearTimer !== null) {
+    clearTimeout(_clearTimer);
+    _clearTimer = null;
+  }
+  // Merge so another window's newer watermark is not lost.
+  const merged = new Map();
+  try {
+    const existing = JSON.parse(services()?.prefs?.getStringPref(CLEAR_PREF, "{}") ?? "{}");
+    if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+      for (const [spaceId, at] of Object.entries(existing)) {
+        if (typeof spaceId === "string" && Number.isFinite(at) && at > 0) {
+          merged.set(spaceId, at);
+        }
+      }
+    }
+  } catch {
+    // A corrupt record is replaced by this window's watermark set.
+  }
+  for (const [spaceId, at] of loadCleared()) {
+    if ((merged.get(spaceId) ?? 0) < at) merged.set(spaceId, at);
+  }
+  try {
+    services()?.prefs?.setStringPref(CLEAR_PREF, JSON.stringify(Object.fromEntries(merged)));
+  } catch {
+    // No profile prefs (Node tests) or a closed profile.
+  }
+}
+
+function scheduleFlushCleared() {
+  if (_clearTimer !== null) return;
+  _clearTimer = setTimeout(() => {
+    _clearTimer = null;
+    flushCleared();
+  }, 1500);
+}
+
 function load() {
   if (_index) return _index;
   _index = new Map();
@@ -122,6 +192,12 @@ function load() {
     if (Array.isArray(rows)) {
       for (const row of rows) {
         if (!row || typeof row.url !== "string" || typeof row.space_id !== "string") continue;
+        // Migrate the pre-watermark tombstone rows: they become one clear
+        // instant for the space and stop being rows.
+        if (Number.isFinite(row.cleared_at) && row.cleared_at > 0) {
+          rememberCleared(row.space_id, row.cleared_at);
+          continue;
+        }
         const container = containerOf(row);
         _index.set(`${container}\u0000${row.url}`, {
           url: row.url,
@@ -129,10 +205,6 @@ function load() {
           container,
           title: typeof row.title === "string" ? row.title : "",
           visited_at: Number.isFinite(row.visited_at) ? row.visited_at : 0,
-          cleared_at:
-            Number.isFinite(row.cleared_at) && row.cleared_at > 0
-              ? row.cleared_at
-              : 0,
         });
       }
     }
@@ -153,7 +225,9 @@ function flush() {
   try {
     const existing = JSON.parse(services()?.prefs?.getStringPref(INDEX_PREF, "[]") ?? "[]");
     for (const row of Array.isArray(existing) ? existing : []) {
-      if (row?.url && row?.space_id) merged.set(indexKey(row), { ...row, container: containerOf(row) });
+      if (row?.url && row?.space_id && !(row.cleared_at > 0)) {
+        merged.set(indexKey(row), { ...row, container: containerOf(row) });
+      }
     }
   } catch {
     // A corrupt row is replaced by this window's index.
@@ -184,26 +258,6 @@ function ownedSpace(spaceId) {
   const space = spaces.find((row) => row.id === id);
   if (!space || space.profile_id !== __activeProfileId()) return null;
   return { id, container: userContextForSpace(id) };
-}
-
-/** The cleared URLs of one space, with the instant each Clear removed them. */
-function clearedUrls(spaceId) {
-  const map = new Map();
-  for (const row of load().values()) {
-    if (row.space_id === spaceId && isClearedRow(row)) {
-      map.set(row.url, row.cleared_at);
-    }
-  }
-  return map;
-}
-
-/** A visit a Clear removed for this space, though a sibling still needs it. */
-function clearedVisit(visit, cleared) {
-  if (cleared.size === 0) return false;
-  const at = cleared.get(visit?.url);
-  if (!at) return false;
-  const visited = Number(visit.visited_at) * 1000;
-  return !Number.isFinite(visited) || visited <= at;
 }
 
 /** Pure URL filter, kept for the space-filter contract test. */
@@ -328,6 +382,10 @@ export const SpaceHistory = {
     const reply = await HistoryCall.call({
       profile,
       container: showOther ? null : space.container,
+      // The watermark is applied inside the same Places query as the
+      // container, so an evicted index row or a visit Places already held
+      // cannot survive a Clear. A profile-wide read is not watermarked.
+      cleared_before: showOther ? 0 : clearedBefore(space.id),
       call: {
         kind: "page",
         query: typeof query === "string" ? query : "",
@@ -339,24 +397,23 @@ export const SpaceHistory = {
     if (!reply || reply.kind !== "page") {
       return err(request_id, "history_unavailable", "the history store is not reachable");
     }
-    const cleared = showOther ? new Map() : clearedUrls(space.id);
-    const visits = (Array.isArray(reply.visits) ? reply.visits : []).filter(
-      (visit) => !clearedVisit(visit, cleared),
-    );
     return ok(request_id, {
       kind: "page",
       profile,
       scope: showOther ? "profile" : "space",
       space_id: space.id,
-      visits,
+      visits: Array.isArray(reply.visits) ? reply.visits : [],
       next: reply.next ?? null,
     });
   },
 
   /**
-   * Clear one space's history. A URL that no sibling space also recorded is
-   * removed from Places; a shared URL stays for the sibling and only its
-   * index row for this space goes.
+   * Clear one space's history. The durable clear instant is applied to the
+   * space's Places read, so this hides every visit at or before it whether or
+   * not the bounded index still held a row. Places is not asked to delete a
+   * URL: a shared URL's visit belongs to the sibling space too, and a missing
+   * index row could otherwise delete the sibling's history. A later visit is
+   * newer than the watermark and appears normally.
    */
   async clear({ request_id = "", space_id = "", profile = "default", window_id = "" } = {}) {
     if (privateWindow(window_id)) {
@@ -364,36 +421,16 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    const index = load();
-    const rows = [...index.values()];
-    const mine = rows.filter(
-      (row) => row.space_id === space.id && !isClearedRow(row),
-    );
-    const otherUrls = new Set(
-      rows
-        .filter((row) => row.space_id !== space.id && !isClearedRow(row))
-        .map((row) => row.url),
-    );
-    for (const row of mine) index.delete(indexKey(row));
+    const mine = [...load().values()].filter((row) => row.space_id === space.id);
     const clearedAt = Date.now();
-    for (const row of mine) {
-      if (!otherUrls.has(row.url)) continue;
-      // The sibling's Places visit stays, so this space keeps a tombstone
-      // instead of a visit row and the read filters the retained visit out.
-      index.set(indexKey(row), { ...row, cleared_at: clearedAt });
-    }
-    flush();
-    const urls = mine.map((row) => row.url).filter((url) => !otherUrls.has(url));
-    let removed = 0;
-    if (urls.length > 0) {
-      try {
-        const reply = await HistoryCall.call({ profile, call: { kind: "forget", urls } });
-        if (reply?.kind === "removed") removed = Number(reply.count) || 0;
-      } catch {
-        // The index is still cleared; the panel sees the bounded result.
-      }
-    }
-    return ok(request_id, { cleared: mine.length, removed, space_id: space.id });
+    rememberCleared(space.id, clearedAt);
+    flushCleared();
+    return ok(request_id, {
+      cleared: mine.length,
+      removed: 0,
+      cleared_at: clearedAt,
+      space_id: space.id,
+    });
   },
 
   /** The index size for one space, for the Settings row and the probe. */
@@ -403,10 +440,16 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    const rows = [...load().values()].filter((row) => !isClearedRow(row));
+    const rows = [...load().values()];
+    const at = clearedBefore(space.id);
+    const mine = rows.filter((row) => row.space_id === space.id);
+    const millis = (row) => {
+      const value = Number(row.visited_at) || 0;
+      return value > 0 && value < 1_000_000_000_000 ? value * 1000 : value;
+    };
     return ok(request_id, {
       space_id: space.id,
-      entries: rows.filter((row) => row.space_id === space.id).length,
+      entries: mine.filter((row) => at === 0 || millis(row) > at).length,
       total: rows.length,
       scope: "space",
     });
@@ -421,7 +464,10 @@ export function __flushSpaceHistory() {
 export function __resetSpaceHistoryForTests() {
   if (_timer !== null) clearTimeout(_timer);
   _timer = null;
+  if (_clearTimer !== null) clearTimeout(_clearTimer);
+  _clearTimer = null;
   _index = null;
+  _cleared = null;
 }
 
 /** Test-only index injection (no profile prefs in Node). */
@@ -435,5 +481,16 @@ export function __setSpaceHistoryIndexForTests(rows) {
     };
     entry.container = containerOf(entry);
     _index.set(indexKey(entry), entry);
+  }
+}
+
+/** Test-only watermark injection (no profile prefs in Node). */
+export function __setSpaceHistoryClearedForTests(rows) {
+  _cleared = new Map();
+  const source = rows && typeof rows === "object" ? rows : {};
+  for (const [spaceId, at] of Object.entries(source)) {
+    if (typeof spaceId === "string" && Number.isFinite(at) && at > 0) {
+      _cleared.set(spaceId, at);
+    }
   }
 }
