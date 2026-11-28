@@ -1,15 +1,7 @@
 /**
- * Astra's own persisted sidebar model: the shape the column was left in, the
- * mode the person chose and the width. It is Astra state in Astra's settings
- * store; nothing here reads the engine's sidebar controller or a native
- * sidebar preference.
- *
- * A record is validated as a whole on read. A shape that no longer matches the
- * mode the current model can render (a retained card in a window that opens as
- * a full column), an unknown version, a retired field or a width outside the
- * designed bounds is not repaired field by field: the caller gets no record and
- * falls back to the default, so a stale write can never produce a broken
- * column.
+ * Astra's persisted sidebar shape, mode and width. A record is validated as a
+ * whole: an unknown version, retired field, out-of-bounds width or a shape
+ * that no longer matches the mode falls back to the default.
  */
 
 export type SidebarShape = "column" | "card";
