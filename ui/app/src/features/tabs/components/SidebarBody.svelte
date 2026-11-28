@@ -26,11 +26,11 @@
     splitting: boolean;
     onSelect: (id: string) => void;
     /** Which row reads as the tab in front; null while a page tab is in front. */
-    activeId?: string | null;
+    activeId?: string | null | undefined;
     /** The browser page's own tab row, when one is open. */
     pageTab?: Snippet;
     /** Set beside the way to open a tab: pinned extensions. */
-    extras?: Snippet;
+    extras?: Snippet | undefined;
   } = $props();
 
   // Private browsing keeps one space, so it has no switcher.

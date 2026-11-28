@@ -28,7 +28,7 @@ const MAXIMIZED = 1;
 
 function hostFrame(): HostFrame | null {
   try {
-    const parent = window.parent as unknown as { __astraHost?: { Frame?: HostFrame } };
+    const parent = window.parent;
     // Same document means there is no shell to ask.
     if (parent === window) return null;
     return parent.__astraHost?.Frame ?? null;
@@ -40,7 +40,7 @@ function hostFrame(): HostFrame | null {
 /** Whether the window is maximized, asked of the chrome window itself. */
 export function maximized(): boolean {
   try {
-    const parent = window.parent as unknown as { windowState?: number };
+    const parent = window.parent;
     if (parent !== window && typeof parent.windowState === "number") {
       return parent.windowState === MAXIMIZED;
     }
@@ -71,11 +71,10 @@ export function windowAction(action: WindowAction): void {
     return;
   }
   try {
-    const win = getCurrentWindow() as unknown as Record<string, unknown>;
-    const fn = action === "maximize" ? win.toggleMaximize : win[action];
-    if (typeof fn === "function") {
-      void (fn as () => Promise<void>).call(win).catch(() => {});
-    }
+    const win = getCurrentWindow();
+    const fn =
+      action === "maximize" ? win.toggleMaximize : action === "minimize" ? win.minimize : undefined;
+    if (fn) void fn.call(win).catch(() => {});
   } catch {
     // No window to act on.
   }

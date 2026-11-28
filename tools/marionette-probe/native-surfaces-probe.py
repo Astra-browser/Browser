@@ -79,6 +79,90 @@ const done = arguments[arguments.length - 1];
   const host = window.__astraHost;
   out.hostKeys = host ? Object.keys(host).sort() : null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Suppressed native surfaces. Captured before anything else runs, so the
+  // rows describe startup, not a later gesture that legitimately initialises
+  // a surface. CSS hiding is not proof: both signals below are live state.
+  out.nativeSurfaces = (() => {
+    const observes = (topic, target) => {
+      try {
+        const enumerator = Services.obs.enumerateObservers(topic);
+        while (enumerator.hasMoreElements()) {
+          let wrapped = null;
+          try {
+            wrapped = enumerator.getNext().wrappedJSObject;
+          } catch (e) {
+            continue;
+          }
+          if (wrapped === target) {
+            return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    };
+    const controller = typeof SidebarController !== "undefined" ? SidebarController : null;
+    const aiWindow = (() => {
+      try {
+        return ChromeUtils.importESModule(
+          "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs"
+        ).AIWindow;
+      } catch (e) {
+        return null;
+      }
+    })();
+    const box = document.getElementById("ai-window-box");
+    return {
+      sidebar: {
+        exists: !!controller,
+        initialized: controller?.initialized === true,
+        state: !!controller?._state,
+        revampComponentsLoaded: controller?.revampComponentsLoaded === true,
+        defined: ["sidebar-main", "sidebar-panel-header"].filter(
+          (name) => !!customElements.get(name)
+        ),
+        observerState: {
+          fullscreen: !!controller?._fullscreenObserver,
+          locales: !!controller?._localesObserverAdded,
+          tabstrip: !!controller?._tabstripOrientationObserverAdded,
+          aiWindow: !!controller?._aiWindowObserverAdded,
+          windowRestored: !!controller?._windowRestoredObserverAdded,
+          density: !!window.gUIDensity?._sidebarStateObserver,
+        },
+        stateFlags: {
+          box: !!controller?._box,
+          openPopups: !!controller?._openPopups,
+        },
+        observes: {
+          locales: !!controller && observes("intl:app-locales-changed", controller),
+          tabstrip: !!controller && observes("tabstrip-orientation-change", controller),
+          aiWindowState: !!controller && observes("ai-window-state-changed", controller),
+          windowRestored: !!controller &&
+            observes("sessionstore-single-window-restored", controller),
+        },
+      },
+      ai: {
+        exists: !!aiWindow,
+        initialized: aiWindow?._initialized === true,
+        windowState: !!aiWindow?._windowStates?.has(window),
+        tabStateManager: !!aiWindow?._aiWindowTabStateManagers?.has(window),
+        browserMounted: !!document.getElementById("ai-window-browser"),
+        stackChildren: box?.querySelector(".ai-window-browser-stack")?.children.length ?? null,
+        widgets: !!aiWindow &&
+          (aiWindow._switcherWidgetCreated === true ||
+            aiWindow._monitorWidgetCreated === true ||
+            aiWindow._groupTabsWidgetCreated === true),
+        aiWindowMenu: !!aiWindow?._aiWindowMenu,
+        chatStoreDefined: !!aiWindow &&
+          !!Object.getOwnPropertyDescriptor(aiWindow, "chatStore"),
+        rootAiAttributes: ["hide-ai-sidebar", "aiwindow-immersive-view", "aiwindow-first-run"]
+          .filter((name) => document.documentElement.hasAttribute(name)),
+        observes: {
+          tabstrip: !!aiWindow && observes("tabstrip-orientation-change", aiWindow),
+          region: !!aiWindow && observes("browser-region-updated", aiWindow),
+        },
+      },
+    };
+  })();
   const attempt = async (name, fn) => {
     try { out[name] = await fn(); out.steps.push(name + ":ok"); }
     catch (e) { out[name] = { error: String(e && e.message || e) }; out.steps.push(name + ":error"); }
@@ -162,6 +246,13 @@ const done = arguments[arguments.length - 1];
       await sleep(250);
     }
     out.bgLeave = await host.SplitView.leave({ request_id: "probe-bg-leave", id: bg.astra_tab_id });
+    out.bgLeaveState = await host.SplitView.state({ request_id: "probe-state-bg-l" });
+    // S12: detaching a pane leaves that tab as the ordinary tab in front, so
+    // the two panes that stay are a parked split. The rows below describe the
+    // surviving split, so bring it back in front first.
+    out.bgReselect = await host.Tabs.select({ request_id: "probe-bg-back", astra_tab_id: first.astra_tab_id });
+    await sleep(600);
+    out.bgBackState = await host.SplitView.state({ request_id: "probe-state-bg-b" });
     out.ratio = await host.SplitView.ratio({ request_id: "probe-ratio", ratio: 0.36 });
     await sleep(300);
     out.widths = (() => {
@@ -355,6 +446,81 @@ const done = arguments[arguments.length - 1];
     await host.Settings.set({ request_id: "probe-light", key: "appearance", value: "light" });
     out.normalWindowId = (await host.Windows.list({ request_id: "probe-wins" })).focused_window_id;
 
+    // Print: the Astra page menu reaches the engine's preview for the tab in
+    // front. The preview is a platform surface anchored over the page area (no
+    // Firefox window or browser menu), and the same page must save as a usable
+    // PDF through the engine's print pipeline.
+    out.print = await (async () => {
+      const result = { menuLabel: null, dialogs: 0, overStage: false };
+      const windowTracker = () => {
+        try {
+          return ChromeUtils.importESModule(
+            "resource:///modules/BrowserWindowTracker.sys.mjs"
+          ).BrowserWindowTracker;
+        } catch (e) {
+          return null;
+        }
+      };
+      const dialogCount = () => {
+        try {
+          return gBrowser.getTabDialogBox(gBrowser.selectedBrowser)
+            .getTabDialogManager()._dialogs;
+        } catch (e) {
+          return [];
+        }
+      };
+      result.windowsBefore = windowTracker()?.orderedWindows.length ?? -1;
+      const historyPref = () => {
+        try {
+          return Services.prefs.getStringPref("astra.history.spaces.v1", "[]");
+        } catch (e) {
+          return null;
+        }
+      };
+      result.historyBefore = historyPref();
+      const before = dialogCount().length;
+      const appDoc = appFrame?.document;
+      const button = appDoc?.querySelector("button.page-print");
+      button?.click();
+      await sleep(250);
+      const rows = [...(appDoc?.querySelectorAll(".shell-menu-item .shell-menu-label") ?? [])];
+      result.menuLabel = rows[0]?.textContent?.trim() ?? null;
+      if (rows[0]) rows[0].click();
+      let dialogs = dialogCount();
+      for (let i = 0; i < 20 && dialogs.length <= before; i += 1) {
+        await sleep(200);
+        dialogs = dialogCount();
+      }
+      result.dialogs = dialogs.length - before;
+      const opened = dialogs[dialogs.length - 1] ?? null;
+      const tabbox = document.getElementById("tabbrowser-tabbox");
+      result.overStage = !!(opened?._overlay && tabbox?.contains(opened._overlay));
+      result.windowsAfter = windowTracker()?.orderedWindows.length ?? -1;
+      try { opened?.close(); } catch (e) { result.closeError = String(e); }
+      await sleep(400);
+      const pdfPath = PathUtils.join(PathUtils.tempDir, `astra-print-probe-${Date.now()}.pdf`);
+      try {
+        const settings = PrintUtils.getPrintSettings(PrintUtils.SAVE_TO_PDF_PRINTER);
+        settings.printerName = PrintUtils.SAVE_TO_PDF_PRINTER;
+        settings.outputDestination = Ci.nsIPrintSettings.kOutputDestinationFile;
+        // Windows resolves SAVE_TO_PDF_PRINTER only when the output format is
+        // PDF; without this, nsDeviceContextSpecWin falls through to a real
+        // printer lookup and throws NS_ERROR_GFX_PRINTER_NAME_NOT_FOUND.
+        settings.outputFormat = Ci.nsIPrintSettings.kOutputFormatPDF;
+        settings.toFileName = pdfPath;
+        settings.printSilent = true;
+        await gBrowser.selectedBrowser.browsingContext.print(settings);
+        result.pdfBytes = (await IOUtils.stat(pdfPath)).size;
+        const head = await IOUtils.read(pdfPath, { maxBytes: 4 });
+        result.pdfHeader = String.fromCharCode(...head);
+        try { await IOUtils.remove(pdfPath); } catch (e) {}
+      } catch (e) {
+        result.pdfError = String(e && e.message || e);
+      }
+      result.historyAfter = historyPref();
+      return result;
+    })();
+
     // Private window: every new surface must refuse persistence.
     const privateWin = OpenBrowserWindow({ private: true });
     await sleep(9000);
@@ -390,6 +556,320 @@ const done = arguments[arguments.length - 1];
       out.normalPeek = await host.Peek.list({ window_id: out.normalWindowId });
     }
     try { privateWin?.close(); } catch (e) {}
+
+    // Entry-point proof. Every suppressed entry point is called and the
+    // knock-on state captured. Each row records why it exists; a failing row
+    // is evidence that the gate is not structural, not a probe defect.
+    out.entryPoints = await (async () => {
+      const rows = {};
+      const importModule = (uri) => {
+        try {
+          return ChromeUtils.importESModule(uri);
+        } catch (e) {
+          return { __error: String(e && e.message || e) };
+        }
+      };
+      const visible = (el) => {
+        if (!el) {
+          return false;
+        }
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return (
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
+      };
+      const sidebarSnap = () => {
+        const c = window.SidebarController;
+        let ui = null;
+        try {
+          ui = c ? c.getUIState() : null;
+        } catch (e) {
+          ui = "throw:" + String(e && e.message || e);
+        }
+        return {
+          initialized: c?.initialized === true,
+          state: !!c?._state,
+          sidebarMainDefined: !!customElements.get("sidebar-main"),
+          densityObserver: !!window.gUIDensity?._sidebarStateObserver,
+          observers: {
+            fullscreen: !!c?._fullscreenObserver,
+            locales: !!c?._localesObserverAdded,
+            tabstrip: !!c?._tabstripOrientationObserverAdded,
+            aiWindow: !!c?._aiWindowObserverAdded,
+            windowRestored: !!c?._windowRestoredObserverAdded,
+          },
+          getUIState: ui,
+          containerVisible: visible(document.getElementById("sidebar-container")),
+          boxVisible: visible(document.getElementById("sidebar-box")),
+        };
+      };
+      const c = window.SidebarController;
+      const sidebarRow = async (name, why, fn) => {
+        let reply = null;
+        let error = null;
+        try {
+          reply = await fn();
+        } catch (e) {
+          error = String(e && e.message || e);
+        }
+        rows[name] = {
+          why,
+          reply: reply === undefined ? null : reply,
+          error,
+          after: sidebarSnap(),
+        };
+      };
+
+      await sidebarRow(
+        "sidebar.init",
+        "SidebarController.init must not run from any caller",
+        () => c.init()
+      );
+      await sidebarRow(
+        "sidebar.show",
+        "panel switching and menus call show()",
+        () => c.show("viewBookmarksSidebar")
+      );
+      await sidebarRow(
+        "sidebar.showInitially",
+        "startup restore calls showInitially()",
+        () => c.showInitially("viewHistorySidebar")
+      );
+      await sidebarRow(
+        "sidebar.toggle",
+        "toolbar and menu toggles call toggle()",
+        () => c.toggle("viewTabsSidebar")
+      );
+      await sidebarRow(
+        "sidebar.handleToolbarButtonClick",
+        "the toolbar sidebar button dispatches here",
+        () => c.handleToolbarButtonClick()
+      );
+      await sidebarRow(
+        "sidebar.startDelayedLoad",
+        "the sessionstore startup category used to call this",
+        () => c.startDelayedLoad()
+      );
+
+      // A real extension with sidebar_action and open_at_install: installing
+      // it drives ext-sidebarAction.build(), which calls show().
+      const extensionID = "probe-sidebar@astra.test";
+      let install = null;
+      try {
+        const { AddonManager } = ChromeUtils.importESModule(
+          "resource://gre/modules/AddonManager.sys.mjs"
+        );
+        await AddonManager.readyPromise;
+        const { FileUtils } = ChromeUtils.importESModule(
+          "resource://gre/modules/FileUtils.sys.mjs"
+        );
+        const addon = await AddonManager.installTemporaryAddon(
+          new FileUtils.File(arguments[0])
+        );
+        install = addon ? addon.id : null;
+      } catch (e) {
+        install = "error:" + String(e && e.message || e);
+      }
+      await sleep(1500);
+      rows["sidebar.extensionSidebarAction"] = {
+        why: "an extension sidebar_action install/open must not build the native sidebar",
+        install,
+        after: sidebarSnap(),
+      };
+      await sidebarRow(
+        "sidebar.extensionOpen",
+        "ext-sidebarAction.open() calls show() with the addon id",
+        () => c.show(extensionID)
+      );
+      await sidebarRow(
+        "sidebar.genaiChatSidebar",
+        "GenAI opens its chat with show(viewGenaiChatSidebar)",
+        () => c.show("viewGenaiChatSidebar")
+      );
+      await sidebarRow(
+        "sidebar.syncTabsSidebar",
+        "the synced-tabs entry point calls show(viewTabsSidebar)",
+        () => c.show("viewTabsSidebar")
+      );
+
+      const GenAI = importModule("moz-src:///browser/components/genai/GenAI.sys.mjs").GenAI;
+      const LinkPreview = importModule(
+        "moz-src:///browser/components/genai/LinkPreview.sys.mjs"
+      ).LinkPreview;
+      const { AutoTabGroupingSuggestions } = importModule(
+        "moz-src:///browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs"
+      );
+      const { AIWindow } = importModule(
+        "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs"
+      );
+      const { createEngine } = importModule(
+        "chrome://global/content/ml/EngineProcess.sys.mjs"
+      );
+      const { MLEngineParent } = importModule(
+        "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs"
+      );
+      const { TranslationsParent } = importModule(
+        "resource://gre/actors/TranslationsParent.sys.mjs"
+      );
+
+      let err = null;
+      try {
+        GenAI.init();
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.genAIInit"] = {
+        why: "GenAI.init must not register menus, listeners, pref observers or Glean",
+        error: err,
+        after: { initialized: GenAI?._initialized === true },
+      };
+
+      err = null;
+      try {
+        LinkPreview.init(window);
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.linkPreviewInit"] = {
+        why: "LinkPreview.init must not add per-window listeners, pref observers or Glean",
+        error: err,
+        after: {
+          windowState: LinkPreview?._windowStates?.has(window) === true,
+          cardDefined: !!customElements.get("link-preview-card"),
+        },
+      };
+
+      // The preload is pref-gated; turn it on so the guard, not the pref,
+      // is what this row proves. The inner download is not awaited.
+      const PRELOAD_PREF = "browser.smartwindow.autoTabGrouping.preloadModels";
+      let hadPref = false;
+      let oldPref = false;
+      try {
+        hadPref = Services.prefs.prefHasUserValue(PRELOAD_PREF);
+        oldPref = Services.prefs.getBoolPref(PRELOAD_PREF, false);
+      } catch (e) {}
+      err = null;
+      let preloadPromiseSet = false;
+      try {
+        Services.prefs.setBoolPref(PRELOAD_PREF, true);
+        AutoTabGroupingSuggestions.preloadModels();
+        preloadPromiseSet = !!AutoTabGroupingSuggestions?._preloadPromise;
+      } catch (e) {
+        err = String(e && e.message || e);
+      } finally {
+        try {
+          if (hadPref) {
+            Services.prefs.setBoolPref(PRELOAD_PREF, oldPref);
+          } else {
+            Services.prefs.clearUserPref(PRELOAD_PREF);
+          }
+        } catch (e) {}
+      }
+      rows["ai.autoTabGroupingPreload"] = {
+        why: "preloadModels must not reach the model hub while the pref is on",
+        error: err,
+        after: { preloadPromiseSet },
+      };
+
+      err = null;
+      const abort = new AbortController();
+      const abortTimer = setTimeout(() => abort.abort(), 150);
+      try {
+        await createEngine(
+          {
+            engineId: "probe-missing-engine",
+            modelId: "probe-missing-model",
+            featureId: "probe-missing-feature",
+          },
+          null,
+          abort.signal
+        );
+      } catch (e) {
+        err = String(e && e.message || e);
+      } finally {
+        clearTimeout(abortTimer);
+      }
+      rows["ai.engineProcessCreateEngine"] = {
+        why: "createEngine must refuse before an engine process or model fetch",
+        error: err,
+      };
+
+      err = null;
+      try {
+        await MLEngineParent.prototype.getEngine.call(
+          { notificationsCallback: null },
+          { pipelineOptions: { engineId: "" }, abortSignal: null }
+        );
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.mlEngineParentGetEngine"] = {
+        why: "getEngine must refuse before acquiring an engine",
+        error: err,
+      };
+
+      const obsCount = (topic) => {
+        let count = 0;
+        try {
+          const enumerator = Services.obs.enumerateObservers(topic);
+          while (enumerator.hasMoreElements()) {
+            enumerator.getNext();
+            count += 1;
+          }
+        } catch (e) {}
+        return count;
+      };
+      const topics = ["intl:app-locales-changed", "translations:pref-changed"];
+      const beforeObs = Object.fromEntries(topics.map((t) => [t, obsCount(t)]));
+      err = null;
+      try {
+        TranslationsParent.ensurePrefObservers();
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      const afterObs = Object.fromEntries(topics.map((t) => [t, obsCount(t)]));
+      rows["ai.translationsEnsurePrefObservers"] = {
+        why: "ensurePrefObservers must not register translations pref observers",
+        error: err,
+        after: {
+          delta: Object.fromEntries(
+            topics.map((t) => [t, afterObs[t] - beforeObs[t]])
+          ),
+          counts: afterObs,
+        },
+      };
+
+      err = null;
+      try {
+        TranslationsParent.prototype.actorCreated.call({
+          browsingContext: gBrowser.selectedBrowser.browsingContext,
+        });
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.translationsActorCreated"] = {
+        why: "actorCreated must return before touching actor state",
+        error: err,
+      };
+
+      err = null;
+      try {
+        AIWindow.init(window);
+      } catch (e) {
+        err = String(e && e.message || e);
+      }
+      rows["ai.aiWindowInit"] = {
+        why: "AIWindow.init keeps its pref gate and must not build the surface",
+        error: err,
+        after: { windowState: AIWindow?._windowStates?.has(window) === true },
+      };
+
+      return rows;
+    })();
     done(JSON.stringify(out));
   } catch (e) {
     done(JSON.stringify({
@@ -416,6 +896,24 @@ def main():
     profile = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="astra-native-")
     outdir = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="astra-native-out-")
     os.makedirs(outdir, exist_ok=True)
+    # A real temporary extension: sidebar_action plus open_at_install is what
+    # ext-sidebarAction.build() turns into SidebarController.show(id).
+    ext_dir = os.path.join(outdir, "probe-sidebar-ext")
+    os.makedirs(ext_dir, exist_ok=True)
+    with open(os.path.join(ext_dir, "manifest.json"), "w") as f:
+        json.dump({
+            "manifest_version": 2,
+            "name": "Astra probe sidebar",
+            "version": "1.0",
+            "browser_specific_settings": {"gecko": {"id": "probe-sidebar@astra.test"}},
+            "sidebar_action": {
+                "default_title": "Astra probe",
+                "default_panel": "panel.html",
+                "open_at_install": True,
+            },
+        }, f, indent=2)
+    with open(os.path.join(ext_dir, "panel.html"), "w") as f:
+        f.write("<!doctype html><meta charset=utf-8><title>probe</title><p>probe</p>\n")
     subprocess.run(["rm", "-rf", profile], check=True)
     os.makedirs(profile, exist_ok=True)
     errlog = open(os.path.join(outdir, "stderr.log"), "wb")
@@ -440,7 +938,7 @@ def main():
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(18)
-        raw = m.async_script(SPLIT_SCRIPT, timeout=120)
+        raw = m.async_script(SPLIT_SCRIPT, [os.path.abspath(ext_dir)], timeout=180)
         results = json.loads(raw) if isinstance(raw, str) else raw
         with open(os.path.join(outdir, "native-surfaces.json"), "w") as f:
             json.dump(results, f, indent=2)
@@ -466,6 +964,46 @@ def main():
                 print(f"screenshot {theme}: {e}", flush=True)
         checks = []
         checks.append(check(results, "app host is reachable", "fatal" not in results, results.get("fatal", "")))
+        surfaces = results.get("nativeSurfaces") or {}
+        sidebar = surfaces.get("sidebar") or {}
+        ai = surfaces.get("ai") or {}
+        checks.append(check(
+            results,
+            "the native sidebar does not initialise at startup",
+            sidebar.get("exists") is True
+            and sidebar.get("initialized") is False
+            and sidebar.get("state") is False
+            and sidebar.get("revampComponentsLoaded") is False
+            and sidebar.get("defined") == []
+            and not any((sidebar.get("stateFlags") or {}).values()),
+            json.dumps(sidebar)[:600]))
+        sidebar_observer_state = sidebar.get("observerState") or {}
+        sidebar_observes = sidebar.get("observes") or {}
+        checks.append(check(
+            results,
+            "the native sidebar registers no observer at startup",
+            not any(sidebar_observer_state.values()) and not any(sidebar_observes.values()),
+            json.dumps({"state": sidebar_observer_state, "observes": sidebar_observes})[:600]))
+        checks.append(check(
+            results,
+            "the native AI surface does not initialise at startup",
+            ai.get("exists") is True
+            and ai.get("initialized") is False
+            and ai.get("windowState") is False
+            and ai.get("tabStateManager") is False
+            and ai.get("browserMounted") is False
+            and ai.get("stackChildren") == 0
+            and ai.get("widgets") is False
+            and ai.get("aiWindowMenu") is False
+            and ai.get("chatStoreDefined") is False
+            and ai.get("rootAiAttributes") == [],
+            json.dumps(ai)[:600]))
+        ai_observes = ai.get("observes") or {}
+        checks.append(check(
+            results,
+            "the native AI surface registers no observer at startup",
+            not any(ai_observes.values()),
+            json.dumps(ai_observes)))
         checks.append(check(results, "the live route table is reachable", results.get("invokeSeam") is True))
         checks.append(check(results, "split opens natively", results.get("open", {}).get("split") is True,
                             json.dumps(results.get("open"))[:300]))
@@ -476,6 +1014,13 @@ def main():
                             len([u for u in (results.get("native") or {}).get("urls", []) if u.startswith("http")]) == 2,
                             json.dumps((results.get("native") or {}).get("urls"))[:400]))
         widths = results.get("widths") or []
+        checks.append(check(results, "a detached pane is the tab in front",
+                            (results.get("bgLeave") or {}).get("left") is True
+                            and (results.get("bgLeaveState") or {}).get("panes") == 0,
+                            json.dumps(results.get("bgLeaveState"))[:300]))
+        checks.append(check(results, "the surviving panes stay a parked split",
+                            (results.get("bgBackState") or {}).get("panes") == 2,
+                            json.dumps(results.get("bgBackState"))[:300]))
         checks.append(check(results, "divider ratio reached the engine",
                             len(widths) == 2 and widths[0] < widths[1],
                             json.dumps(widths)))
@@ -581,6 +1126,18 @@ def main():
                             str(results.get("lightTheme"))))
         checks.append(check(results, "dark theme is applied", results.get("darkTheme") == "dark",
                             str(results.get("darkTheme"))))
+        pr = results.get("print") or {}
+        checks.append(check(
+            results,
+            "print opens from the Astra menu over the page and writes a usable PDF",
+            pr.get("menuLabel") == "Print"
+            and (pr.get("dialogs") or 0) >= 1
+            and pr.get("overStage") is True
+            and pr.get("windowsAfter") == pr.get("windowsBefore")
+            and pr.get("historyAfter") == pr.get("historyBefore")
+            and (pr.get("pdfBytes") or 0) > 1000
+            and pr.get("pdfHeader") == "%PDF",
+            json.dumps(pr)[:900]))
         checks.append(check(results, "a private window boots the host", results.get("privateHost") is True))
         checks.append(check(results, "private history is refused",
                             (results.get("privateHistory") or {}).get("error", {}).get("code") == "private_context",
@@ -602,6 +1159,97 @@ def main():
                                 (row.get("private") is True)
                                 for row in (results.get("normalPeek") or {}).get("peeks", [])
                             )))
+        entry = results.get("entryPoints") or {}
+
+        def sidebar_clean(after):
+            after = after or {}
+            return (
+                after.get("initialized") is False
+                and after.get("state") is False
+                and after.get("sidebarMainDefined") is False
+                and after.get("densityObserver") is False
+                and not any((after.get("observers") or {}).values())
+                and after.get("getUIState") is None
+                and after.get("containerVisible") is False
+                and after.get("boxVisible") is False
+            )
+
+        sidebar_rows = [
+            "sidebar.init",
+            "sidebar.show",
+            "sidebar.showInitially",
+            "sidebar.toggle",
+            "sidebar.handleToolbarButtonClick",
+            "sidebar.startDelayedLoad",
+            "sidebar.extensionOpen",
+            "sidebar.genaiChatSidebar",
+            "sidebar.syncTabsSidebar",
+        ]
+        for name in sidebar_rows:
+            row = entry.get(name) or {}
+            checks.append(check(
+                results,
+                f"{name} leaves the native sidebar inert",
+                row.get("error") is None and sidebar_clean(row.get("after")),
+                json.dumps({"why": row.get("why"), "error": row.get("error"),
+                            "after": row.get("after")})[:700]))
+        extension_row = entry.get("sidebar.extensionSidebarAction") or {}
+        checks.append(check(
+            results,
+            "an installed extension sidebar_action opens nothing",
+            extension_row.get("install") == "probe-sidebar@astra.test"
+            and sidebar_clean(extension_row.get("after")),
+            json.dumps(extension_row)[:700]))
+
+        ai_genai = entry.get("ai.genAIInit") or {}
+        checks.append(check(
+            results, "GenAI.init leaves GenAI uninitialised",
+            ai_genai.get("error") is None
+            and (ai_genai.get("after") or {}).get("initialized") is False,
+            json.dumps(ai_genai)[:700]))
+        ai_lp = entry.get("ai.linkPreviewInit") or {}
+        checks.append(check(
+            results, "LinkPreview.init adds no window state or custom element",
+            ai_lp.get("error") is None
+            and (ai_lp.get("after") or {}).get("windowState") is False
+            and (ai_lp.get("after") or {}).get("cardDefined") is False,
+            json.dumps(ai_lp)[:700]))
+        ai_preload = entry.get("ai.autoTabGroupingPreload") or {}
+        checks.append(check(
+            results, "auto-tab-grouping preload never reaches the model hub",
+            ai_preload.get("error") is None
+            and (ai_preload.get("after") or {}).get("preloadPromiseSet") is False,
+            json.dumps(ai_preload)[:700]))
+        refusal = "ML engines are not available in Astra."
+        ai_create = entry.get("ai.engineProcessCreateEngine") or {}
+        checks.append(check(
+            results, "createEngine refuses before an engine process",
+            ai_create.get("error") == refusal, json.dumps(ai_create)[:700]))
+        ai_parent = entry.get("ai.mlEngineParentGetEngine") or {}
+        checks.append(check(
+            results, "MLEngineParent.getEngine refuses before acquiring a model",
+            ai_parent.get("error") == refusal, json.dumps(ai_parent)[:700]))
+        ai_prefobs = entry.get("ai.translationsEnsurePrefObservers") or {}
+        prefobs_delta = (ai_prefobs.get("after") or {}).get("delta") or {}
+        checks.append(check(
+            results, "translations registers no pref observer",
+            ai_prefobs.get("error") is None
+            and prefobs_delta.get("intl:app-locales-changed") == 0
+            and prefobs_delta.get("translations:pref-changed") == 0
+            and (ai_prefobs.get("after") or {}).get("counts", {}).get(
+                "translations:pref-changed") == 0,
+            json.dumps(ai_prefobs)[:700]))
+        ai_actor = entry.get("ai.translationsActorCreated") or {}
+        checks.append(check(
+            results, "translations actorCreated does not touch actor state",
+            ai_actor.get("error") is None, json.dumps(ai_actor)[:700]))
+        ai_window = entry.get("ai.aiWindowInit") or {}
+        checks.append(check(
+            results, "AIWindow.init keeps the pref gate",
+            ai_window.get("error") is None
+            and (ai_window.get("after") or {}).get("windowState") is False,
+            json.dumps(ai_window)[:700]))
+
         failed = checks.count(False)
         print(f"\nnative surfaces live: {len(checks) - failed}/{len(checks)} passed", flush=True)
         return 0 if failed == 0 else 1

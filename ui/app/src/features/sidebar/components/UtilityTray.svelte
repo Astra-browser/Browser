@@ -14,7 +14,7 @@
     label: string;
     /** What is wrong with the page in front. The glyph then stays in view as
      *  a warning instead of waiting for the pointer. */
-    warning?: string | null;
+    warning?: string | null | undefined;
     /** Told whether the panel is showing. */
     children: Snippet<[boolean]>;
     onopen?: () => void;

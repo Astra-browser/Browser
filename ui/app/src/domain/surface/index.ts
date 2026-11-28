@@ -10,5 +10,6 @@ export {
   isBrowserPage,
   isToolKind,
   pageSurface,
+  surfaceView,
   toolSurface,
 } from "./surfaces";

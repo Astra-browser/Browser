@@ -607,7 +607,7 @@
         style={`--sheet: ${sheetHeight}px`}
         side="top"
         align="end"
-        customAnchor={trigger?.closest<HTMLElement>(".surface") ?? undefined}
+        customAnchor={trigger?.closest<HTMLElement>(".surface") ?? null}
         sideOffset={10}
         collisionPadding={12}
         aria-label={m.work_model_label()}

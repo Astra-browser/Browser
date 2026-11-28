@@ -56,7 +56,7 @@
     /** The run the person is looking at: the line speaks for it while nothing runs. */
     viewed?: string | undefined;
     /** The run's agent presences, as the canvas already projects them. */
-    agents?: readonly CanvasItem[];
+    agents?: readonly CanvasItem[] | undefined;
     /** What the person is typing while the agent runs. */
     draft?: string;
     /** The page card this run is held on, while a person is needed there. */
@@ -72,10 +72,10 @@
     problem?: string | null;
     ondismissproblem?: () => void;
     /** A document result can be written up as the person's note: an action, not a follow-up. */
-    writeup?: () => void;
+    writeup?: (() => void) | undefined;
     onfocusagent?: (id: string) => void;
     /** Pans to the waiting page card and focuses it. */
-    onwaitingpage?: (card: string) => void;
+    onwaitingpage?: ((card: string) => void) | undefined;
     /** Opens the change the run is proposing, so the person can read it whole. */
     onreview?: (step: string) => void;
     /** The draft was handed to the agent or queued; clear the composer. */
@@ -83,7 +83,7 @@
     /** The work's held pages, for the asks a sign-in wall puts. */
     human?: WorkHumanSession | null;
     /** Opens the page an ask is about, in the centre. */
-    onopenstep?: (step: string) => void;
+    onopenstep?: ((step: string) => void) | undefined;
   } = $props();
   const id = $props.id();
   const runtime = $derived(session.projection);

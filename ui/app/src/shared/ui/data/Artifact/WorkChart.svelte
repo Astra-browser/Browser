@@ -16,8 +16,8 @@
     chart: Extract<ArtifactContent, { kind: "chart" }>;
     /** The card: no basis, no legend, no values table. */
     compact?: boolean;
-    onevidence?: (reference: EvidenceReference) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   const spec = $derived.by(() => {
     const basis = basisText(chart.basis);

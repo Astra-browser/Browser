@@ -12,9 +12,9 @@
   }: {
     label: string;
     labelHidden?: boolean;
-    description?: string;
+    description?: string | undefined;
     checked?: boolean;
-    disabled?: boolean;
+    disabled?: boolean | undefined;
     kind?: "switch" | "checkbox";
     onchange?: (checked: boolean) => void;
   } = $props();

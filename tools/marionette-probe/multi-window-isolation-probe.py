@@ -71,6 +71,11 @@ def wait(read, timeout=30, step=0.2):
     return value
 
 WINDOWS = """return JSON.stringify((() => {
+  const hostOf = (w) => {
+    try { const h = Services.astraHosts?.get?.(w); if (h) return h; } catch {}
+    try { if (w.__astraHost) return w.__astraHost; } catch {}
+    try { return w.Services?.astraHost ?? null; } catch { return null; }
+  };
   const out = [];
   try {
     const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
@@ -79,9 +84,7 @@ WINDOWS = """return JSON.stringify((() => {
     while (e.hasMoreElements()) {
       const w = e.getNext();
       if (w.closed) continue;
-      let host = null;
       let isPrivate = false;
-      try { host = w.Services?.astraHost ?? null; } catch {}
       try {
         isPrivate = PrivateBrowsingUtils.isWindowPrivate(w) === true;
       } catch {
@@ -90,7 +93,7 @@ WINDOWS = """return JSON.stringify((() => {
       }
       out.push({
         private: isPrivate,
-        id: host?.__bindCurrentWindow?.(w) ?? null,
+        id: hostOf(w)?.__bindCurrentWindow?.(w) ?? null,
         booted: (w.document?.querySelector(".astra-frame")
           ?.getAttribute("data-app-booted") ?? null) === "true",
         mounted: w.document?.documentElement?.getAttribute("data-astra-native-mounted") === "true",
@@ -100,8 +103,49 @@ WINDOWS = """return JSON.stringify((() => {
   return out;
 })())"""
 
-TABS = """return Services.astraHost.Tabs.list({request_id:'iso', window_id: arguments[0]})
-  .then(r => JSON.stringify(r));"""
+# Reads one window's own Host API instance. `Services.astraHost` is the
+# process-wide slot and names the primary window, not necessarily this one.
+HOST_HELPERS = """
+const hostOf = (w) => {
+  try { const h = Services.astraHosts?.get?.(w); if (h) return h; } catch {}
+  try { if (w.__astraHost) return w.__astraHost; } catch {}
+  try { return w.Services?.astraHost ?? null; } catch { return null; }
+};
+const windowById = (id) => {
+  const e = Services.wm.getEnumerator("navigator:browser");
+  while (e.hasMoreElements()) {
+    const w = e.getNext();
+    if (!w.closed && (hostOf(w)?.__bindCurrentWindow?.(w) ?? "") === id) return w;
+  }
+  return null;
+};
+const timed = (label, make) => Promise.race([
+  Promise.resolve().then(make).then(
+    (v) => ({ label, ok: true, value: String(v).slice(0, 120) }),
+    (e) => ({ label, ok: false, value: "throw:" + String(e) })),
+  new Promise((r) => setTimeout(() => r({ label, ok: false, value: "timeout" }), 5000)),
+]);
+"""
+
+TABS = """return (async () => {
+  const w = windowById(arguments[0]);
+  const host = w ? hostOf(w) : null;
+  if (!host) return JSON.stringify({ tabs: [], selected_tab_id: "" });
+  return JSON.stringify(await host.Tabs.list({request_id:'iso', window_id: arguments[0]}));
+})();"""
+
+# Every Host API call the close defect froze. Each must settle inside 5 s.
+AFTER_CLOSE = """return (async () => {
+  const host = Services.astraHost;
+  if (!host) return JSON.stringify({ missing: true, results: [] });
+  const out = [];
+  out.push(await timed("Tabs.list", () => host.Tabs.list({ request_id: "iso-post" })));
+  out.push(await timed("Windows.list", () => host.Windows.list({ request_id: "iso-post" })));
+  out.push(await timed("Peek.list", () => host.Peek.list({ request_id: "iso-post" })));
+  out.push(await timed("SpaceHistory.status", () =>
+    host.SpaceHistory.status({ request_id: "iso-post", space_id: "space-1" })));
+  return JSON.stringify({ missing: false, results: out });
+})();"""
 
 APP_TEXT = """return JSON.stringify((() => {
   const app = document.querySelector("iframe[data-astra-app-frame]");
@@ -139,6 +183,7 @@ def main():
     try:
         session = Marionette(PORT)
         session.cmd("WebDriver:NewSession", {"capabilities": {}})
+        session.sock.settimeout(60)
         session.cmd("Marionette:SetContext", {"value": "chrome"})
         check("normal window booted", bool(wait(
             lambda: session.js(
@@ -148,6 +193,13 @@ def main():
         before = json.loads(session.js(WINDOWS))
         normal_id = before[0]["id"] if before else None
         check("normal window has an id", bool(normal_id), json.dumps(before))
+        if not normal_id:
+            return
+        normal_tabs_before = json.loads(session.js(HOST_HELPERS + TABS, [normal_id]))
+        before_rows = [
+            [t.get("astra_tab_id"), t.get("window_id"), t.get("url")]
+            for t in normal_tabs_before.get("tabs", [])
+        ]
 
         created = session.js(
             "return Services.astraHost.Windows.create({request_id:'iso-private', private:true})"
@@ -169,23 +221,49 @@ def main():
               f"normal={normal['id']} private={priv['id']}")
 
         session.js(
-            "return Services.astraHost.Tabs.create({request_id:'iso-tab',"
-            " window_id: arguments[0], url: arguments[1], background:false})"
-            ".then(r => JSON.stringify(r));",
+            HOST_HELPERS + """return (async () => {
+  const w = windowById(arguments[0]);
+  const host = w ? hostOf(w) : null;
+  if (!host) return JSON.stringify({ error: "no private host" });
+  return JSON.stringify(await host.Tabs.create({ request_id: "iso-tab",
+    window_id: arguments[0], url: arguments[1], background: false }));
+})();""",
             [priv["id"], URL],
         )
         time.sleep(3)
         session.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(1)
 
-        priv_tabs = json.loads(session.js(TABS, [priv["id"]]))
-        normal_tabs = json.loads(session.js(TABS, [normal["id"]]))
+        priv_tabs = json.loads(session.js(HOST_HELPERS + TABS, [priv["id"]]))
+        normal_tabs = json.loads(session.js(HOST_HELPERS + TABS, [normal["id"]]))
         priv_urls = [t.get("url") for t in priv_tabs.get("tabs", [])]
         normal_urls = [t.get("url") for t in normal_tabs.get("tabs", [])]
         check("private marker is in the private window", any(URL in (u or "") for u in priv_urls),
               json.dumps(priv_urls))
         check("private marker is not in the normal window", not any(URL in (u or "") for u in normal_urls),
               json.dumps(normal_urls))
+
+        after_rows = [
+            [t.get("astra_tab_id"), t.get("window_id"), t.get("url")]
+            for t in normal_tabs.get("tabs", [])
+        ]
+        check("opening a private window leaves Tabs.list(win-1) unchanged",
+              after_rows == before_rows, f"before={json.dumps(before_rows)} after={json.dumps(after_rows)}")
+
+        normal_ids = {t.get("astra_tab_id") for t in normal_tabs.get("tabs", [])}
+        private_ids = {t.get("astra_tab_id") for t in priv_tabs.get("tabs", [])}
+        check("the private window has fresh tab ids", bool(private_ids) and not (private_ids & normal_ids),
+              f"normal={sorted(normal_ids)} private={sorted(private_ids)}")
+
+        published = session.js(HOST_HELPERS + """return JSON.stringify((() => {
+  const wins = [];
+  const e = Services.wm.getEnumerator("navigator:browser");
+  while (e.hasMoreElements()) { const w = e.getNext(); if (!w.closed) wins.push(w); }
+  const normal = wins.find((w) => (hostOf(w)?.__bindCurrentWindow?.(w) ?? "") === arguments[0]);
+  return { primary: Services.astraHost === hostOf(normal) };
+})())""", [normal["id"]])
+        check("the process-wide Host API slot still names the normal window",
+              json.loads(published).get("primary") is True, published)
 
         # Read the normal window's own app frame, which is what a person sees.
         painted = session.js(
@@ -215,6 +293,55 @@ def main():
               json.dumps(after))
         check("the process stays alive after the private close", process.poll() is None,
               f"exit={process.poll()}")
+
+        closed_api = json.loads(session.js(HOST_HELPERS + AFTER_CLOSE))
+        check("the process-wide Host API is still reachable after the private close",
+              closed_api.get("missing") is False, json.dumps(closed_api))
+        for result in closed_api.get("results", []):
+            check(f"after the private close {result['label']} resolves under 5 s",
+                  result.get("ok") is True, json.dumps(result))
+
+        # Deferred rail check (#51/#52): after the private close the normal
+        # window still drives its page from a rail row, and the address field
+        # follows the selection.
+        made = json.loads(session.js(HOST_HELPERS + """return (async () => {
+  const w = windowById(arguments[0]);
+  const host = w ? hostOf(w) : null;
+  if (!host) return JSON.stringify({ error: "no normal host" });
+  return JSON.stringify(await host.Tabs.create({ request_id: "iso-rail",
+    window_id: arguments[0], url: arguments[1], background: true }));
+})();""", [normal["id"], URL + "?rail=1"]))
+        rail_id = made.get("astra_tab_id")
+        check("a normal tab can be created after the private close", bool(rail_id), json.dumps(made))
+
+        RAIL_STATE = """const w = windowById(arguments[0]);
+const d = w?.document.querySelector('iframe[data-astra-app-frame]')?.contentDocument;
+if (!d) return JSON.stringify({ error: "no app frame" });
+const field = d.querySelector('[data-astra-address]');
+const row = d.querySelector('[data-astra-tab-id="' + arguments[1] + '"]');
+return JSON.stringify({ address: field ? field.value : null, row: !!row });"""
+
+        def rail_state():
+            return json.loads(session.js(HOST_HELPERS + RAIL_STATE, [normal["id"], rail_id]))
+
+        appeared = wait(lambda: (lambda s: s if s.get("row") else None)(rail_state()), 10)
+        check("the normal rail shows the new row", bool(appeared), json.dumps(appeared or {}))
+        before_address = (appeared or {}).get("address")
+        clicked = session.js(HOST_HELPERS + """const w = windowById(arguments[0]);
+const d = w?.document.querySelector('iframe[data-astra-app-frame]')?.contentDocument;
+if (!d) return 'no app frame';
+const row = d.querySelector('[data-astra-tab-id="' + arguments[1] + '"]');
+if (!row) return 'no row';
+(row.querySelector('button.tab-open') || row).click();
+return 'clicked';""", [normal["id"], rail_id])
+        check("the normal rail row is clickable after the private close", clicked == "clicked", clicked)
+
+        want = URL.split("//", 1)[1].split("/", 1)[0]
+        after_address = wait(lambda: (lambda v: v if v and v != before_address else None)(
+            (rail_state() or {}).get("address")), 8)
+        check("clicking a normal rail row changes the address field",
+              bool(after_address) and after_address == want,
+              f"before={before_address!r} after={after_address!r} want={want!r}")
     finally:
         try:
             if session:

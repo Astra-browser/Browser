@@ -21,6 +21,53 @@ export { HOST_API_VERSION };
 
 export const DEFAULT_WINDOW_ID = "win-1";
 
+function chromeServices() {
+  try {
+    return globalThis.Services ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The `win-N` this window's Host API module is bound to. `resource://` modules
+ * are per chrome document, so a call that names no window belongs to the
+ * window the module runs in — never to `win-1`, which may be another window.
+ * `Windows.sys.mjs` owns the id record; this reads the binding, it never
+ * makes one (the shell binds its window before any Host call).
+ */
+function hostWindowId() {
+  const services = chromeServices();
+  if (!services) return "";
+  try {
+    const win = globalThis.document?.defaultView ?? null;
+    const id = win ? services.astraWindows?.ids?.get(win) : null;
+    return typeof id === "string" ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * One tab id space for the whole process. Each window has its own model, so a
+ * per-module counter handed `tab-2` to a second window while the first one
+ * still held it. The shared number is the identity; the tab itself stays in
+ * its window's model.
+ */
+function nextTabNumber() {
+  const services = chromeServices();
+  if (services) {
+    try {
+      const next = (Number(services.astraTabSeq) || 0) + 1;
+      services.astraTabSeq = next;
+      return next;
+    } catch {
+      // A frozen Services keeps this window on its own counter.
+    }
+  }
+  return ++_nextId;
+}
+
 // Close placement has no Firefox preference: `next`/`previous` are display
 // order, and `recent` is the tab last looked at. The recent stack is per
 // window and bounded, because it is a navigation affordance, not a history.
@@ -758,7 +805,7 @@ async function ensureTabInActiveSpace(request_id = "", window_id = "") {
   if (order.length > 0) {
     return false;
   }
-  await Tabs.create({ request_id, url: "about:blank", window_id: window_id || DEFAULT_WINDOW_ID });
+  await Tabs.create({ request_id, url: "about:blank", window_id: window_id || hostWindowId() || DEFAULT_WINDOW_ID });
   return true;
 }
 
@@ -923,15 +970,20 @@ export function emitItemsChanged() {
 export const Tabs = {
   // The app calls this on boot (and retries) to receive its first snapshot.
   // A window always has one tab, so an empty model gets a fresh New Tab.
-  async bootstrap({ request_id = "" } = {}) {
-    if (_order.length === 0) {
-      const astra_tab_id = `tab-${_nextId++}`;
+  async bootstrap({ request_id = "", window_id = "" } = {}) {
+    const window = window_id || hostWindowId() || DEFAULT_WINDOW_ID;
+    // A window always has one tab; another window's tabs are not this one's.
+    // Bootstrapping `win-2` must not create a row in `win-1` or find the
+    // normal window's New Tab and call it done.
+    const hasTab = _order.some((id) => _tabs.get(id)?.window_id === window);
+    if (!hasTab) {
+      const astra_tab_id = `tab-${nextTabNumber()}`;
       _tabs.set(astra_tab_id, {
         astra_tab_id,
         url: "",
         title: "",
         selected: true,
-        window_id: DEFAULT_WINDOW_ID,
+        window_id: window,
         space_id: _activeSpaceId,
         pinned: false,
         discarded: false,
@@ -944,14 +996,14 @@ export const Tabs = {
       // first page returns here instead of stopping at the first search.
       __pushHistory(astra_tab_id, "about:blank");
       _selectedId = astra_tab_id;
-      _selectedByWindow.set(DEFAULT_WINDOW_ID, astra_tab_id);
+      _selectedByWindow.set(window, astra_tab_id);
       touchMru(astra_tab_id);
     }
     emitItemsChanged();
     return ok(request_id, { bootstrapped: true, selected_tab_id: _selectedId });
   },
 
-  async create({ request_id = "", url = "about:blank", background = false, window_id = DEFAULT_WINDOW_ID, index = -1, dedupe = true } = {}) {
+  async create({ request_id = "", url = "about:blank", background = false, window_id = "", index = -1, dedupe = true } = {}) {
     if (typeof url !== "string" || url === "") {
       return err(request_id, "invalid_url", "url must be a non-empty string");
     }
@@ -962,6 +1014,7 @@ export const Tabs = {
       return err(request_id, "invalid_url", "the address is too long");
     }
     url = safeTabUrl(url);
+    window_id = window_id || hostWindowId() || DEFAULT_WINDOW_ID;
     const space_id = _activeSpaceId;
     // "Switch to an existing tab": opening a page that is already open in this
     // window and space selects that row instead of making a second copy. The
@@ -988,7 +1041,7 @@ export const Tabs = {
         });
       }
     }
-    const astra_tab_id = `tab-${_nextId++}`;
+    const astra_tab_id = `tab-${nextTabNumber()}`;
     _tabs.set(astra_tab_id, {
       astra_tab_id,
       url,
@@ -1481,11 +1534,12 @@ export const Tabs = {
    * answer is only an admission: the app reads "kept" from the favorites
    * projection, so a site never appears kept because a reply said so.
    */
-  async keepSite({ request_id = "", site = "", window_id = DEFAULT_WINDOW_ID } = {}) {
+  async keepSite({ request_id = "", site = "", window_id = "" } = {}) {
     const url = ONBOARDING_SITES[site];
     if (typeof url !== "string") {
       return err(request_id, "unknown_site", `unknown site ${site}`);
     }
+    window_id = window_id || hostWindowId() || DEFAULT_WINDOW_ID;
     const open = activeOrder()
       .map((id) => _tabs.get(id))
       .find((tab) => tab && tab.space_id === _activeSpaceId && tab.url === url);
@@ -1661,14 +1715,15 @@ export const Tabs = {
 export function __adoptNative({
   url = "about:blank",
   selected = false,
-  window_id = DEFAULT_WINDOW_ID,
+  window_id = "",
   space_id = _activeSpaceId,
   private: privateWindow = false,
   index = null,
   after = "",
   before = "",
 } = {}) {
-  const astra_tab_id = `tab-${_nextId++}`;
+  window_id = window_id || hostWindowId() || DEFAULT_WINDOW_ID;
+  const astra_tab_id = `tab-${nextTabNumber()}`;
   _tabs.set(astra_tab_id, {
     astra_tab_id,
     url: safeTabUrl(url),
@@ -1860,6 +1915,11 @@ export function __resetTabsForTests() {
   _order.length = 0;
   _history.clear();
   _nextId = 1;
+  try {
+    if (globalThis.Services) globalThis.Services.astraTabSeq = 0;
+  } catch {
+    // A frozen Services keeps the local counter as the only one.
+  }
   _selectedId = "";
   _selectedBySpace.clear();
   _selectedByWindow.clear();

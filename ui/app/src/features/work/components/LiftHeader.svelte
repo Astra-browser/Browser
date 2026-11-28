@@ -29,19 +29,19 @@
   }: {
     kind: string;
     /** Without one the header is a single line over a view that names itself. */
-    title?: string;
+    title?: string | undefined;
     /** One line: date · status, whatever the kind has. */
     meta?: string;
     /** Where it lives: drawn with the site's mark. */
     host?: string;
-    url?: string;
+    url?: string | undefined;
     /** The host reads as a quiet link to the thing's own page. */
-    onhost?: () => void;
-    icon?: IconSvgElement;
-    leading?: Snippet;
+    onhost?: (() => void) | undefined;
+    icon?: IconSvgElement | undefined;
+    leading?: Snippet | undefined;
     /** A request reads whole; every other title clamps to two lines. */
     whole?: boolean;
-    primary?: LiftAction;
+    primary?: LiftAction | undefined;
     actions?: Snippet;
   } = $props();
 </script>

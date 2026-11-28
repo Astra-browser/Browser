@@ -13,7 +13,7 @@
   }: {
     block: ProseBlock;
     sources: Readonly<Record<string, EvidenceReference>>;
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
   } = $props();
   const marked = (node: Node, type: string) => node.marks?.some((mark) => mark.type === type);
   const code = (node: Node) => (node.content ?? []).map((child) => child.text ?? "").join("");

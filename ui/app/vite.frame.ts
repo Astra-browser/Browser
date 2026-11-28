@@ -51,7 +51,7 @@ export function frameConfig(pages: readonly Page[]): UserConfig {
       strictPort: true,
     },
     // A later build adds to the first one's output instead of replacing it.
-    publicDir: later ? false : undefined,
+    ...(later ? { publicDir: false } : {}),
     build: {
       emptyOutDir: !later,
       target: "es2022",

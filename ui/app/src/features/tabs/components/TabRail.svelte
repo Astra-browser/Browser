@@ -40,7 +40,7 @@
     /** False when the column's head already carries the spaces switcher. */
     spaces?: boolean;
     /** Which row reads as the tab in front; null while a page tab is in front. */
-    activeId?: string | null;
+    activeId?: string | null | undefined;
   } = $props();
 
   let inFront = $derived(activeId === undefined ? tabs.activeId() : activeId);

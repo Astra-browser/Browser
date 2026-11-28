@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { WorkEnvironmentSnapshot } from "$shared/ipc/bindings";
 import { projection, snapshot } from "./environment-fixtures";
 import { environmentItems } from "../lib/project-environment";
 import { boardOf } from "../lib/board/adapter";
@@ -56,7 +57,7 @@ test("the request card carries the person's sentence and never a status line", (
 
 test("a subject takes its picture from a uses relation and the image is not a card", async () => {
   const { environmentItems, environmentLinks } = await import("../lib/project-environment");
-  const snapshot = {
+  const snapshot: WorkEnvironmentSnapshot = {
     version: 1,
     id: "env",
     profile: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -78,7 +79,7 @@ test("a subject takes its picture from a uses relation and the image is not a ca
       { id: "r1", from: "e-subject", to: "e-media", kind: "uses", origin: { kind: "user" } },
     ],
     view: { revision: "1", x: 0, y: 0, zoom_milli: 1000, placements: [] },
-  } as unknown as Parameters<typeof environmentItems>[0];
+  };
   const media = new Map([
     [
       "res-media",
@@ -105,10 +106,10 @@ test("a subject takes its picture from a uses relation and the image is not a ca
   expect(note.type).toBe("note");
   expect(note.image).toBeUndefined();
   // A media resource nothing admitted for a subject still stands on its own.
-  const loose = {
+  const loose: WorkEnvironmentSnapshot = {
     ...snapshot,
     relations: [],
-  } as unknown as Parameters<typeof environmentItems>[0];
+  };
   const picture = environmentItems(loose, [], [], new Map(), media).find(
     (item) => item.id === "e-media",
   )!;
@@ -168,7 +169,7 @@ test("catalogue rows enrich the hub a detail read created without becoming cards
       status: "succeeded",
       artifacts: ["detail"],
     },
-  ] as typeof execution.steps;
+  ] as NonNullable<typeof execution.steps>;
   const withHub = {
     ...snapshot,
     elements: [

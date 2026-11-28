@@ -1950,6 +1950,121 @@ recorded below; this list is what is still genuinely unwired.
   been exercised with one page; multi-pane and Work pane relayout remain
   unverified.
 
+### Upstream adoption backlog (D-61–D-63, 2026-11-24)
+
+Owner direction, after the Firefox 154–160 inventory: take only what upstream
+does better, keep Astra's surfaces identical, and prove it with probes that are
+not edited to fit. Vocabulary is in `GLOSSARY.md` (adopt / wrap / suppress /
+gap-fill). Every ticket names its probe and its revert path; a probe edit made to
+accommodate a change is a failed ticket, not a passing one.
+
+| # | Ticket | Scope | Exit | Blocked by |
+|---|---|---|---|---|
+| U-1 | **Inert suppression** (kyoiske/astra#15, GitHub 17) | Prove that CSS-hidden native surfaces are not initialised or observing: `#sidebar-container`, `#sidebar-box`, `#sidebar-launcher-splitter`, `#ai-window-box`, `#ai-window-splitter` (`overlay/astra/chrome/shell-chrome.css:15–26`). Record the idle baseline before and after with the plan's method. | **done 2026-11-24** — ASTRA-0022 removes the two sidebar startup category entries and D-65 makes the refusal structural: every native sidebar entry point returns before any work (no lazy path), `promiseInitialized` resolves so no caller hangs, `getUIState` returns null and `updateUIState` ignores. `gUIDensity`'s `#sidebar-container` observer never attaches, and `AIWindow.init`/`updateImmersiveView` return while `browser.smartwindow.enabled` is false, with the engine AI entry points refusing structurally. `native-surfaces-probe.py` startup and entry-point rows are the gate: no init, no observer-service identity, no `sidebar-main` upgrade, no density observer, no AI browser/root attributes. The D-65 amendment is patch-only and did not itself run the probe; the live run belongs to #27. Idle 463.3 → 466.15 MB private WS (median of 3 fresh sessions per side, BuildID `20261125133840`, before side the same binary with the pre-amendment JS restored; ranges 13.1/28.95 MB, so no effect is attributable; an earlier rebuilt bracket measured 468.0 → 484.6 MB, BuildIDs `20261124165736` → `20261124170452`), baseline and definitions in `docs/astra/IDLE-BASELINE-U1.md` | — |
+| U-2 | **Sidebar persistence, Astra-owned** (D-65, supersedes D-62; kyoiske/astra#16 rewritten 2026-11-27) | Persist Astra's own sidebar shape and mode across restart against Astra's model, falling back to the default. No adapter onto upstream `SidebarController` state and no registration; the native sidebar never initialises. Native sidebar session restore, extension `sidebar_action` and the GenAI/sync sidebar are permanently refused (D-64/D-65). No panel, launcher, splitter, panel switcher or visual change. | New restart-persistence probe passes; **every existing sidebar probe and component suite passes unchanged** (put-away/card head and address-bar ownership, modes, private bar, resize, utility tray, site shield, multi-window isolation) | U-1 |
+| U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
+| U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | No duplicate Places writer; U-3 evidence quoted in the ticket | U-3 |
+| U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
+| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
+| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
+| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
+| U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
+
+Amended 2026-11-24: this table is priority order, not a dependency graph. Only
+U-2 ← U-1 and U-4 ← U-3 gate; every other row can start immediately, and the
+spec (`kyoiske/astra#14`) is authoritative over the "Blocked by" column here.
+The tickets are filed as `kyoiske/astra#15`–`#23`.
+
+**Out of scope by decision (D-61), do not reopen without a new `D-nn`:**
+
+- `Search.sys.mjs` — the fixed https-only engine table is a privacy stance, not
+  a duplicate of `SearchService`.
+- `Peek.sys.mjs` — Astra's preview cards stay; the native hover preview cannot
+  render with the toolbox suppressed.
+- `Profiles.sys.mjs` — a Gecko profile directory needs a restart; Astra's
+  profile switches in-window. Gap-fill, not a duplicate.
+- Native tab notes — per-URL notes are a different concept from Astra Notes
+  (profile Markdown store); enabling them would create a second notes surface.
+- HTTP-auth, certificate and repicker prompts — stay on the native path.
+
+### U-1 evidence: native sidebar and AI surfaces are inert (2026-11-24)
+
+ASTRA-0022 (`patches/ASTRA-0022-astra-inert-native-surfaces.patch`) is the whole
+change. **Pref, not code:** the AI side already has `browser.smartwindow.enabled`
+(default false), so no new pref is introduced; the code guard only stops the
+unconditional `browser-window-delayed-startup` / location-change calls from
+running before that gate. **Code, because no pref exists:** the native sidebar
+has no disable pref (`sidebar.revamp` switches variants, it does not stop
+`SidebarController.init`), so its two startup category entries are removed and
+every public entry point is refused before it touches state, DOM or observers:
+`init`, `show`, `showInitially`, `toggle`, `handleToolbarButtonClick`,
+`startDelayedLoad`, `toggleRevampSidebar`, `updateToolbarButton` and
+`updateUIState` return first, `getUIState` returns null, `uninit` is inert and
+`promiseInitialized` resolves at module load so extension menu registration and
+other awaiters never hang. There is no lazy-init path: D-64's first cut
+initialised the controller on first real native use, and D-65 closes that path.
+Nothing can make the native sidebar appear — no panel, launcher, splitter,
+switcher, extension `sidebar_action`, GenAI chat sidebar or sync panel. No Astra
+surface calls those entry points, so no reachable Firefox interface answers —
+D-61's **suppress**, with the capability kept in the engine. Session
+restore cannot revive it: `updateUIState` is ignored and `getUIState` records
+nothing. `gUIDensity` never attaches its `#sidebar-container`
+MutationObserver.
+
+The engine AI entry points refuse structurally too: `GenAI.init`,
+`LinkPreview.init`, `AutoTabGroupingSuggestions.preloadModels`,
+`EngineProcess.createEngine`, `MLEngineParent.getEngine` and
+`TranslationsParent.actorCreated` / `onLocationChange` / `ensurePrefObservers`
+return or throw before registering menus, listeners, pref observers, Glean,
+model fetches or stores. `AIWindow` keeps its existing
+`browser.smartwindow.enabled` gate rather than a second suppression.
+
+Live proof: `tools/marionette-probe/native-surfaces-probe.py` against
+`D:\astra-build\obj-160-windows\dist\bin\firefox.exe` (160.0.1). The probe
+carries 68 checks: the 48 rows of the first run, the 10 sidebar and 8 AI
+entry-point checks added with D-65, and the 2 split-contract rows added with
+#27. The live run on the amended build passed **68/68** (#27). The startup
+rows are the gate: sidebar not initialised / no observer (`fullscreen`,
+`locales`, `tabstrip`, `aiWindowState`, `windowRestored`, `density`,
+observer-service identity), and AI not initialised / no observer (`tabstrip`,
+`region`, no `#ai-window-browser`, no `hide-ai-sidebar` / `aiwindow-*`
+attributes, no widget/menu state, no `chatStore` lazy definition). The
+entry-point checks call every suppressed function and fail if anything
+initialises, gains state, defines `sidebar-main`, registers an observer, stores
+UI state or becomes visible — including a real temporary extension with
+`sidebar_action` and `open_at_install`. Places, pref and Nimbus registrations
+are not enumerable from outside the module; the guard is the first statement in
+`AIWindow.init`, so the post-guard canaries are the observable proof that none
+ran. The six rows that failed before #27 (divider ratio, leave, replace,
+drag-to-edge, arrangement save/list) were a stale probe premise, fixed by
+reselecting a surviving pane after a detach; no assertion was weakened or
+reordered.
+
+Idle: `docs/astra/IDLE-BASELINE-U1.md`, method `tools/perf/idle-baseline.ps1`.
+Bracket 2 (ASTRA-0022 as amended, 2026-11-25, BuildID `20261125133840`): before
+463.3 MB, after 466.15 MB private WS (median of three fresh-profile sessions
+per side; before side is the same binary with the pre-amendment JS restored),
+working set 913.4 → 916.7 MB and commit 608.0 → 610.15 MB reported separately;
+delta +2.85 MB with ranges 13.1 and 28.95 MB, so **no memory claim**. Bracket 1
+(rebuilt either side, BuildIDs `20261124165736` → `20261124170452`) measured
+468.0 → 484.6 MB private WS, 919.3 → 935.3 MB working set and 610.3 → 626.65 MB
+commit, ranges 37.0/77.9 MB, also recorded as noise. What the ticket proves is
+that the surfaces no longer initialise or observe; it makes no idle-memory
+claim.
+
+Refused: the native sidebar is permanently suppressed (D-65); #16 is rewritten
+to persist Astra's own shape/mode, not upstream registration or restore. This
+change removes its startup restore. Upstream sidebar mochitests and extension
+menu registration that wait for `SidebarController.promiseInitialized` without
+calling `init()` no longer hang — the promise resolves at load — but none of
+those tests asserts the native surface, and Astra's own probes do not use that
+path. Extension `sidebar_action`, native session restore and the GenAI/sync
+sidebar are permanently refused (D-64/D-65); a future extension-sidebar need is
+a new decision, not a dormant path. Flipping
+`browser.smartwindow.enabled` from false to true at runtime does not re-run
+`AIWindow.init` until the next window or restart; the pref is not reachable from
+an Astra surface (D-54).
+
 ### Wire record: Back/Forward history menu (2026-11-10)
 
 - `tabs_history` â†’ `TabHistory.list` and `tabs_history_go` â†’

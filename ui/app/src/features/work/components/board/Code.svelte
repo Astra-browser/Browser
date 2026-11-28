@@ -9,7 +9,7 @@
     block,
     actions,
     open = false,
-  }: { block: Code; actions?: BoardActions; open?: boolean } = $props();
+  }: { block: Code; actions?: BoardActions | undefined; open?: boolean } = $props();
   const count = $derived(codeLines(block.text).length);
   const more = $derived(count > CODE_LINES || (block.notes.length > 0 && !open));
 </script>

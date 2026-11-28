@@ -17,7 +17,7 @@
   }: {
     block: GalleryBlock;
     sources: Readonly<Record<string, EvidenceReference>>;
-    actions?: BoardActions;
+    actions?: BoardActions | undefined;
     /** The room the cards share. */
     width: number;
     open?: boolean;

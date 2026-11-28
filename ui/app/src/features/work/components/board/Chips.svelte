@@ -8,7 +8,7 @@
   }: {
     keys: readonly string[];
     sources: Readonly<Record<string, EvidenceReference>>;
-    onopen?: (reference: EvidenceReference) => void;
+    onopen?: ((reference: EvidenceReference) => void) | undefined;
   } = $props();
   const references = $derived(keys.flatMap((key) => (sources[key] ? [sources[key]] : [])));
 </script>

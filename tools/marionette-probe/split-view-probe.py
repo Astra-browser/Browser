@@ -213,6 +213,76 @@ try {
   out.checks.fullRow = !!full && full.disabled === true;
   await closeMenu();
 
+  // 4b. Detaching from a THREE-pane split (not the two-pane case above) must
+  //     leave the detached tab painting the stage and the parked pair keeping
+  //     real shares. The old probe only detached from a pair, where the split
+  //     ends cleanly, so it could not see this.
+  const three = gBrowser.selectedTab.splitview;
+  const threeFront = gBrowser.selectedTab.getAttribute("astra-tab-id");
+  const threeMembers = three.tabs.map((tab) => tab.getAttribute("astra-tab-id"));
+  const stageEl = document.getElementById("tabbrowser-tabbox");
+  const stageRect = stageEl.getBoundingClientRect();
+  const threeCard = [...app.querySelectorAll(".split-group")].find((entry) =>
+    entry.querySelector(`[data-astra-tab-id="${CSS.escape(threeFront)}"]`));
+  const threeDetach = threeCard?.querySelector(".tab-detach");
+  threeDetach?.click();
+  await waitFor(() => !tabOfId(threeFront).splitview, "three-pane detach");
+  // Let the engine finish tearing down the old wrapper and re-laying the pair.
+  await sleep(900);
+  const frontTab = tabOfId(threeFront);
+  const frontPanel = document.getElementById(frontTab.linkedPanel);
+  const frontRect = frontPanel.getBoundingClientRect();
+  const topPanelAt = (x, y) => {
+    // Astra's own chrome (the app frame, menus) can sit above the native deck;
+    // what this row decides is which *pane* the stage paints. The first panel
+    // in the stack must be the front tab's, never a parked split's.
+    for (const node of document.elementsFromPoint(x, y)) {
+      const panel = node.closest?.("#tabbrowser-tabpanels > *") ?? node;
+      if (panel && panel.id && panel.id.startsWith("tabpanel-")) return panel;
+    }
+    return null;
+  };
+  const hits = [
+    [stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2],
+    [stageRect.left + stageRect.width * 0.25, stageRect.top + stageRect.height / 2],
+    [stageRect.left + stageRect.width * 0.75, stageRect.top + stageRect.height / 2],
+  ].map(([x, y]) => topPanelAt(x, y));
+  const frontOk =
+    gBrowser.selectedTab === frontTab &&
+    frontRect.width > stageRect.width * 0.9 &&
+    frontRect.height > 0 &&
+    hits.every((hit) => hit && (frontPanel === hit || frontPanel.contains(hit)));
+  out.checks.leaveThreePanesFront = frontOk;
+  // The pair this detach left behind: the two panes that shared the split with
+  // the detached tab. Other 2-pane splits parked earlier in the run are not
+  // the subject here, and their panels are dormant.
+  const threeRemaining = threeMembers.filter((id) => id !== threeFront);
+  const parkedPair = [...gBrowser.splitViews].find((view) => {
+    const members = view.tabs.map((tab) => tab.getAttribute("astra-tab-id"));
+    return members.length === 2 && threeRemaining.every((id) => members.includes(id));
+  });
+  const shares = parkedPair
+    ? parkedPair.tabs.map((tab) => document.getElementById(tab.linkedPanel).getBoundingClientRect().width)
+    : [];
+  out.checks.leaveThreePanesShares =
+    shares.length === 2 &&
+    shares.every((width) => width > 200) &&
+    // The engine's panes carry a small outer margin that is not part of a
+    // pane's width, so two panes that fill the stage sum to a little less
+    // than it.
+    Math.abs(shares.reduce((sum, width) => sum + width, 0) - stageRect.width) < 12;
+  out.checks.leaveThreePanesFrontDetail = {
+    frontWidth: Math.round(frontRect.width), stageWidth: Math.round(stageRect.width),
+    frontHeight: Math.round(frontRect.height),
+    isSelected: gBrowser.selectedTab === frontTab,
+    hitsAreFront: hits.every((hit) => hit && (frontPanel === hit || frontPanel.contains(hit))),
+    shares: shares.map((width) => Math.round(width)),
+    frontPanel: frontPanel.id,
+    selected: gBrowser.selectedTab.getAttribute("astra-tab-id"),
+    front: threeFront,
+    hits: hits.map((hit) => (hit ? hit.id : "none")),
+  };
+
   // 5. Dragging a tab onto another tab opens a split, and the setting turns
   //    the gesture off again.
   async function dragTabOnto(sourceId, targetId) {
@@ -436,6 +506,8 @@ def main():
         "threePanes": True,
         "twoHandles": True,
         "fullRow": True,
+        "leaveThreePanesFront": True,
+        "leaveThreePanesShares": True,
         "dragDefault": True,
         "dragGesture": True,
         "dragOff": True,

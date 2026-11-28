@@ -23,10 +23,10 @@
       yes: string;
       no: string;
     };
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
     /** Card mode: three subjects by three criteria, no sources, then "+n". */
     card?: boolean;
-    more?: (count: number) => string;
+    more?: ((count: number) => string) | undefined;
   } = $props();
   const CARD = 3;
   const shownSubjects = $derived(card ? subjects.slice(0, CARD) : subjects);

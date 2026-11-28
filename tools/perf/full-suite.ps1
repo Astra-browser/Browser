@@ -10,8 +10,8 @@
   variables under test are the platform's own `engine/obj-astra-windows` build.
 
   Results go to out/full-suite-<UTC stamp>/ (contract-*.log, probe-*.json,
-  probe-*.err, summary.txt, results.json). Set ASTRA_SUITE_OUT to choose
-  another directory.
+  probe-*.err, probe-*.rc, evidence/<probe>/, profiles/<probe>/, summary.txt,
+  results.json). Set ASTRA_SUITE_OUT to choose another directory.
 
   Build is a separate step (forge build --os windows --faster); pass -Build to
   run the UI bundles and the engine build from here.
@@ -41,6 +41,168 @@ $ErrorActionPreference = "Continue"
 if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
     $PSNativeCommandUseErrorActionPreference = $false
 }
+
+# --- probe plumbing ---------------------------------------------------------
+# Windows PowerShell 5.1 leaves Start-Process -PassThru .ExitCode $null after
+# WaitForExit(), so every probe used to land in FAIL (rc=) and exit 2 could
+# never become SKIP (#37). Each probe therefore runs through a generated .cmd
+# that writes %ERRORLEVEL% to a file; the runner never reads .ExitCode.
+
+function Get-AstraProbeRegistry {
+    [ordered]@{
+        "shell_app_chrome"       = @{ path = "tests/contract/shell_app_chrome.py"; args = "none" }
+        "stage"                  = @{ path = "tools/perf/stress/gbrowser_stage_probe.py"; args = "none" }
+        "tabs"                   = @{ path = "tools/perf/stress/gbrowser_tabs_probe.py"; args = "none" }
+        "p43"                    = @{ path = "tools/perf/stress/gbrowser_p43_probe.py"; args = "none" }
+        "multiwindow"            = @{ path = "tools/perf/stress/gbrowser_multiwindow_probe.py"; args = "none" }
+        "multi_window_isolation" = @{ path = "tools/marionette-probe/multi-window-isolation-probe.py"; args = "outdir" }
+        "downloads_lifecycle"    = @{ path = "tools/marionette-probe/downloads-lifecycle-probe.py"; args = "outdir" }
+        "downloads_history"      = @{ path = "tools/marionette-probe/downloads-history-probe.py"; args = "outdir" }
+        "gallery"                = @{ path = "tools/marionette-probe/gallery-probe.py"; args = "outdir" }
+        "tab_order"              = @{ path = "tools/marionette-probe/tab-order-probe.py"; args = "outdir" }
+        "tabs_churn"             = @{ path = "tools/marionette-probe/tabs-churn-probe.py"; args = "outdir" }
+        "split_view"             = @{ path = "tools/marionette-probe/split-view-probe.py"; args = "dirs" }
+        "sessionstore"           = @{ path = "tools/perf/stress/sessionstore_probe.py"; args = "none" }
+        "containers_space"       = @{ path = "tools/perf/stress/containers_space_probe.py"; args = "none" }
+        "containers_private"     = @{ path = "tools/perf/stress/containers_private_move_probe.py"; args = "none" }
+        "native_nav"             = @{ path = "tools/perf/stress/native_nav_probe.py"; args = "none" }
+        "native_windows"         = @{ path = "tools/perf/stress/native_windows_probe.py"; args = "none" }
+        "permissions_store"      = @{ path = "tools/perf/stress/permissions_store_probe.py"; args = "none" }
+        "permission_prompt"      = @{ path = "tools/perf/stress/permission_prompt_probe.py"; args = "none" }
+        "webrtc"                 = @{ path = "tools/perf/stress/webrtc_permission_probe.py"; args = "none" }
+        "metadata_restore"       = @{ path = "tools/perf/stress/metadata_restore_probe.py"; args = "none" }
+        "metadata_owner"         = @{ path = "tools/perf/stress/metadata_owner_probe.py"; args = "none" }
+        "page_source"            = @{ path = "tools/perf/stress/page_source_probe.py"; args = "none" }
+        "certificate"            = @{ path = "tools/perf/stress/certificate_probe.py"; args = "none" }
+        "http_auth"              = @{ path = "tools/perf/stress/http_auth_probe.py"; args = "none" }
+        "media"                  = @{ path = "tools/perf/stress/media_player_probe.py"; args = "none" }
+        "now_playing"            = @{ path = "tools/marionette-probe/now-playing-probe.py"; args = "none" }
+        "media_card"             = @{ path = "tools/marionette-probe/media-card-probe.py"; args = "none" }
+        "pip_player"             = @{ path = "tools/marionette-probe/pip-player-probe.py"; args = "none" }
+        "webext"                 = @{ path = "tools/perf/stress/webext_probe.py"; args = "none" }
+        "webext_prompt"          = @{ path = "tools/perf/stress/webext_prompt_probe.py"; args = "none" }
+        "webext_ui"              = @{ path = "tools/perf/stress/webext_ui_probe.py"; args = "none" }
+        "passkeys"               = @{ path = "tools/marionette-probe/passkeys-probe.py"; args = "outdir" }
+        "devtools"               = @{ path = "tools/perf/stress/devtools_probe.py"; args = "none" }
+        "first_load"             = @{ path = "tools/perf/stress/first_load_probe.py"; args = "none" }
+        "settings_native"        = @{ path = "tools/marionette-probe/settings-native-probe.py"; args = "outdir" }
+        "settings_restart"       = @{ path = "tools/marionette-probe/settings-restart-probe.py"; args = "outdir" }
+        "settings_audit"         = @{ path = "tools/marionette-probe/settings-audit-probe.py"; args = "outdir" }
+        "settings_parity"        = @{ path = "tools/marionette-probe/settings-parity-probe.py"; args = "outdir" }
+        "blocker"                = @{ path = "tools/marionette-probe/blocker-probe.py"; args = "none" }
+        "blocker_lifecycle"      = @{ path = "tools/marionette-probe/blocker-refresh-probe.py"; args = "none" }
+        "superadblock"           = @{ path = "tools/marionette-probe/superadblock-probe.py"; args = "none" }
+        "adblocktester"          = @{ path = "tools/marionette-probe/adblocktester-probe.py"; args = "none" }
+        "shields"                = @{ path = "tools/marionette-probe/shields-probe.py"; args = "none" }
+        "fingerprint"            = @{ path = "tools/marionette-probe/fingerprint-probe.py"; args = "none" }
+        "material_zoom_home"     = @{ path = "tools/marionette-probe/material-zoom-home-probe.py"; args = "outdir" }
+        "profiles_switch"        = @{ path = "tools/marionette-probe/profiles-switch-probe.py"; args = "outdir" }
+        "search_theme"           = @{ path = "tools/marionette-probe/search-theme-probe.py"; args = "outdir" }
+        "native_surfaces"        = @{ path = "tools/marionette-probe/native-surfaces-probe.py"; args = "dirs" }
+        "owner_report"           = @{ path = "tools/marionette-probe/owner-report-probe.py"; args = "outdir" }
+        "sidebar_shield"         = @{ path = "tools/marionette-probe/sidebar-shield-probe.py"; args = "outdir" }
+        "sidebar_card_head"      = @{ path = "tools/marionette-probe/sidebar-card-head-probe.py"; args = "none" }
+        "surface_park"           = @{ path = "tools/marionette-probe/surface-park-probe.py"; args = "none" }
+        "surface_registry"       = @{ path = "tools/marionette-probe/surface-registry-probe.py"; args = "none" }
+        "notes"                  = @{ path = "tools/marionette-probe/notes-probe.py"; args = "dirs" }
+        "theme"                  = @{ path = "tools/marionette-probe/theme-probe.py"; args = "outdir" }
+        "version"                = @{ path = "tools/marionette-probe/version-probe.py"; args = "none" }
+        "work_off"               = @{ path = "tools/marionette-probe/work-off-probe.py"; args = "dirs" }
+        "tab_switch_seam"        = @{ path = "tools/marionette-probe/tab-switch-seam-probe.py"; args = "dirs" }
+        "tab_reassert"           = @{ path = "tools/marionette-probe/tab-reassert-probe.py"; args = "outdir" }
+        "popup_window"           = @{ path = "tools/marionette-probe/popup-window-probe.py"; args = "outdir" }
+        "sidebar_strip"          = @{ path = "tools/marionette-probe/sidebar-strip-probe.py"; args = "outdir" }
+        "fullscreen"             = @{ path = "tools/marionette-probe/fullscreen-probe.py"; args = "none" }
+        "chrome_ext"             = @{ path = "tools/perf/stress/chrome_ext_probe.py"; args = "outdir" }
+        "real_extensions"        = @{ path = "tools/perf/stress/real_extensions_probe.py"; args = "outdir" }
+        "extension_bench"        = @{ path = "tools/perf/stress/extension_bench.py"; args = "outdir" }
+        "corpus"                 = @{ path = "tools/perf/stress/extension_corpus_probe.py"; args = "outdir" }
+    }
+}
+
+function Get-AstraProbeArguments {
+    param(
+        [Parameter(Mandatory)][string]$Mode,
+        [Parameter(Mandatory)][string]$ProfileDir,
+        [Parameter(Mandatory)][string]$EvidenceDir
+    )
+    switch ($Mode) {
+        "dirs" { return @($ProfileDir, $EvidenceDir) }
+        "outdir" { return @($EvidenceDir) }
+        "none" { return @() }
+        default { throw "full-suite: probe argument mode '$Mode' is not dirs, outdir or none" }
+    }
+}
+
+function Get-AstraProbeInvocation {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Mode,
+        [Parameter(Mandatory)][string]$ProfileDir,
+        [Parameter(Mandatory)][string]$EvidenceDir
+    )
+    # Python needs the script first; the modes only add its positional dirs.
+    return @($Path) + @(Get-AstraProbeArguments -Mode $Mode -ProfileDir $ProfileDir -EvidenceDir $EvidenceDir)
+}
+
+function Get-AstraProbeOutcome {
+    param(
+        [AllowNull()][object]$ExitCode,
+        [bool]$TimedOut = $false
+    )
+    if ($TimedOut) { return "TIMEOUT" }
+    if ($null -eq $ExitCode) { return "NOEXIT" }
+    switch ([int]$ExitCode) {
+        0 { return "PASS" }
+        2 { return "SKIP" }
+        default { return "FAIL" }
+    }
+}
+
+function Invoke-AstraProbeProcess {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [Parameter(Mandatory)][string]$StdOutPath,
+        [Parameter(Mandatory)][string]$StdErrPath,
+        [Parameter(Mandatory)][string]$RcPath,
+        [Parameter(Mandatory)][string]$ScratchDir,
+        [Parameter(Mandatory)][int]$TimeoutSeconds
+    )
+    $token = [guid]::NewGuid().ToString("N")
+    $wrapper = Join-Path $ScratchDir "probe-$token.cmd"
+    $command = '"' + $FilePath + '"'
+    foreach ($argument in $ArgumentList) { $command += ' "' + $argument + '"' }
+    $command += ' > "' + $StdOutPath + '" 2> "' + $StdErrPath + '"'
+    $rcLine = '> "' + $RcPath + '" echo %ERRORLEVEL%'
+    $body = New-Object System.Collections.Generic.List[string]
+    $body.Add("@echo off")
+    $body.Add($command)
+    $body.Add($rcLine)
+    [System.IO.File]::WriteAllLines($wrapper, $body, (New-Object System.Text.ASCIIEncoding))
+
+    $proc = Start-Process -FilePath $env:ComSpec `
+        -ArgumentList @('/d', '/c', ('"' + $wrapper + '"')) `
+        -NoNewWindow -PassThru
+    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+        & taskkill.exe /PID $proc.Id /T /F *> $null
+        $null = $proc.WaitForExit(10000)
+        return [pscustomobject]@{ TimedOut = $true; ExitCode = $null }
+    }
+
+    $exitCode = $null
+    if (Test-Path -LiteralPath $RcPath) {
+        $text = Get-Content -LiteralPath $RcPath -Raw -ErrorAction SilentlyContinue
+        if ($null -ne $text) {
+            $parsed = 0
+            if ([int]::TryParse($text.Trim(), [ref]$parsed)) { $exitCode = $parsed }
+        }
+    }
+    return [pscustomobject]@{ TimedOut = $false; ExitCode = $exitCode }
+}
+
+# full-suite-selftest.ps1 dot-sources this file for the functions above.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 # --- arguments (accept PowerShell and `--kebab-case` spellings) --------------
 $SkipBuild = $false
@@ -281,77 +443,12 @@ if ($SkipLive) {
     # Stale expectations (search engine, .sidebar-edge, 240 px geometry,
     # ffmpeg fixtures) are in out/audit/findings/probes.md; register one again
     # only after it is repaired.
-    $Probes = [ordered]@{
-        "shell_app_chrome"      = "tests/contract/shell_app_chrome.py"
-        "stage"                 = "tools/perf/stress/gbrowser_stage_probe.py"
-        "tabs"                  = "tools/perf/stress/gbrowser_tabs_probe.py"
-        "p43"                   = "tools/perf/stress/gbrowser_p43_probe.py"
-        "multiwindow"           = "tools/perf/stress/gbrowser_multiwindow_probe.py"
-        "multi_window_isolation" = "tools/marionette-probe/multi-window-isolation-probe.py"
-        "downloads_lifecycle"   = "tools/marionette-probe/downloads-lifecycle-probe.py"
-        "downloads_history"     = "tools/marionette-probe/downloads-history-probe.py"
-        "gallery"               = "tools/marionette-probe/gallery-probe.py"
-        "tab_order"             = "tools/marionette-probe/tab-order-probe.py"
-        "tabs_churn"            = "tools/marionette-probe/tabs-churn-probe.py"
-        "split_view"            = "tools/marionette-probe/split-view-probe.py"
-        "sessionstore"          = "tools/perf/stress/sessionstore_probe.py"
-        "containers_space"      = "tools/perf/stress/containers_space_probe.py"
-        "containers_private"    = "tools/perf/stress/containers_private_move_probe.py"
-        "native_nav"            = "tools/perf/stress/native_nav_probe.py"
-        "native_windows"        = "tools/perf/stress/native_windows_probe.py"
-        "permissions_store"     = "tools/perf/stress/permissions_store_probe.py"
-        "permission_prompt"     = "tools/perf/stress/permission_prompt_probe.py"
-        "webrtc"                = "tools/perf/stress/webrtc_permission_probe.py"
-        "metadata_restore"      = "tools/perf/stress/metadata_restore_probe.py"
-        "metadata_owner"        = "tools/perf/stress/metadata_owner_probe.py"
-        "page_source"           = "tools/perf/stress/page_source_probe.py"
-        "certificate"           = "tools/perf/stress/certificate_probe.py"
-        "http_auth"             = "tools/perf/stress/http_auth_probe.py"
-        "media"                 = "tools/perf/stress/media_player_probe.py"
-        "now_playing"           = "tools/marionette-probe/now-playing-probe.py"
-        "media_card"            = "tools/marionette-probe/media-card-probe.py"
-        "pip_player"            = "tools/marionette-probe/pip-player-probe.py"
-        "webext"                = "tools/perf/stress/webext_probe.py"
-        "webext_prompt"         = "tools/perf/stress/webext_prompt_probe.py"
-        "webext_ui"             = "tools/perf/stress/webext_ui_probe.py"
-        "passkeys"              = "tools/marionette-probe/passkeys-probe.py"
-        "devtools"              = "tools/perf/stress/devtools_probe.py"
-        "first_load"            = "tools/perf/stress/first_load_probe.py"
-        "settings_native"       = "tools/marionette-probe/settings-native-probe.py"
-        "settings_restart"      = "tools/marionette-probe/settings-restart-probe.py"
-        "settings_audit"        = "tools/marionette-probe/settings-audit-probe.py"
-        "settings_parity"       = "tools/marionette-probe/settings-parity-probe.py"
-        "blocker"               = "tools/marionette-probe/blocker-probe.py"
-        "blocker_lifecycle"     = "tools/marionette-probe/blocker-refresh-probe.py"
-        "superadblock"          = "tools/marionette-probe/superadblock-probe.py"
-        "adblocktester"         = "tools/marionette-probe/adblocktester-probe.py"
-        "shields"               = "tools/marionette-probe/shields-probe.py"
-        "fingerprint"           = "tools/marionette-probe/fingerprint-probe.py"
-        "material_zoom_home"    = "tools/marionette-probe/material-zoom-home-probe.py"
-        "profiles_switch"       = "tools/marionette-probe/profiles-switch-probe.py"
-        "search_theme"          = "tools/marionette-probe/search-theme-probe.py"
-        "native_surfaces"       = "tools/marionette-probe/native-surfaces-probe.py"
-        "owner_report"          = "tools/marionette-probe/owner-report-probe.py"
-        "sidebar_shield"        = "tools/marionette-probe/sidebar-shield-probe.py"
-        "sidebar_card_head"     = "tools/marionette-probe/sidebar-card-head-probe.py"
-        "surface_park"          = "tools/marionette-probe/surface-park-probe.py"
-        "surface_registry"      = "tools/marionette-probe/surface-registry-probe.py"
-        "notes"                 = "tools/marionette-probe/notes-probe.py"
-        "theme"                 = "tools/marionette-probe/theme-probe.py"
-        "version"               = "tools/marionette-probe/version-probe.py"
-        "work_off"              = "tools/marionette-probe/work-off-probe.py"
-        "tab_switch_seam"       = "tools/marionette-probe/tab-switch-seam-probe.py"
-  "tab_reassert"          = "tools/marionette-probe/tab-reassert-probe.py"
-        "popup_window"          = "tools/marionette-probe/popup-window-probe.py"
-        "sidebar_strip"         = "tools/marionette-probe/sidebar-strip-probe.py"
-        "fullscreen"            = "tools/marionette-probe/fullscreen-probe.py"
-        "chrome_ext"            = "tools/perf/stress/chrome_ext_probe.py"
-        "real_extensions"       = "tools/perf/stress/real_extensions_probe.py"
-        "extension_bench"       = "tools/perf/stress/extension_bench.py"
-        "corpus"                = "tools/perf/stress/extension_corpus_probe.py"
-    }
+    $Probes = Get-AstraProbeRegistry
+    $ProfileRoot = Join-Path $Out "profiles"
+    $EvidenceRoot = Join-Path $Out "evidence"
     foreach ($name in $Probes.Keys) {
-        $relative = $Probes[$name]
+        $entry = $Probes[$name]
+        $relative = $entry.path
         $path = Join-Path $Root $relative
         if (-not (Test-Path $path)) {
             Write-Host "FAIL $name (probe script missing: $relative)"
@@ -367,40 +464,51 @@ if ($SkipLive) {
         }
         $stdout = Join-Path $Out "probe-$name.json"
         $stderr = Join-Path $Out "probe-$name.err"
-        $quoted = '"' + $path + '"'
+        $rcFile = Join-Path $Out "probe-$name.rc"
+        $profileDir = Join-Path $ProfileRoot $name
+        if (Test-Path -LiteralPath $profileDir) { Remove-Item -LiteralPath $profileDir -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
+        $evidenceDir = Join-Path $EvidenceRoot $name
+        New-Item -ItemType Directory -Force -Path $evidenceDir | Out-Null
+        if (Test-Path -LiteralPath $rcFile) { Remove-Item -LiteralPath $rcFile -Force }
+        $probeArgs = @(Get-AstraProbeInvocation -Path $path -Mode $entry.args -ProfileDir $profileDir -EvidenceDir $evidenceDir)
         $started = Get-Date
-        $proc = Start-Process -FilePath $Python -ArgumentList $quoted -NoNewWindow -PassThru `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-        $rc = $null
-        if (-not $proc.WaitForExit($Timeout * 1000)) {
-            & taskkill.exe /PID $proc.Id /T /F *> $null
-            $rc = 124
-        } else {
-            $proc.WaitForExit()
-            $rc = $proc.ExitCode
-        }
+        $run = Invoke-AstraProbeProcess -FilePath $Python -ArgumentList $probeArgs `
+            -StdOutPath $stdout -StdErrPath $stderr -RcPath $rcFile `
+            -ScratchDir (Join-Path $Out "tmp") -TimeoutSeconds $Timeout
         $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
-        if ($rc -eq 0) {
-            Write-Host "PASS $name ($seconds s)"
-            $Pass += 1
-            Add-Result "probe" $name "PASS" "" $seconds
-        } elseif ($rc -eq 2) {
-            $why = ""
-            if (Test-Path $stderr) {
-                $why = (Get-Content $stderr -TotalCount 3 | Where-Object { $_ -match "SKIP" } | Select-Object -First 1)
+        switch (Get-AstraProbeOutcome -ExitCode $run.ExitCode -TimedOut $run.TimedOut) {
+            "PASS" {
+                Write-Host "PASS $name ($seconds s)"
+                $Pass += 1
+                Add-Result "probe" $name "PASS" "" $seconds
             }
-            if (-not $why) { $why = "exit 2 (environment)" }
-            Write-Host "SKIP $name ($why; $seconds s)"
-            $Skip += 1
-            Add-Result "probe" $name "SKIP" $why $seconds
-        } elseif ($rc -eq 124) {
-            Write-Host "FAIL $name (timeout ${Timeout}s; $stderr)"
-            $Fail += 1
-            Add-Result "probe" $name "FAIL" "timeout ${Timeout}s" $seconds
-        } else {
-            Write-Host "FAIL $name (rc=$rc, $seconds s; $stdout)"
-            $Fail += 1
-            Add-Result "probe" $name "FAIL" "exit $rc" $seconds
+            "SKIP" {
+                $why = ""
+                if (Test-Path $stderr) {
+                    $why = (Get-Content $stderr -TotalCount 3 | Where-Object { $_ -match "SKIP" } | Select-Object -First 1)
+                }
+                if (-not $why) { $why = "exit 2 (environment)" }
+                Write-Host "SKIP $name ($why; $seconds s)"
+                $Skip += 1
+                Add-Result "probe" $name "SKIP" $why $seconds
+            }
+            "TIMEOUT" {
+                Write-Host "FAIL $name (timeout ${Timeout}s; $stderr)"
+                $Fail += 1
+                Add-Result "probe" $name "FAIL" "timeout ${Timeout}s" $seconds
+            }
+            "NOEXIT" {
+                Write-Host "FAIL $name (exit code not captured; $rcFile)"
+                $Fail += 1
+                Add-Result "probe" $name "FAIL" "exit code not captured" $seconds
+            }
+            default {
+                $rc = $run.ExitCode
+                Write-Host "FAIL $name (rc=$rc, $seconds s; $stdout)"
+                $Fail += 1
+                Add-Result "probe" $name "FAIL" "exit $rc" $seconds
+            }
         }
     }
 }

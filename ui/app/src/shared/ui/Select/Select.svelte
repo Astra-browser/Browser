@@ -19,8 +19,8 @@
     labelHidden?: boolean;
     options: ReadonlyArray<{ value: string; label: string; disabled?: boolean }>;
     value?: string;
-    disabled?: boolean;
-    onchange?: (value: string) => void;
+    disabled?: boolean | undefined;
+    onchange?: ((value: string) => void) | undefined;
   } = $props();
   const uid = $props.id();
   let triggerElement = $state<HTMLButtonElement | null>(null);
@@ -127,7 +127,7 @@
               class="ui-menu-item"
               value={option.value}
               label={option.label}
-              disabled={option.disabled}
+              disabled={option.disabled ?? false}
               onpointerup={(event) => {
                 if (travelled(event)) pressed = null;
                 else event.preventDefault();

@@ -38,9 +38,9 @@ export type SurfaceRow = {
   tool: ToolKind | null;
   icon: IconSvgElement | null;
   /** A shortcut that runs this row from anywhere in the launcher. */
-  keys?: string[];
+  keys?: string[] | undefined;
   /** Set on the row that answers arithmetic typed into the field. */
-  calculation?: Calculation;
+  calculation?: Calculation | undefined;
 };
 
 /** Shared behaviour for both search hosts. The floating launcher and the New
@@ -53,8 +53,8 @@ export function createSearchSurface(options: {
   destinations: Destination[];
   onTool: (tool: ToolKind) => void;
   /** Saves the typed line as a task; resolves to the title saved, or null. */
-  onCapture?: (text: string) => Promise<string | null>;
-  captureKeys?: string[];
+  onCapture?: () => ((text: string) => Promise<string | null>) | undefined;
+  captureKeys?: string[] | undefined;
 }) {
   const anchored = options.tabId !== null;
 
@@ -168,7 +168,7 @@ export function createSearchSurface(options: {
     })),
     // Anything typed can become a task, last so it never displaces the page or
     // search the line most often means.
-    ...(query.trim() && !anchored && options.onCapture
+    ...(query.trim() && !anchored && options.onCapture?.()
       ? [
           {
             id: CAPTURE_ID,
@@ -197,11 +197,12 @@ export function createSearchSurface(options: {
 
   async function capture() {
     const text = query.trim();
-    if (running || !text || !options.onCapture) return;
+    const handler = options.onCapture?.();
+    if (running || !text || !handler) return;
     running = true;
     failed = false;
     try {
-      const title = await options.onCapture(text);
+      const title = await handler(text);
       if (disposed) return;
       running = false;
       if (title) {
@@ -592,7 +593,12 @@ export function createSearchSurface(options: {
       .then(() => {
         if (disposed) return;
         listening = true;
-        if (anchored || context) return initialize();
+        if (anchored || context) {
+          // Keep the promise in the chain so a rejected newtab context
+          // reaches the catch below and shows the failed state.
+          return initialize();
+        }
+        return undefined;
       })
       .catch(() => {
         if (!disposed) failed = true;
@@ -687,7 +693,7 @@ export function createSearchSurface(options: {
       return rows.find((row) => row.id === selectedId) ?? null;
     },
     get capturable() {
-      return !anchored && !!options.onCapture && !!query.trim() && query !== seededQuery;
+      return !anchored && !!options.onCapture?.() && !!query.trim() && query !== seededQuery;
     },
     get failed() {
       return failed;

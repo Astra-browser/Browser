@@ -16,7 +16,7 @@
     /** The profile and its tools; Work keeps its own on the canvas. */
     tools?: boolean;
     /** What closes the rail at its very foot, below the kept sites. */
-    foot?: Snippet;
+    foot?: Snippet | undefined;
   } = $props();
 </script>
 

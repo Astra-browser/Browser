@@ -140,7 +140,7 @@ export const folderAsk = running(
     options: ["Allow for this work", "Not now"],
     purpose: "folder",
   },
-  { local: { folder: "/Users/crynta/Dev/Lunios" } as WorkStepFact["local"] },
+  { local: { folder: "/Users/crynta/Dev/Lunios" } as NonNullable<WorkStepFact["local"]> },
 );
 
 /** An address the agent wrote itself after reading the person's history. */
@@ -160,7 +160,7 @@ export const documentsAsk = running(
     options: ["Choose folder…", "Not now"],
     purpose: "folder",
   },
-  { local: { folder: "/Users/crynta/Documents" } as WorkStepFact["local"] },
+  { local: { folder: "/Users/crynta/Documents" } as NonNullable<WorkStepFact["local"]> },
 );
 
 export const budgetAsk = running("ask-budget", {

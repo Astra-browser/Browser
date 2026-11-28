@@ -40,7 +40,7 @@
     /** No frame of its own: the owner's surface holds it, its heading column stays put. */
     plain?: boolean;
     /** Shows the first rows only, with no pages: the rest are read elsewhere. */
-    limit?: number;
+    limit?: number | undefined;
   } = $props();
   let page = $state(0);
   let size = $derived(

@@ -33,8 +33,8 @@
     diagram?: DiagramBlock["diagram"];
     /** The room the picture has; a wider picture is drawn smaller to fit. */
     width: number;
-    actions?: BoardActions;
-    ask?: (subject: string) => void;
+    actions?: BoardActions | undefined;
+    ask?: ((subject: string) => void) | undefined;
     /** Holds the picture to one way of reading; otherwise the one that fits. */
     way?: DiagramWay;
   } = $props();

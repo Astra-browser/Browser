@@ -15,7 +15,7 @@
     ...rest
   }: HTMLButtonAttributes & {
     children: Snippet;
-    ref?: HTMLButtonElement;
+    ref?: HTMLButtonElement | undefined;
     /** Primary is the accent fill; secondary is the shine plate; ghost and
      *  danger are quiet and red. */
     variant?: "primary" | "secondary" | "ghost" | "danger";
@@ -24,7 +24,7 @@
     size?: "compact" | "regular" | "large";
     /** Capsule applies to large only. */
     shape?: "rounded" | "capsule";
-    pending?: boolean;
+    pending?: boolean | undefined;
   } = $props();
 </script>
 

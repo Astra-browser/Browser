@@ -12,6 +12,7 @@ const native = vi.hoisted(() => ({
   back: vi.fn(async () => ({ accepted: true, operation_id: null })),
   forward: vi.fn(async () => ({ accepted: true, operation_id: null })),
   reload: vi.fn(async () => ({ accepted: true, operation_id: null })),
+  runCommand: vi.fn(async () => ({ accepted: true, operation_id: null })),
 }));
 
 const history = vi.hoisted(() => ({
@@ -26,6 +27,7 @@ vi.mock("$shared/ipc/bindings", async () => {
     tabsBack: native.back,
     tabsForward: native.forward,
     tabsReload: native.reload,
+    runCommand: native.runCommand,
   });
 });
 
@@ -57,6 +59,7 @@ afterEach(() => {
   native.back.mockClear();
   native.forward.mockClear();
   native.reload.mockClear();
+  native.runCommand.mockClear();
   history.list.mockReset();
   history.go.mockClear();
 });
@@ -181,4 +184,12 @@ test("a history read with nothing behind or ahead opens no menu", async () => {
   back.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   await expect.poll(() => history.list.mock.calls.length).toBe(1);
   expect(document.querySelector(".shell-menu")).toBeNull();
+});
+
+test("the page menu runs Print through the one command", async () => {
+  const { screen } = await bar({ url: "https://www.example.com/a" });
+  await screen.getByRole("button", { name: "Print", exact: true }).click();
+  await expect.poll(menuLabels).toEqual(["Print"]);
+  document.querySelectorAll<HTMLButtonElement>(".shell-menu-item")[0]!.click();
+  await expect.poll(() => native.runCommand.mock.calls).toEqual([["page.print"]]);
 });

@@ -29,8 +29,8 @@
     full?: boolean;
     /** Glyphs alone; each label stays the segment's accessible name and tooltip. */
     iconOnly?: boolean;
-    disabled?: boolean;
-    onchange?: (value: string) => void;
+    disabled?: boolean | undefined;
+    onchange?: ((value: string) => void) | undefined;
   } = $props();
 
   let index = $derived(options.findIndex((option) => option.value === value));

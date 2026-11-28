@@ -48,6 +48,11 @@
 // bounded to one page. Deletions go through the verified Places History API
 // (`History.remove` / `History.clear` / `History.removeVisitsByFilter`).
 //
+// Container scoping (`container`) is a host-side scope, not a wire field: this
+// build stores the visit's `userContextId` in `moz_historyvisits`, so a space
+// reads exactly its own container's visits. The predicate runs in SQL before
+// `LIMIT`, which keeps the id cursor exact inside one container too.
+//
 // Backend selection: an injected backend wins (Node contract tests), else a
 // lazy live Places backend is used when running in chrome, else `null` (Node
 // default), which keeps the documented empty-page / unavailable answers.
@@ -93,6 +98,57 @@ function isRange(value) {
 /** `before` is the id of the last visit seen: a decimal string, or null. */
 function isCursor(value) {
   return value === null || (isText(value) && value.length <= 64);
+}
+
+/** A container scope is a Firefox `userContextId`; null reads every container. */
+function isContainer(value) {
+  return (
+    value === undefined ||
+    value === null ||
+    (Number.isSafeInteger(value) && value >= 0)
+  );
+}
+
+/** A host-side clear watermark in milliseconds; 0 means no clear. */
+function isClearedBefore(value) {
+  return value === undefined || (Number.isSafeInteger(value) && value >= 0);
+}
+
+/** The same private-window test SpaceHistory uses, for the public clear path. */
+function services() {
+  try {
+    return globalThis.Services ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function privateWindow(window_id = "") {
+  let win = null;
+  try {
+    win = __nativeBinding(window_id)?.win ?? null;
+  } catch {
+    // A direct caller may not have the split binding loaded.
+  }
+  if (!win) {
+    try {
+      win = services()?.wm?.getMostRecentWindow("navigator:browser") ?? null;
+    } catch {
+      win = null;
+    }
+  }
+  const CU = globalThis.ChromeUtils;
+  if (win && CU) {
+    try {
+      const { PrivateBrowsingUtils } = CU.importESModule(
+        "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+      );
+      return PrivateBrowsingUtils.isWindowPrivate(win) === true;
+    } catch {
+      // Fall through to the document marker.
+    }
+  }
+  return win?.document?.documentElement?.getAttribute("privatebrowsingmode") === "temporary";
 }
 
 /** `{ query, range, before, limit }`, exactly as the panel sends it. */
@@ -144,6 +200,7 @@ function escapeLike(value) {
 }
 
 import { Favicons, originOf } from "./Favicons.sys.mjs";
+import { __nativeBinding } from "./SplitView.sys.mjs";
 
 /** One Places row as a `HistoryVisitView`; `icon` is filled by `attachIcons`. */
 function toVisit(row) {
@@ -209,8 +266,14 @@ async function backend() {
  * visits are written in the order they happen. Hidden places (downloads,
  * redirect bookkeeping) and embed visits are not page visits.
  */
-async function listRows(PlacesUtils, { beginTime, before, limit, search }) {
+async function listRows(
+  PlacesUtils,
+  { beginTime, before, limit, search, container, clearedBefore },
+) {
   const pattern = search ? `%${escapeLike(search)}%` : "";
+  // A negative scope is the "every container" sentinel; a real container is a
+  // `userContextId` (0 is the default space).
+  const scope = Number.isSafeInteger(container) && container >= 0 ? container : -1;
   // `beginTime` is milliseconds (the model's clock); Places stores PRTime in
   // microseconds, and mixing the two would make every range reach the epoch.
   const begin = beginTime * 1000;
@@ -225,7 +288,9 @@ async function listRows(PlacesUtils, { beginTime, before, limit, search }) {
           WHERE p.hidden = 0
             AND v.visit_type != :embed
             AND v.visit_date >= :begin
+            AND (:clearedBefore = 0 OR v.visit_date > :clearedBefore * 1000)
             AND (:before = 0 OR v.id < :before)
+            AND (:container < 0 OR v.userContextId = :container)
             AND (:pattern = ''
                  OR p.url LIKE :pattern ESCAPE '\\'
                  OR IFNULL(p.title, '') LIKE :pattern ESCAPE '\\')
@@ -235,6 +300,10 @@ async function listRows(PlacesUtils, { beginTime, before, limit, search }) {
           embed: TRANSITION_EMBED,
           begin,
           before,
+          clearedBefore: Number.isSafeInteger(clearedBefore) && clearedBefore > 0
+            ? clearedBefore
+            : 0,
+          container: scope,
           pattern,
           limit,
         },
@@ -270,8 +339,15 @@ async function countVisits(PlacesUtils, beginTime) {
 
 function createPlacesBackend(PlacesUtils) {
   return {
-    list({ beginTime, before, limit, search }) {
-      return listRows(PlacesUtils, { beginTime, before, limit, search });
+    list({ beginTime, before, limit, search, container, clearedBefore }) {
+      return listRows(PlacesUtils, {
+        beginTime,
+        before,
+        limit,
+        search,
+        container,
+        clearedBefore,
+      });
     },
 
     async forget(urls) {
@@ -305,6 +381,26 @@ function createPlacesBackend(PlacesUtils) {
       }
       return count;
     },
+
+    /**
+     * Delete visits in one container up to `before` (milliseconds). Places
+     * owns the visit rows, the orphan-page cleanup and the observer
+     * notifications; the container predicate keeps a sibling space's visits
+     * to the same URL.
+     */
+    async clearContainer({ container, before }) {
+      let removed = 0;
+      await PlacesUtils.history.removeVisitsByFilter(
+        {
+          userContextId: container,
+          endDate: new Date(before),
+        },
+        () => {
+          removed += 1;
+        },
+      );
+      return removed;
+    },
   };
 }
 
@@ -324,7 +420,7 @@ async function attachIcons(visits) {
   }
 }
 
-async function pageReply(profile, call) {
+async function pageReply(profile, call, container, clearedBefore = 0) {
   const store = await backend();
   if (!store) {
     // No store to read: the honest page is empty and final. Visits are flat;
@@ -339,6 +435,8 @@ async function pageReply(profile, call) {
     // second round trip.
     limit: limit + 1,
     search: call.query.trim(),
+    container,
+    clearedBefore,
   });
   const visits = rows.slice(0, limit).map(toVisit);
   await attachIcons(visits);
@@ -366,7 +464,7 @@ async function clearReply(profile, range) {
   return { kind: "removed", count, profile };
 }
 
-async function answer(profile, call) {
+async function answer(profile, call, container, clearedBefore = 0) {
   if (
     call === null ||
     typeof call !== "object" ||
@@ -379,7 +477,7 @@ async function answer(profile, call) {
   switch (call.kind) {
     case "page":
       return isPageCall(call)
-        ? pageReply(profile, call)
+        ? pageReply(profile, call, container, clearedBefore)
         : error(profile, "invalid");
 
     case "forget":
@@ -411,11 +509,15 @@ async function answer(profile, call) {
 export const HistoryCall = {
   /**
    * Answer one `history_call`. `profile` is the caller's scope (the wire
-   * payload calls it `expected_profile`; both are accepted). The reply is a
+   * payload calls it `expected_profile`; both are accepted). `container` is
+   * a host-side `userContextId` scope: a space read passes its own, and an
+   * absent or null one reads every container. The reply is a
    * `HistoryResponse` variant plus the echoed `profile`.
    */
   async call(args = {}) {
     let asked = "";
+    let container = null;
+    let clearedBefore = 0;
     let call = null;
     try {
       const scope = args === null || typeof args !== "object" ? {} : args;
@@ -425,6 +527,11 @@ export const HistoryCall = {
         : isText(scope.expected_profile)
           ? scope.expected_profile
           : "";
+      if (!isContainer(scope.container) || !isClearedBefore(scope.cleared_before)) {
+        return error(asked, "invalid");
+      }
+      container = scope.container ?? null;
+      clearedBefore = scope.cleared_before ?? 0;
     } catch {
       // A payload whose properties throw cannot name a profile or a call.
       return error("", "invalid");
@@ -433,13 +540,43 @@ export const HistoryCall = {
       return error("", "invalid");
     }
     try {
-      return await answer(asked, call);
+      return await answer(asked, call, container, clearedBefore);
     } catch {
       // Defensive: a hostile payload or a Places failure must not take the
       // host down. `runtime` is not one of `HistoryError`, so the refusal
       // stays in the reply's own vocabulary: history is not reachable, which
       // is what `unavailable` says.
       return error(asked, "unavailable");
+    }
+  },
+
+  /**
+   * Delete the visits of one container up to `before`. This is the host
+   * Clear path, not a wire call: the History page's Clear is space-scoped,
+   * and deleting the URL globally would take a sibling space's visit with it.
+   */
+  async clearContainer({ profile = "", container = null, before = 0, window_id = "" } = {}) {
+    if (privateWindow(window_id)) {
+      return error(profile, "private_context");
+    }
+    if (
+      !isText(profile) ||
+      !Number.isSafeInteger(container) ||
+      container < 0 ||
+      !Number.isSafeInteger(before) ||
+      before <= 0
+    ) {
+      return error(profile, "invalid");
+    }
+    try {
+      const store = await backend();
+      if (!store || typeof store.clearContainer !== "function") {
+        return error(profile, "unavailable");
+      }
+      const count = await store.clearContainer({ container, before });
+      return { kind: "removed", count, profile };
+    } catch {
+      return error(profile, "unavailable");
     }
   },
 };

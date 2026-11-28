@@ -11,7 +11,7 @@
     block,
     actions,
     open = false,
-  }: { block: ComparisonBlock; actions?: BoardActions; open?: boolean } = $props();
+  }: { block: ComparisonBlock; actions?: BoardActions | undefined; open?: boolean } = $props();
   const ROWS = 6;
   const pictures = getContext<{ readonly map: ReadonlyMap<string, ComparePicture> } | undefined>(
     canvasPictures,

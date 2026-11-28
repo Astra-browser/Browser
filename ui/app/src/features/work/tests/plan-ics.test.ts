@@ -5,7 +5,7 @@ import type { PlanView } from "../lib/board/types";
 const now = new Date("2026-10-10T08:05:09Z");
 
 function plan(steps: PlanView["steps"], title?: string): PlanView {
-  return { id: "p1", kind: "plan", title, steps, checkable: false };
+  return { id: "p1", kind: "plan", title: title ?? "", steps, checkable: false };
 }
 
 const unfold = (ics: string) => ics.replace(/\r\n /g, "");

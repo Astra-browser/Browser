@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  let { title, description, children }: { title: string; description?: string; children: Snippet } =
-    $props();
+  let {
+    title,
+    description,
+    children,
+  }: { title: string; description?: string | undefined; children: Snippet } = $props();
   const uid = $props.id();
 </script>
 

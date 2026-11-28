@@ -18,7 +18,7 @@
   }: {
     entity: Entity;
     sources: Readonly<Record<string, EvidenceReference>>;
-    actions?: BoardActions;
+    actions?: BoardActions | undefined;
     /** The entity stands alone: its picture takes the block's width. */
     wide?: boolean;
   } = $props();

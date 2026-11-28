@@ -64,6 +64,16 @@ audio device, `chrome_ext` needs `python cryptography`, the PiP probes need
 `run_matrix.py --scenario ui-tour --browser astra` writes
 `shots/*.png` next to its report. The tour also records per-action latency.
 
+## Idle memory
+
+`tools/perf/idle-baseline.ps1` is the manual idle measurement, not a pass/fail
+gate: fresh profile, the product's home surface, untouched, one sample per
+second, summed over the process tree. It reports private WS as the headline
+(matching `PLAN-160-PERF.md`'s recorded figure) and working set and commit
+charge separately. Record every number with its BuildID and definition, as in
+`docs/astra/IDLE-BASELINE-U1.md`; session-to-session spread on this machine is
+tens of MB, so a single pair is not a comparison.
+
 
 ## Extension platform probes
 

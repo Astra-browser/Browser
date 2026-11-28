@@ -129,6 +129,21 @@ def wait(fn, timeout=30, step=0.25):
 def processes(profile):
     # The main process is the one launched with this profile; content processes
     # do not carry `-profile` and may come and go with pages.
+    if os.name == "nt":
+        env = dict(os.environ, ASTRA_PROBE_PROFILE=profile)
+        script = (
+            "Get-CimInstance Win32_Process | "
+            "Where-Object { $_.CommandLine -like ('*' + $env:ASTRA_PROBE_PROFILE + '*') } | "
+            "Measure-Object | Select-Object -ExpandProperty Count"
+        )
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True, text=True, env=env,
+        )
+        try:
+            return int(out.stdout.strip())
+        except ValueError:
+            return 0
     out = subprocess.run(
         ["pgrep", "-f", "--", f"-profile {profile}"], capture_output=True, text=True
     )

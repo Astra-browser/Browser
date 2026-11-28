@@ -36,14 +36,14 @@
     model?: string | null;
     tools?: Snippet;
     attach?: Snippet;
-    context?: Snippet;
+    context?: Snippet | undefined;
     above?: Snippet;
     /** What stands before the mic, such as the model the runs use; it replaces the model's name. */
     trailing?: Snippet;
     onsubmit: () => void;
-    ref?: HTMLElement;
+    ref?: HTMLElement | undefined;
     /** The sheet the words sit on; the canvas cuts its window-through hole to its shape. */
-    surface?: HTMLElement;
+    surface?: HTMLElement | undefined;
   } = $props();
   const id = $props.id();
   let textarea = $state<HTMLTextAreaElement>();

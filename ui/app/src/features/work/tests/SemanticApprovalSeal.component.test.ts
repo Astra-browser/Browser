@@ -1,4 +1,5 @@
 import { expect, inject, test } from "vitest";
+import { semanticRuntime } from "$shared/testing/semantic-runtime";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -169,9 +170,7 @@ test("real document replacement cannot reuse an original private approval", asyn
   const body = `<button>Send</button><script>${inject("semanticMediaRuntime")}</script>`;
   const load = () =>
     new Promise<void>((done) => frame.addEventListener("load", () => done(), { once: true }));
-  type Api = { invoke(input: string): string | Promise<string> };
-  const api = () =>
-    (frame.contentWindow as unknown as { __astraSemanticRuntimeV1: Api }).__astraSemanticRuntimeV1;
+  const api = () => semanticRuntime(frame.contentWindow);
   const capture = async () =>
     JSON.parse(
       await api().invoke(

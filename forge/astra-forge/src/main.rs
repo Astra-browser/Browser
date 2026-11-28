@@ -1861,6 +1861,75 @@ fn cmd_footprint(
     Ok(())
 }
 
+/// The objdir a mozconfig selects, so derived faster-build state can be read
+/// and stamped beside it.
+fn objdir_from_mozconfig(mozconfig: &Path, engine: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(mozconfig).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("mk_add_options MOZ_OBJDIR=") {
+            // The generated mozconfigs keep `@TOPSRCDIR@`; expand it before
+            // resolving, or the stamp lands under a literal placeholder dir.
+            let expanded = value
+                .trim()
+                .replace("@TOPSRCDIR@", &engine.to_string_lossy());
+            let path = PathBuf::from(expanded);
+            return Some(if path.is_absolute() {
+                path
+            } else {
+                engine.join(path)
+            });
+        }
+    }
+    None
+}
+
+fn collect_relative(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            collect_relative(root, &path, out)?;
+        } else {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| std::io::Error::other(e.to_string()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push(rel);
+        }
+    }
+    Ok(())
+}
+
+/// A content digest of the staged overlay's app packaging unit: the generated
+/// `jar.mn` plus every file name and size under `chrome/app`. The names are
+/// what the faster install manifest records, so this changes exactly when the
+/// manifest needs regenerating.
+fn overlay_digest(engine: &Path) -> Option<String> {
+    let jar = fs::read(engine.join("astra/jar.mn")).ok()?;
+    let app = engine.join("astra/chrome/app");
+    let mut files = Vec::new();
+    collect_relative(&app, &app, &mut files).ok()?;
+    files.sort();
+
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    feed(&jar);
+    for rel in &files {
+        feed(rel.as_bytes());
+        if let Ok(meta) = fs::metadata(app.join(rel)) {
+            feed(&meta.len().to_le_bytes());
+        }
+    }
+    Some(format!("{hash:016x}"))
+}
+
 // Run the build: `mach build` (full) or `mach build faster` (frontend-only, U-02).
 // Defaults MOZCONFIG to out/mozconfig.linux and SCCACHE_DIR to out/sccache
 // when the caller did not set them (the P1-T04 proven setup).
@@ -1893,6 +1962,47 @@ fn cmd_build(root: &Path, os: &str, faster: bool, jobs: Option<&str>) -> Result<
     }
     if let Some(n) = jobs {
         mach_args.push(format!("-j{n}"));
+    }
+
+    // The objdir remembers the mozconfig it was configured with. Reusing it
+    // avoids a reconfigure against a different file (which is what made
+    // `forge build --os windows` die on a missing WASI sysroot here).
+    let configured = engine.join(format!("obj-astra-{os}")).join(".mozconfig");
+    let config = if std::env::var("MOZCONFIG").is_ok() {
+        mozconfig.clone()
+    } else if os == "windows" && configured.is_file() {
+        configured
+    } else {
+        mozconfig.clone()
+    };
+
+    // `mach build faster` only re-runs the build backend when a jar.mn is
+    // newer than `backend.FasterMakeBackend`. `forge overlay` copies files
+    // with their source mtime, so a staged tree can carry an older timestamp
+    // than the last backend run while its hashed asset names are new. The
+    // backend then keeps the previous `faster/install_dist_bin`, whose asset
+    // paths no longer exist. Detect the content change ourselves and bump the
+    // one input make watches, so the manifest is regenerated automatically.
+    let stamp = if faster {
+        objdir_from_mozconfig(&config, &engine).map(|o| o.join("faster/.astra_overlay_digest"))
+    } else {
+        None
+    };
+    let regen_enabled = std::env::var("ASTRA_FORGE_NO_REGEN").is_err();
+    if let (true, Some(stamp), Some(digest)) =
+        (regen_enabled, stamp.as_ref(), overlay_digest(&engine))
+    {
+        let previous = fs::read_to_string(stamp).ok();
+        if previous.as_deref().map(str::trim) != Some(digest.as_str()) {
+            let jar = engine.join("astra/jar.mn");
+            if let Ok(bytes) = fs::read(&jar) {
+                if fs::write(&jar, bytes).is_ok() {
+                    println!(
+                        "build: UI asset list changed; regenerating the faster install manifest"
+                    );
+                }
+            }
+        }
     }
 
     let status = if os == "windows" {
@@ -1942,17 +2052,6 @@ fn cmd_build(root: &Path, os: &str, faster: bool, jobs: Option<&str>) -> Result<
                 ));
             }
         }
-        // The objdir remembers the mozconfig it was configured with. Reusing
-        // it avoids a reconfigure against a different file (which is what made
-        // `forge build --os windows` die on a missing WASI sysroot here).
-        let configured = engine.join(format!("obj-astra-{os}")).join(".mozconfig");
-        let config = if std::env::var("MOZCONFIG").is_ok() {
-            mozconfig.clone()
-        } else if os == "windows" && configured.is_file() {
-            configured
-        } else {
-            mozconfig.clone()
-        };
         script.push_str(&format!("export MOZCONFIG={}\n", to_msys_path(&config)));
         script.push_str(&format!(
             "cd {} && exec ./mach {}\n",
@@ -2000,6 +2099,14 @@ fn cmd_build(root: &Path, os: &str, faster: bool, jobs: Option<&str>) -> Result<
     };
     if !status.success() {
         return Err("mach build failed (see output above)".into());
+    }
+    if let Some(stamp) = stamp.as_ref() {
+        if let Some(digest) = overlay_digest(&engine) {
+            if let Some(parent) = stamp.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(stamp, format!("{digest}\n"));
+        }
     }
     if let Err(e) = install_core_binary(root, os) {
         // A missing sidecar must not fail a browser build; the shell answers
