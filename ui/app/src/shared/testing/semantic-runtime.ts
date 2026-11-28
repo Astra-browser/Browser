@@ -1,8 +1,4 @@
-/**
- * The semantic runtime a content document installs on itself. It is a content
- * script's private API, so the UI narrows the documented methods once here
- * instead of asserting a shape at each probe.
- */
+/** The semantic runtime a content document installs; narrowed once here. */
 export type SemanticRuntime = {
   invoke(input: string): string | Promise<string>;
   nextCdpAction(attempt: number, index: number, abort: boolean): string | Promise<string>;
