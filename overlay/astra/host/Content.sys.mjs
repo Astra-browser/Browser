@@ -1107,7 +1107,9 @@ export const Content = {
           case "pause":
             if (!controller) return false;
             try {
-              controller.pause();
+              // The engine's pause takes the reason the caller is pausing for:
+              // the card is the person's own pause, not an audio-focus loss.
+              controller.pause("user");
             } catch {
               return false;
             }

@@ -6,6 +6,12 @@ artwork. Drives the real Astra card and the rail's media list, and proves that
 what the host projects (title, artwork, playing, muted, other players) is what
 the person sees and can act on.
 
+The transport checks read the page's own `<audio>` element, not only the
+projection: issue #55 was a card whose pause button moved nothing in the page
+while the projection still read "playing". A projection-only check cannot tell
+those apart, so every pause/play below is followed by a content-sandbox read of
+`paused` and `currentTime`.
+
   python3 tools/marionette-probe/media-card-probe.py
 Exit 0 PASS, 1 FAIL, 2 SKIP when this display has no active media controller.
 """
@@ -103,11 +109,17 @@ open(os.path.join(profile, "user.js"), "w").write(
     'user_pref("media.autoplay.block-webaudio", false);\n'
 )
 log = open(os.path.join(profile, "browser.log"), "wb")
+env = {**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"}
 proc = subprocess.Popen(
     [BIN, "-profile", profile, "-no-remote", "-remote-allow-system-access",
      "--marionette", "about:blank"],
     cwd=os.path.dirname(BIN), stdout=log, stderr=subprocess.STDOUT,
-    start_new_session=True)
+    start_new_session=True, env=env)
+
+STEPS = []
+def step(name, ok, detail=None):
+    STEPS.append({"name": name, "ok": ok is True, "detail": detail})
+
 try:
     m = L.Marionette(MPORT, timeout=120)
     m.sock.settimeout(180)
@@ -115,7 +127,27 @@ try:
     m.cmd("WebDriver:SetTimeouts", {"script": 150000, "implicit": 0, "pageLoad": 60000})
     m.cmd("Marionette:SetContext", {"value": "chrome"})
     time.sleep(4)
-    js = r"""
+    chrome_handle = m.cmd("WebDriver:GetWindowHandle")["value"]
+
+    def chrome(script, args=None):
+        m.cmd("Marionette:SetContext", {"value": "chrome"})
+        m.cmd("WebDriver:SwitchToWindow", {"handle": chrome_handle, "focus": False})
+        return json.loads(m.execute_async(script, args or []))
+
+    def element(handle):
+        """The fixture page's own media element: paused and where it is."""
+        m.cmd("WebDriver:SwitchToWindow", {"handle": handle, "focus": False})
+        m.cmd("Marionette:SetContext", {"value": "content"})
+        read = ("const t = document.getElementById('t');"
+                "return t ? { paused: t.paused, time: t.currentTime } : null;")
+        first = m.execute(read)
+        time.sleep(0.8)
+        second = m.execute(read)
+        m.cmd("Marionette:SetContext", {"value": "chrome"})
+        return first, second
+
+    # --- first player --------------------------------------------------
+    setup = chrome(r"""
     const done = arguments[arguments.length - 1];
     (async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -128,9 +160,159 @@ try:
       const out = { steps: [], diag: {} };
       const step = (name, ok, detail = null) =>
         out.steps.push({ name, ok: ok === true, detail });
-      const tabs = async () =>
-        (await host.Tabs.list({ request_id: "media-card" })).tabs ?? [];
-      const WID = (await tabs())[0]?.window_id || "win-1";
+      const WID = ((await host.Tabs.list({ request_id: "media-card" })).tabs ?? [])[0]?.window_id || "win-1";
+      const view = () => host.Media.view(WID);
+      const app = () =>
+        document.querySelector("iframe[data-astra-app-frame]")?.contentDocument ?? null;
+      const q = (sel) => app()?.querySelector(sel) ?? null;
+      const browserOf = (id) => {
+        const native = [...gBrowser.tabs].find(
+          (t) => t.getAttribute("astra-tab-id") === id);
+        return native?.linkedBrowser ?? null;
+      };
+      const controllerOf = (id) => {
+        try { return browserOf(id)?.browsingContext?.mediaController ?? null; }
+        catch { return null; }
+      };
+      const waitFor = async (pred, ms = 15000) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          try { if (pred()) return true; } catch {}
+          await wait(200);
+        }
+        return false;
+      };
+      const a = (await host.Tabs.create({
+        request_id: "a",
+        url: `http://127.0.0.1:__PORT__/a`,
+        background: false,
+      })).astra_tab_id;
+      const activeA = await waitFor(() => controllerOf(a)?.isActive === true);
+      if (!activeA) {
+        done(JSON.stringify({ skip: "no active media controller (no audio device)" }));
+        return;
+      }
+      const namedA = await waitFor(() => view()?.tab_id === a);
+      step("the card names the page that plays", namedA, view());
+      step("the title is the page's own", view()?.title === "Tone A", view()?.title);
+      const waitArt = await waitFor(
+        () => (view()?.artwork || "").startsWith("data:image/"));
+      step("the page's artwork reaches the projection", waitArt, (view()?.artwork || "").slice(0, 32));
+      step("the card paints that artwork as its plate",
+        await waitFor(() => q("img.media-art")?.getAttribute("src")?.startsWith("data:image/")),
+        q("img.media-art")?.getAttribute("src")?.slice(0, 32) ?? null);
+      step("the card offers transport", !!q("button.media-toggle"), null);
+      const { NavigableManager } = ChromeUtils.importESModule(
+        "chrome://remote/content/shared/NavigableManager.sys.mjs");
+      out.diag = { a, WID, view: view(),
+        handle: NavigableManager.getIdForBrowser(browserOf(a)) };
+      done(JSON.stringify(out));
+    })()
+    """.replace("__PORT__", str(PORT)))
+    if setup.get("skip"):
+        print(f"media-card-probe: SKIP — {setup['skip']}", file=sys.stderr)
+        sys.exit(2)
+    for entry in setup["steps"]:
+        step(entry["name"], entry["ok"], entry["detail"])
+    a = setup["diag"]["a"]
+    handle_a = setup["diag"]["handle"]
+
+    # The fixture really is playing before the card is asked to pause.
+    first, second = element(handle_a)
+    step("the page is playing before the card is used",
+         first is not None and first["paused"] is False, first)
+    step("its clock advances while playing",
+         first is not None and second is not None and second["time"] - first["time"] >= 0.2,
+         [first, second])
+
+    # --- transport through the real card ------------------------------
+    paused = chrome(r"""
+    const done = arguments[arguments.length - 1];
+    (async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const host = Services.astraHost;
+      const WID = ((await host.Tabs.list({ request_id: "media-card" })).tabs ?? [])[0]?.window_id || "win-1";
+      const view = () => host.Media.view(WID);
+      const app = () => document.querySelector("iframe[data-astra-app-frame]")?.contentDocument ?? null;
+      const q = (sel) => app()?.querySelector(sel) ?? null;
+      const waitFor = async (pred, ms = 15000) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          try { if (pred()) return true; } catch {}
+          await wait(200);
+        }
+        return false;
+      };
+      // A click posted from chrome must carry the frame's own window in the
+      // event, or the app's delegated handler is not reached.
+      const click = (sel) => {
+        const el = q(sel);
+        if (!el) return false;
+        el.dispatchEvent(new MouseEvent("click", {
+          bubbles: true, composed: true, cancelable: true,
+          view: app()?.defaultView ?? null }));
+        return true;
+      };
+      const clicked = click("button.media-toggle");
+      const ok = await waitFor(() => view()?.playing === false, 10000);
+      done(JSON.stringify({ clicked, ok, view: view() }));
+    })()
+    """)
+    step("the card's pause stops the projection", paused.get("ok") is True,
+         paused.get("view", {}).get("playing"))
+
+    # ...and the page itself, which is what the person hears.
+    first, second = element(handle_a)
+    step("the card's pause pauses the page's element",
+         first is not None and first["paused"] is True, first)
+    step("paused playback keeps its position",
+         first is not None and second is not None
+         and abs(second["time"] - first["time"]) < 0.05, [first, second])
+
+
+    resumed = chrome(r"""
+    const done = arguments[arguments.length - 1];
+    (async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const host = Services.astraHost;
+      const WID = ((await host.Tabs.list({ request_id: "media-card" })).tabs ?? [])[0]?.window_id || "win-1";
+      const view = () => host.Media.view(WID);
+      const app = () => document.querySelector("iframe[data-astra-app-frame]")?.contentDocument ?? null;
+      const q = (sel) => app()?.querySelector(sel) ?? null;
+      const waitFor = async (pred, ms = 15000) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          try { if (pred()) return true; } catch {}
+          await wait(200);
+        }
+        return false;
+      };
+      q("button.media-toggle")?.dispatchEvent(new MouseEvent("click", {
+        bubbles: true, composed: true, cancelable: true,
+        view: app()?.defaultView ?? null }));
+      const ok = await waitFor(() => view()?.playing === true);
+      done(JSON.stringify({ ok, view: view() }));
+    })()
+    """)
+    step("the card's play resumes the projection", resumed.get("ok") is True,
+         resumed.get("view", {}).get("playing"))
+    first, second = element(handle_a)
+    step("the card's play resumes the page's element",
+         first is not None and first["paused"] is False, first)
+    step("its clock moves again",
+         first is not None and second is not None and second["time"] - first["time"] >= 0.2,
+         [first, second])
+
+    # --- mute, a second site, both listed, and the rail ----------------
+    rest = chrome(r"""
+    const done = arguments[arguments.length - 1];
+    (async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const host = Services.astraHost;
+      const out = { steps: [], diag: {} };
+      const step = (name, ok, detail = null) =>
+        out.steps.push({ name, ok: ok === true, detail });
+      const WID = ((await host.Tabs.list({ request_id: "media-card" })).tabs ?? [])[0]?.window_id || "win-1";
       const view = () => host.Media.view(WID);
       const app = () =>
         document.querySelector("iframe[data-astra-app-frame]")?.contentDocument ?? null;
@@ -138,8 +320,7 @@ try:
       const qa = (sel) => [...(app()?.querySelectorAll(sel) ?? [])];
       const card = () =>
         [...(app()?.querySelectorAll(".media-player section, section.media-player") ?? [])][0] ?? null;
-      let a = "";
-      let b = "";
+      const a = __A__;
       const browserOf = (id) => {
         const native = [...gBrowser.tabs].find(
           (t) => t.getAttribute("astra-tab-id") === id);
@@ -158,66 +339,36 @@ try:
         return false;
       };
       const enterCard = async () => {
-        const el = card();
-        if (!el) return;
-        el.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
-        await wait(120);
+        for (const el of app()?.querySelectorAll(".media-player") ?? []) {
+          el.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false,
+            view: app()?.defaultView ?? null }));
+        }
+        // The expanded area is inert until the card reports itself open; a
+        // click on an inert button is a no-op, so wait for the real state.
+        await waitFor(() => !!q(".media-player[data-expanded]"), 3000);
       };
-      const clickWithin = (root, sel) => {
-        const el = root?.querySelector(sel);
-        if (!el) return false;
-        el.click();
-        return true;
-      };
-
-      // --- first player --------------------------------------------------
-      a = (await host.Tabs.create({
-        request_id: "a",
-        url: `http://127.0.0.1:__PORT__/a`,
-        background: false,
-      })).astra_tab_id;
-      const activeA = await waitFor(() => controllerOf(a)?.isActive === true);
-      if (!activeA) {
-        done(JSON.stringify({ skip: "no active media controller (no audio device)" }));
-        return;
-      }
-      const ctrlA = controllerOf(a);
-      const namedA = await waitFor(() => view()?.tab_id === a);
-      step("the card names the page that plays", namedA, view());
-      step("the title is the page's own", view()?.title === "Tone A", view()?.title);
-      const waitArt = await waitFor(
-        () => (view()?.artwork || "").startsWith("data:image/"));
-      step("the page's artwork reaches the projection", waitArt, (view()?.artwork || "").slice(0, 32));
-      step("the card paints that artwork as its plate",
-        await waitFor(() => q("img.media-art")?.getAttribute("src")?.startsWith("data:image/")),
-        q("img.media-art")?.getAttribute("src")?.slice(0, 32) ?? null);
-
-      // --- transport through the real card ------------------------------
-      const toggle = () => q("button.media-toggle");
-      toggle()?.click();
-      step("the card's pause stops playback",
-        await waitFor(() => view()?.playing === false), view()?.playing);
-      toggle()?.click();
-      step("the card's play resumes playback",
-        await waitFor(() => view()?.playing === true), view()?.playing);
+      // A click posted from chrome must carry the frame's own window in the
+      // event, or the app's delegated handler is not reached.
+      const fire = (el) => el ? el.dispatchEvent(new MouseEvent("click", {
+        bubbles: true, composed: true, cancelable: true,
+        view: app()?.defaultView ?? null })) : false;
 
       const mute = () => q(".media-head button[aria-pressed]");
-      mute()?.click();
+      fire(mute());
       step("the card's mute mutes the tab",
         await waitFor(() => view()?.muted === true && browserOf(a)?.audioMuted === true),
         { muted: view()?.muted, audioMuted: browserOf(a)?.audioMuted });
-      mute()?.click();
+      fire(mute());
       step("the card's unmute restores the tab",
         await waitFor(() => view()?.muted === false && browserOf(a)?.audioMuted === false),
         view()?.muted);
 
-      // --- a second site, both listed -----------------------------------
-      b = (await host.Tabs.create({
+      const b = (await host.Tabs.create({
         request_id: "b",
         url: `http://127.0.0.1:__PORT__/b`,
         background: false,
       })).astra_tab_id;
-      const ctrlB = controllerOf(b);
+      const ctrlA = controllerOf(a);
       const namedB = await waitFor(() =>
         view()?.tab_id === b && (view()?.artwork || "").startsWith("data:image/"));
       step("the newer playback takes the card", namedB, view()?.tab_id);
@@ -234,23 +385,25 @@ try:
       await enterCard();
       const queue = card()?.querySelector(".media-queue");
       step("the card lists the other player", !!queue, queue?.textContent ?? null);
-      const peerMute = queue?.querySelector(".media-peer button[aria-label='Mute tab']");
-      peerMute?.click();
+      const peerMute = () =>
+        card()?.querySelector(".media-peer button[aria-pressed]");
+      fire(peerMute());
       step("the list's mute reaches the other page",
         await waitFor(() => browserOf(a)?.audioMuted === true),
         browserOf(a)?.audioMuted);
-      peerMute && peerMute.click();
       await wait(400);
-      const peerPause = card()?.querySelector(".media-peer button[aria-label='Pause']");
-      peerPause?.click();
+      fire(peerMute());
+      await wait(400);
+      const peerPause = () =>
+        card()?.querySelector(".media-peer button[aria-label='Pause']");
+      fire(peerPause());
       step("the list's pause reaches the other page",
         await waitFor(() => ctrlA?.isPlaying === false), ctrlA?.isPlaying);
 
-      // --- the rail's media entry ---------------------------------------
       const mediaButton = [...(app()?.querySelectorAll("button[title='Media']") ?? [])][0] ??
         [...(app()?.querySelectorAll(".utility-bar button") ?? [])]
           .find((el) => (el.getAttribute("aria-label") || "") === "Media");
-      mediaButton?.click();
+      fire(mediaButton);
       await wait(400);
       const railArt = q(".utility-bar img.rail-trigger-art");
       step("the rail's media button shows the artwork",
@@ -267,12 +420,11 @@ try:
       step("the rail keeps the other player's artwork or site mark",
         !!peerRow?.querySelector("img.rail-art, .favicon"),
         peerRow?.innerHTML?.slice(0, 80) ?? null);
-      peerRow?.querySelector(".rail-peer-control")?.click();
+      fire(peerRow?.querySelector(".rail-peer-control"));
       step("the rail plays the other page",
         await waitFor(() => ctrlA?.isPlaying === true), ctrlA?.isPlaying);
 
       out.diag = {
-        ...out.diag,
         a, b, view: view(),
         players: (view()?.players ?? []).map((p) => ({
           id: p.tab_id, title: p.title, playing: p.playing, muted: p.muted,
@@ -280,13 +432,15 @@ try:
       };
       done(JSON.stringify(out));
     })()
-    """.replace("__PORT__", str(PORT))
-    result = json.loads(m.execute_async(js))
-    if result.get("skip"):
-        print(f"media-card-probe: SKIP — {result['skip']}", file=sys.stderr)
-        sys.exit(2)
+    """.replace("__PORT__", str(PORT)).replace("__A__", json.dumps(a)))
+    for entry in rest["steps"]:
+        step(entry["name"], entry["ok"], entry["detail"])
+
+    result = {"steps": STEPS,
+              "diag": {"setup": setup["diag"], "paused": paused,
+                       "rest": rest.get("diag")}}
     print(json.dumps(result, indent=2))
-    ok = bool(result.get("steps")) and all(s["ok"] for s in result["steps"])
+    ok = bool(STEPS) and all(s["ok"] for s in STEPS)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 finally:
