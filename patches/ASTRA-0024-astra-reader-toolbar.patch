@@ -1,0 +1,22 @@
+Patch-Id: ASTRA-0024
+Title: Suppress the native reader toolbar
+Tier: P2
+Upstream-Files: toolkit/themes/shared/aboutReader.css
+Intent: The about:reader document keeps its article content but no longer draws the native reader toolbar. Astra owns the reader control: a page control enters and leaves reader mode through the AboutReader actor, and the engine's reader document is presentation only. Hiding only `.toolbar-container` leaves the article header, body, images, text-size variables and reader navigation untouched; no script or message changes.
+Risk: low (one display rule on the reader document's own toolbar; the toolbar's close, text and theme controls are replaced by Astra's control, so no native surface answers the person; article rendering and the engine's reader actor are unchanged)
+Test: tests/contract/commands_model.mjs reader rows (toggle admission, per-tab state, sync, refusal) and the live reader probe that toggles an article and back and reads the engine state; native-surfaces contract suite for the suppressed surface. Patch-only change: no build or probe was run in this lane.
+Verified-On: 160.0.1
+Removal-Plan: drop when Astra renders its own reader typography controls and the native toolbar is no longer reachable, or when the engine's reader document is replaced by an Astra-owned reader view
+---
+diff --git a/toolkit/themes/shared/aboutReader.css b/toolkit/themes/shared/aboutReader.css
+--- a/toolkit/themes/shared/aboutReader.css
++++ b/toolkit/themes/shared/aboutReader.css
+@@ -1181,3 +1181,8 @@ pre code {
+   display: block;
+   overflow: auto;
+ }
++
++/* Astra owns the reader control; the document's native toolbar is suppressed. */
++.toolbar-container {
++  display: none !important;
++}
