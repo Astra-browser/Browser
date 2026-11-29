@@ -1199,21 +1199,23 @@ export const Tabs = {
       if (i >= 0) _order.splice(i, 1);
       emit("tab.closed", { astra_tab_id: id, window_id: closedWindowId });
     }
-    // Only the running profile's directory holds this process's containers.
-    // A space of another profile belongs to that profile's own spaces, which
-    // `Profiles.remove` has already released before it removed the record.
-    if (target.profile_id === _activeProfileId) {
-      const released = await releaseSpaceContext(space);
-      // `Profiles.remove` releases every owned space first, so its repeat here
-      // is idempotent; only a direct space deletion refuses on a failed erase.
-      if (!removingProfile && !released) {
-        return { operation_id: null, accepted: false };
-      }
+    // Only the running profile's directory holds this process's containers,
+    // and every Astra profile's spaces live in it, so the release applies to
+    // any deletion. `removingProfile` only relaxes the last-space guard.
+    const released = await releaseSpaceContext(space);
+    if (!released) {
+      return { operation_id: null, accepted: false };
     }
-    // A reorder (or another deletion) can run while the erase awaits, so the
-    // captured index is not trusted for the removal.
+    // A reorder or a concurrent deletion can run while the erase awaits, so the
+    // captured index and the last-space guard are re-checked here.
     const index = _spaces.findIndex((entry) => entry.id === space);
     if (index < 0) return { operation_id: null, accepted: false };
+    if (!removingProfile) {
+      const remaining = _spaces.filter(
+        (entry) => entry.profile_id === target.profile_id,
+      ).length;
+      if (remaining <= 1) return { operation_id: null, accepted: false };
+    }
     _spaces.splice(index, 1);
     emit("space.deleted", { space });
     if (_activeSpaceId === space) {

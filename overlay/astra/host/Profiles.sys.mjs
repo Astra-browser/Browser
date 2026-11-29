@@ -42,7 +42,6 @@
 
 import { addEventListener, emit } from "./Events.sys.mjs";
 import { refuse } from "./Operations.sys.mjs";
-import { releaseSpaceContext } from "./Containers.sys.mjs";
 import {
   Tabs,
   __adoptSpace,
@@ -903,12 +902,19 @@ export const Profiles = {
     if (typeof profile !== "string" || profile === "") return no();
     const native = await nativeForUse();
     if (!native) return no();
-    // Every space's container store is erased before the profile record is
-    // removed. A failed erase keeps the profile and its spaces so the deletion
-    // can be retried instead of reporting success over retained data.
-    const owned = spacesForProfile(profile).map((space) => space.id);
-    for (const space of owned) {
-      if (!(await releaseSpaceContext(space))) return no();
+    const view = await currentView(native);
+    const name =
+      view?.profiles.find((entry) => entry.id === profile)?.name ?? "Profile";
+    // Every space is released first: its tabs close and its container store is
+    // erased and confirmed. A failed release leaves the profile and its
+    // remaining spaces intact for a retry.
+    for (const space of spacesForProfile(profile).map((entry) => entry.id)) {
+      const result = await Tabs.deleteSpace({
+        request_id: "profile-remove",
+        space,
+        owner: profile,
+      });
+      if (result?.accepted !== true) return no();
     }
     let removed = false;
     try {
@@ -916,18 +922,14 @@ export const Profiles = {
     } catch {
       removed = false;
     }
-    if (!removed) return no();
-    // Every space of the profile leaves with it: its tabs close and
-    // `deleteSpace` releases each container and its site data before it
-    // reports success. Spaces are never handed to another profile.
-    unbindProfileSpace(profile);
-    for (const space of owned) {
-      await Tabs.deleteSpace({
-        request_id: "profile-remove",
-        space,
-        owner: profile,
-      });
+    if (!removed) {
+      // The record survives; a profile always owns a space.
+      if (spacesForProfile(profile).length === 0) {
+        await spaceForProfile({ id: profile, name });
+      }
+      return no();
     }
+    unbindProfileSpace(profile);
     await announce(native);
     return ok();
   },

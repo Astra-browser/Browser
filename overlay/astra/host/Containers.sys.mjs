@@ -137,9 +137,29 @@ function eraseContextSiteData(userContextId) {
   });
 }
 
+/** Erase and confirm: cookies for the context are re-read after each clear so
+ *  a page that is still writing cannot outlive the erase. A context whose
+ *  cleaner fails, or that keeps receiving cookies for a second, is not clean. */
 async function eraseSpaceContext(userContextId) {
   _jars.delete(userContextId);
-  return eraseContextSiteData(userContextId);
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (!(await eraseContextSiteData(userContextId))) return false;
+    const cookies = globalThis.Services?.cookies;
+    if (typeof cookies?.getCookiesWithOriginAttributes !== "function") {
+      return true;
+    }
+    let remaining = [];
+    try {
+      remaining = cookies.getCookiesWithOriginAttributes(
+        JSON.stringify({ userContextId }),
+      );
+    } catch {
+      return true;
+    }
+    if (remaining.length === 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
 }
 
 /**

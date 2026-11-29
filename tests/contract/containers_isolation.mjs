@@ -460,6 +460,26 @@ reset();
     const allowed = await Tabs.deleteSpace({ request_id: "gate-allowed", space: gateSpace.id });
     check("space deletion succeeds once the erase is confirmed", allowed.accepted === true);
 
+    // Two deletions racing past the initial guard must not empty a profile
+    // whose last two spaces are both being deleted.
+    await Tabs.createSpace({ request_id: "race-a", name: "Race A", activate: false });
+    const race = __spacesState().spaces;
+    check("race fixture has two spaces", race.length === 2);
+    const raceResults = await Promise.all([
+      Tabs.deleteSpace({ request_id: "race-1", space: race[0].id }),
+      Tabs.deleteSpace({ request_id: "race-2", space: race[1].id }),
+    ]);
+    check(
+      "one racing deletion is accepted",
+      raceResults.filter((result) => result.accepted === true).length === 1,
+    );
+    check(
+      "the profile still owns a space after the race",
+      __spacesState().spaces.some(
+        (entry) => entry.profile_id === race[0].profile_id,
+      ),
+    );
+
     // A stale cache entry whose identity was re-minted to another space must
     // not erase that space's data: the durable identity wins over the cache.
     reset();
