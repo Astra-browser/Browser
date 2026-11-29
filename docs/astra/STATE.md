@@ -1,4 +1,4 @@
-﻿# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
+# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
 
 Legend: `todo` Â· `doing` (locked) Â· `blocked` Â· `done`. A `doing` row's Agent+Branch
 lock it: no other agent may touch that task, its files, or its branch.
@@ -2822,3 +2822,10 @@ no matching event arrives.
 **E-05 finding (2026-11-23): `forge config` skips the WASI sysroot, and `MOZ_OBJDIR` must use forward slashes.** Two configure failures that only the `forge` path shows. (1) `--objdir D:\astra-build\obj-160-windows` is written verbatim into `out/mozconfig.windows`, and mozbuild mangles the backslashes into `D:/astra-buildobject-160-windows`, silently building into a stray directory; pass `D:/astra-build/obj-160-windows`. (2) `tools/setup-windows.ps1` owns a `Find-WasiSysroot` routine that appends `ac_add_options --with-wasi-sysroot=`, but `forge config` renders `config/mozconfig.windows` itself and never runs it, so mach stops at `Cannot find wasi headers`. The sysroot is `D:\astra-build\wasi-34\wasi-sysroot-34.0`. Anyone following `UPSTREAM.md` instead of `setup.sh` hits both.
 
 **E-05 finding: the blocker crate needs a completed vendor.** `mach build` compiles for ~2 minutes and then stops at `error: no matching package named adblock found` (`config/.deps/cbindgen-metadata.json.stub`). `ASTRA-0004` declares `adblock = { version = "=0.12.1", ... }`, `Cargo.lock` carries it, and `third_party/rust/adblock` is absent: `forge import` reported `mach vendor rust` **incomplete**. Next step is a real vendor pass (`./mach vendor rust --verbose` in `engine/`) before the build means anything.
+## Security remediation: F-001 boundary parsing (2026-11-30)
+
+Queue base `integration/d66-queue` at `36863020`; issue #33.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| F-001 `gh` wrapper boundary | done | `security/f-001-boundary-parsing` | `crates/astra-agents/src/tools/cli.rs` replaced the write-flag denylist with an explicit per-action option allow-list and starts the child with a cleared, allow-listed environment (D-67). `--jq`/`-q` and `--template`/`-t` are `ToolError::Denied` before spawn; `--json` field selection still works. Verified: `repro/B1 ... --jq env.REPRO_MARKER` leaked the marker on the base and is refused on this branch; `cargo test -p astra-agents` 113 + 8 + 27 passed; full gate `tools/perf/full-suite.ps1 -SkipLive -SkipPerf` has no failure outside BASELINE_FAILURES.md. |
