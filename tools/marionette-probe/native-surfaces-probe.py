@@ -823,9 +823,10 @@ const done = arguments[arguments.length - 1];
         after: { preloadPromiseSet },
       };
 
-      // #24/D-69: ask for a grouping suggestion itself. The request must yield
-      // no proposal and open no tab-group or AI surface, whichever layer
-      // refuses it; a proposal here is an AI grouping surface in the product.
+      // #24/D-69: ask for a grouping suggestion itself. Only the ML guard is a
+      // refusal; any other error (a missing method, a broken call) is a defect
+      // the row must fail on, and a proposal here is an AI grouping surface.
+      const ML_REFUSAL = "ML engines are not available in Astra.";
       const httpTabs = [...gBrowser.tabs].filter((tab) => {
         const uri = tab.linkedBrowser?.currentURI;
         return uri && (uri.schemeIs("http") || uri.schemeIs("https"));
@@ -842,6 +843,7 @@ const done = arguments[arguments.length - 1];
       const attributesBefore = aiRootAttributes();
       let proposals = null;
       let suggestError = null;
+      let suggestCause = null;
       let suggestTimedOut = false;
       try {
         proposals = await Promise.race([
@@ -855,12 +857,15 @@ const done = arguments[arguments.length - 1];
         ]);
       } catch (e) {
         suggestError = String(e && e.message || e);
+        suggestCause = String(e && e.cause && e.cause.message || "");
       }
       rows["ai.autoTabGroupingSuggest"] = {
-        why: "a grouping suggestion must propose nothing and open no surface",
+        why: "a grouping suggestion must be refused by the ML guard and open no surface",
         candidates: httpTabs.length,
         proposals: Array.isArray(proposals) ? proposals.length : null,
         error: suggestError,
+        cause: suggestCause,
+        refused: [suggestError, suggestCause].includes(ML_REFUSAL),
         timedOut: suggestTimedOut,
         after: {
           groupsUnchanged: groupShape() === shapeBefore,
@@ -1321,14 +1326,12 @@ def main():
             json.dumps(ai_preload)[:700]))
         ai_suggest = entry.get("ai.autoTabGroupingSuggest") or {}
         suggest_after = ai_suggest.get("after") or {}
-        suggest_proposals = ai_suggest.get("proposals")
         checks.append(check(
-            results, "a grouping suggestion proposes nothing and opens no surface",
+            results, "a grouping suggestion is refused by the ML guard and opens no surface",
             (ai_suggest.get("candidates") or 0) > 0
-            and (
-                suggest_proposals == 0
-                or (suggest_proposals is None and ai_suggest.get("error") is not None)
-            )
+            and ai_suggest.get("refused") is True
+            and ai_suggest.get("timedOut") is False
+            and ai_suggest.get("proposals") is None
             and suggest_after.get("groupsUnchanged") is True
             and suggest_after.get("groupMenuOpen") is False
             and suggest_after.get("windowDelta") == 0

@@ -88,24 +88,38 @@ check(
 );
 
 // === The live refusal row still exists ======================================
-// A refusal is only as good as the row that proves it: the probe must ask the
-// product's suggestion entry point, not merely observe that no surface renders.
+// A refusal is only as good as the row that proves it, and the row's verdict is
+// a classification: the ML guard's refusal, never "something threw". Every
+// assertion below is pinned as its own expression, so deleting one is a failure
+// rather than a field name that still appears elsewhere in the file.
 const probe = fs.readFileSync(
   path.join(ROOT, "tools", "marionette-probe", "native-surfaces-probe.py"),
   "utf8",
 );
+const ROW_ASSERTIONS = [
+  'rows["ai.autoTabGroupingSuggest"]',
+  "AutoTabGroupingSuggestions.buildProposals",
+  'const ML_REFUSAL = "ML engines are not available in Astra.";',
+  "[suggestError, suggestCause].includes(ML_REFUSAL)",
+  '(ai_suggest.get("candidates") or 0) > 0',
+  'ai_suggest.get("refused") is True',
+  'ai_suggest.get("timedOut") is False',
+  'ai_suggest.get("proposals") is None',
+  'suggest_after.get("groupsUnchanged") is True',
+  'suggest_after.get("groupMenuOpen") is False',
+  'suggest_after.get("windowDelta") == 0',
+  'suggest_after.get("aiAttributesBefore") == ""',
+  'suggest_after.get("aiAttributes") == ""',
+];
+const missingAssertions = ROW_ASSERTIONS.filter((line) => !probe.includes(line));
 check(
-  "the live probe asks for a grouping suggestion",
-  probe.includes('rows["ai.autoTabGroupingSuggest"]') &&
-    probe.includes("AutoTabGroupingSuggestions.buildProposals"),
+  "the live grouping row keeps every assertion",
+  missingAssertions.length === 0,
+  missingAssertions.join(" | "),
 );
 check(
-  "the live row fails on a proposal, a group menu, a window or an AI attribute",
-  probe.includes("groupsUnchanged") &&
-    probe.includes("groupMenuOpen") &&
-    probe.includes("windowDelta") &&
-    probe.includes("aiAttributes") &&
-    probe.includes("proposals"),
+  "the live grouping row never accepts an arbitrary error as the refusal",
+  !probe.includes('ai_suggest.get("error") is not None'),
 );
 
 // === No grouping surface exists =============================================
