@@ -144,6 +144,65 @@ const generated = run(
 );
 check("generated bindings are excluded", generated.status === 0, report(generated));
 
+const trailing = run(
+  fixture({ "src/a.ts": "export const a = 1; // TODO: finish this\nexport const b = 2;\n" }),
+  ["--density", "off"],
+);
+check("a TODO in a trailing comment after code fails", trailing.status === 1, report(trailing));
+
+const template = run(
+  fixture({
+    "src/a.ts": 'const text = `\n// TODO: not a comment, string content\n`;\nexport const a = 1;\n',
+  }),
+  ["--density", "off"],
+);
+check("a // line inside a multi-line template is string content", template.status === 0, report(template));
+
+const licenceTodo = run(
+  fixture({
+    "src/a.ts": [
+      "// This Source Code Form is subject to the terms of the Mozilla Public",
+      "// TODO: finish this",
+      "export const a = 1;",
+    ].join("\n"),
+  }),
+  ["--density", "off"],
+);
+check("a fix comment inside the licence header is still refused", licenceTodo.status === 1, report(licenceTodo));
+
+const prefixedDeadBlock = run(
+  fixture({
+    "src/a.js": "// Old implementation\n// const before = load();\n// const after = save(before);\nexport const a = 1;\n",
+  }),
+  ["--density", "off"],
+);
+check("dead code after a prose line still fails", prefixedDeadBlock.status === 1, report(prefixedDeadBlock));
+
+const diluted = run(
+  fixture({
+    "src/a.ts": [
+      "/** Documented member one. */",
+      "/** Documented member two. */",
+      "/** Documented member three. */",
+      "/** Documented member four. */",
+      "// ordinary note",
+      "export const a = 1;",
+    ].join("\n"),
+  }),
+  ["--density", "all"],
+);
+check("doc lines do not dilute the density denominator", diluted.status === 1, report(diluted));
+
+const noBase = run(fixture({ "src/a.ts": "export const a = 1;\n" }), ["--base", "origin/does-not-exist"]);
+check("an unresolvable density base fails instead of skipping", noBase.status === 1, report(noBase));
+check("the failure names density and the base", /density cannot run/.test(report(noBase)), report(noBase));
+
+const workflows = run(
+  fixture({ ".github/workflows/x.yml": "# TODO: unreferenced\nname: x\n" }),
+  ["--density", "off"],
+);
+check("workflow YAML under .github is scanned", workflows.status === 1, report(workflows));
+
 const unknown = spawnSync(process.execPath, [TOOL, "--nope"], { encoding: "utf8" });
 check("an unknown flag is a usage error", unknown.status !== 0, report(unknown));
 

@@ -5,7 +5,9 @@
 //      without a reference on the same line (`#123`, an http(s) URL, or a
 //      `*.md` path that tracks the work).
 //   2. a run of commented-out code.
-//   3. a file more than 20% comment by non-blank lines.
+//   3. a file more than 20% comment by non-blank lines, counting ordinary
+//      comments and code only: documentation and licence lines are not
+//      sediment and are excluded from both sides of the ratio.
 // When it fails, delete the sediment, move the reasoning into a check or an ADR
 // (ADR-0002), and reference the ticket that owns the remaining work. Do not add
 // a baseline, a suppression or a wider scan.
@@ -14,15 +16,16 @@
 // predate the rule are still measured and printed as debt, because the tree was
 // written before D-66; they fail the day a change adds a file over the limit.
 // `--density all` measures the whole tree (the debt report), `--density off`
-// measures none. This is the recorded trade-off in D-66: no allowlist file
-// exists, and no new file escapes.
+// measures none. This is the trade-off recorded in D-69: no allowlist file
+// exists, and no new file escapes. A missing base ref is a failure, not a skip.
 //
-// A comment is a `//`, `/* */`, `<!-- -->` or `#` comment. Doc comments
-// (`/** */`, `///`, `//!`) are documentation of the interface, not sediment;
-// licence headers are legal text. Neither counts toward density. Both still
-// count for rules 1 and 2.
+// A comment is a `//`, `/* */`, `<!-- -->` or `#` comment outside a string.
+// String state (including a multi-line template literal) carries across lines,
+// so `//` inside a string is content, and a trailing comment after code is
+// still a comment. Doc comments (`/** */`, `///`, `//!`) and licence headers
+// do not count toward density; both still count for rules 1 and 2.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,7 +33,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SKIP_DIRS = new Set([
   "node_modules", "dist", "build", ".svelte-kit", "coverage", "out", "target",
   "third_party", "other-licenses", "nsprpub", "engine", ".git", ".venv",
-  "obj-astra-windows", "obj-astra-linux", "golden",
+  "obj-astra-windows", "obj-astra-linux", "golden", ".scratch",
 ]);
 const SKIP_PREFIXES = ["patches/", "tests/golden/"];
 // The check names the patterns it forbids, so it is exempt from its own scan.
@@ -65,12 +68,12 @@ function language(path) {
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith(".") && entry.name !== ".") continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) walk(full, out);
       continue;
     }
+    if (!entry.isFile()) continue;
     if (language(entry.name)) out.push(full);
   }
   return out;
@@ -86,88 +89,8 @@ function isSkipped(path) {
   return SKIP_PREFIXES.some(prefix => path.startsWith(prefix));
 }
 
-/**
- * Classifies every line of a file. Returns, per line: the raw text, whether the
- * line holds a comment, whether that comment is documentation, and whether the
- * line holds code.
- */
-export function classify(source, kind) {
-  const lines = source.split(/\r?\n/);
-  const cLike = kind === "c";
-  const out = [];
-  let block = null; // "doc" | "plain"
-  let html = false;
-  let licence = 0;
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const raw = lines[index];
-    const line = raw.trim();
-    if (!line) {
-      out.push({ raw, blank: true, comment: false, doc: false, code: false, text: "" });
-      continue;
-    }
-    if (index < 6 && /This Source Code Form|SPDX-License-Identifier/i.test(line)) licence = 3;
-    const inLicence = licence > 0;
-    if (licence > 0) licence -= 1;
-
-    let comment = false;
-    let doc = false;
-    let code = false;
-    let text = "";
-
-    if (block) {
-      comment = true;
-      doc = block === "doc";
-      text = stripMarker(line);
-      if (line.includes("*/")) block = null;
-    } else if (html) {
-      comment = true;
-      text = stripMarker(line);
-      if (line.includes("-->")) html = false;
-    } else if (cLike) {
-      if (line.startsWith("<!--")) {
-        comment = true;
-        text = stripMarker(line);
-        if (!line.includes("-->", 4)) html = true;
-      } else if (line.startsWith("/**")) {
-        comment = true;
-        doc = true;
-        text = stripMarker(line);
-        if (!line.includes("*/", 3)) block = "doc";
-      } else if (line.startsWith("/*")) {
-        comment = true;
-        text = stripMarker(line);
-        if (!line.includes("*/", 2)) block = "plain";
-      } else if (/^\/\/[/!]/.test(line)) {
-        comment = true;
-        doc = true;
-        text = stripMarker(line);
-      } else if (line.startsWith("//")) {
-        comment = true;
-        text = stripMarker(line);
-      } else {
-        code = true;
-      }
-    } else if (line.startsWith("#") && !line.startsWith("#!") && !line.startsWith("#[")) {
-      comment = true;
-      text = stripMarker(line);
-    } else {
-      code = true;
-    }
-
-    if (inLicence) {
-      comment = false;
-      doc = false;
-      code = false;
-      text = "";
-    }
-    out.push({ raw, blank: false, comment, doc, code, text });
-  }
-  return out;
-}
-
-function stripMarker(line) {
-  return line
+function stripMarker(text) {
+  return text
     .replace(/^<!--/, "")
     .replace(/^\/\*+/, "")
     .replace(/^\*+\/?/, "")
@@ -176,6 +99,191 @@ function stripMarker(line) {
     .replace(/-->$/, "")
     .replace(/\*\/$/, "")
     .trim();
+}
+
+function skipQuoted(line, start) {
+  const quote = line[start];
+  let index = start + 1;
+  while (index < line.length) {
+    if (line[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (line[index] === quote) return index + 1;
+    index += 1;
+  }
+  return line.length;
+}
+
+/** Index of the closing backtick at or after `start`, or -1 when it spans. */
+function closeTemplate(line, start) {
+  let index = start;
+  while (index < line.length) {
+    if (line[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (line[index] === "`") return index;
+    index += 1;
+  }
+  return -1;
+}
+
+/**
+ * Scans one line, carrying comment and string state in and out. `sawCode` is
+ * true when the line holds anything outside a comment (a string counts), and
+ * `comment`/`text` describe the comment part even when code precedes it.
+ */
+function scanLine(raw, kind, state) {
+  let index = 0;
+  let sawCode = false;
+  let comment = false;
+  let doc = false;
+  let text = "";
+  let mode = state.mode;
+
+  while (index < raw.length) {
+    if (mode === "block" || mode === "blockDoc") {
+      const end = raw.indexOf("*/", index);
+      comment = true;
+      doc = doc || mode === "blockDoc";
+      const stop = end === -1 ? raw.length : end;
+      text += ` ${stripMarker(raw.slice(index, stop))}`;
+      if (end === -1) return { sawCode, comment, doc, text: text.trim(), mode };
+      index = end + 2;
+      mode = "code";
+      continue;
+    }
+    if (mode === "html") {
+      const end = raw.indexOf("-->", index);
+      comment = true;
+      const stop = end === -1 ? raw.length : end;
+      text += ` ${stripMarker(raw.slice(index, stop))}`;
+      if (end === -1) return { sawCode, comment, doc, text: text.trim(), mode };
+      index = end + 3;
+      mode = "code";
+      continue;
+    }
+    if (mode === "template") {
+      const close = closeTemplate(raw, index);
+      sawCode = true;
+      if (close === -1) return { sawCode, comment, doc, text: text.trim(), mode };
+      index = close + 1;
+      mode = "code";
+      continue;
+    }
+
+    const char = raw[index];
+    if (kind === "c") {
+      if (char === "/" && raw[index + 1] === "/") {
+        comment = true;
+        doc = raw[index + 2] === "/" || raw[index + 2] === "!";
+        text += ` ${stripMarker(raw.slice(index))}`;
+        break;
+      }
+      if (char === "/" && raw[index + 1] === "*") {
+        const isDoc = raw[index + 2] === "*";
+        const end = raw.indexOf("*/", index + 2);
+        comment = true;
+        doc = doc || isDoc;
+        const stop = end === -1 ? raw.length : end;
+        text += ` ${stripMarker(raw.slice(index, stop))}`;
+        if (end === -1) return { sawCode, comment, doc, text: text.trim(), mode: isDoc ? "blockDoc" : "block" };
+        index = end + 2;
+        continue;
+      }
+      if (char === "<" && raw.startsWith("<!--", index)) {
+        const end = raw.indexOf("-->", index + 4);
+        comment = true;
+        const stop = end === -1 ? raw.length : end;
+        text += ` ${stripMarker(raw.slice(index, stop))}`;
+        if (end === -1) return { sawCode, comment, doc, text: text.trim(), mode: "html" };
+        index = end + 3;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        sawCode = true;
+        index = skipQuoted(raw, index);
+        continue;
+      }
+      if (char === "`") {
+        sawCode = true;
+        const close = closeTemplate(raw, index + 1);
+        if (close === -1) return { sawCode, comment, doc, text: text.trim(), mode: "template" };
+        index = close + 1;
+        continue;
+      }
+    } else if (char === "#" && (index === 0 || /\s/.test(raw[index - 1]))) {
+      if (index === 0 && raw.startsWith("#!")) break;
+      comment = true;
+      text += ` ${stripMarker(raw.slice(index))}`;
+      break;
+    } else if (char === '"' || char === "'") {
+      sawCode = true;
+      index = skipQuoted(raw, index);
+      continue;
+    }
+    if (!/\s/.test(char)) sawCode = true;
+    index += 1;
+  }
+  return { sawCode, comment, doc, text: text.trim(), mode };
+}
+
+/** The leading comment block is a licence header when it carries the text. */
+function licenceLines(lines) {
+  let start = 0;
+  while (start < lines.length && !lines[start].trim()) start += 1;
+  if (start >= lines.length) return new Set();
+  const first = lines[start].trim();
+  let end = start;
+  if (first.startsWith("/*")) {
+    while (end < lines.length) {
+      const closes = lines[end].includes("*/");
+      end += 1;
+      if (closes) break;
+    }
+  } else if (first.startsWith("//") || first.startsWith("#")) {
+    const marker = first.startsWith("//") ? "//" : "#";
+    while (end < lines.length && lines[end].trim().startsWith(marker)) end += 1;
+  } else {
+    return new Set();
+  }
+  const header = lines.slice(start, end).join("\n");
+  if (!/This Source Code Form|SPDX-License-Identifier/i.test(header)) return new Set();
+  const marked = new Set();
+  for (let index = start; index < end; index += 1) marked.add(index);
+  return marked;
+}
+
+/**
+ * Classifies every line of a file. Returns, per line: the raw text, whether the
+ * line holds a comment, whether that comment is documentation or part of the
+ * licence header, and whether the line holds code.
+ */
+export function classify(source, kind) {
+  const lines = source.split(/\r?\n/);
+  const licence = licenceLines(lines);
+  const state = { mode: "code" };
+  const out = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index];
+    if (!raw.trim()) {
+      out.push({ raw, blank: true, comment: false, doc: false, licence: false, code: false, text: "" });
+      continue;
+    }
+    const scanned = scanLine(raw, kind, state);
+    state.mode = scanned.mode;
+    out.push({
+      raw,
+      blank: false,
+      comment: scanned.comment,
+      doc: scanned.doc,
+      licence: licence.has(index),
+      code: scanned.sawCode,
+      text: scanned.text,
+    });
+  }
+  return out;
 }
 
 export function fixComments(path, lines) {
@@ -193,18 +301,24 @@ export function commentedOutCode(path, lines) {
   const findings = [];
   let run = [];
   const flush = () => {
-    const codeLines = run.filter(item => CODE_START.test(item.text));
-    // Two adjacent statement lines, each terminated like code, are a dead
-    // block. One match is prose that happens to start a line the same way.
-    const terminated = run.every(item => CODE_END.test(item.text));
-    if (codeLines.length >= 2 && terminated) {
-      findings.push({ path, line: run[0].index + 1, rule: "commented-out code", text: run[0].text });
+    let sequence = [];
+    const commit = () => {
+      const starts = sequence.filter(item => CODE_START.test(item.text)).length;
+      if (sequence.length >= 2 && starts >= 1) {
+        findings.push({ path, line: sequence[0].index + 1, rule: "commented-out code", text: sequence[0].text });
+      }
+      sequence = [];
+    };
+    for (const item of run) {
+      if (CODE_END.test(item.text)) sequence.push(item);
+      else commit();
     }
+    commit();
     run = [];
   };
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (!line.comment || line.doc || !line.text) {
+    if (!line.comment || line.doc || line.code || !line.text) {
       flush();
       continue;
     }
@@ -218,9 +332,9 @@ export function density(path, lines) {
   let nonBlank = 0;
   let comment = 0;
   for (const line of lines) {
-    if (line.blank) continue;
+    if (line.blank || line.doc || line.licence) continue;
     nonBlank += 1;
-    if (line.comment && !line.doc) comment += 1;
+    if (line.comment && !line.code) comment += 1;
   }
   return { path, comment, nonBlank, ratio: nonBlank ? comment / nonBlank : 0 };
 }
@@ -281,22 +395,25 @@ function main(argv) {
   const root = options.root;
   const files = walk(root).sort();
   const findings = [];
-  let debt = 0;
-
   let added = null;
+  let debt = 0;
   let scope = "density off";
+
   if (options.density !== "off") {
     const base = resolveBase(root, options.base);
-    added = options.density === "all" || base === null ? null : addedFiles(root, base);
-    if (options.density === "added" && base === null) {
-      console.error("comment-rules: density SKIP (no base ref; pass --base)");
-      added = new Set();
+    if (options.density === "added") {
+      const hint = options.base || BASE_CANDIDATES.join(", ");
+      if (base === null) {
+        console.error(`comment-rules: density cannot run: no base ref (${hint}). Fetch it, pass --base, or pass --density off.`);
+        process.exit(1);
+      }
+      added = addedFiles(root, base);
+      if (added === null) {
+        console.error(`comment-rules: density cannot run: no merge base with ${base}. Fetch it, pass --base, or pass --density off.`);
+        process.exit(1);
+      }
     }
-    if (options.density === "added" && added === null) {
-      console.error(`comment-rules: density SKIP (no merge base with ${base ?? "the base branch"}; pass --base)`);
-      added = new Set();
-    }
-    scope = options.density === "all" ? "density all" : `density added (base ${base ?? "none"})`;
+    scope = options.density === "all" ? "density all" : `density added (base ${base})`;
   }
 
   for (const file of files) {
