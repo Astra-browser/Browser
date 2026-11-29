@@ -129,7 +129,7 @@ proc = subprocess.Popen(
     [BIN, "-profile", profile, "-no-remote", "-remote-allow-system-access",
      "--marionette", "about:blank"],
     cwd=os.path.dirname(BIN), stdout=log, stderr=subprocess.STDOUT,
-    start_new_session=True, env=env)
+    start_new_session=True)
 
 STEPS = []
 def step(name, ok, detail=None):
