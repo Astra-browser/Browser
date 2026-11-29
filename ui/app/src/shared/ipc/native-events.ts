@@ -46,6 +46,13 @@ type PayloadEvent<T> = { payload: T };
 type Listener<T> = (event: PayloadEvent<T>) => void;
 type PresentationTab = { tab: TabChanged; active: string | null };
 
+/** The reader state of one tab, as the engine's reader actor reports it. */
+export type ReaderChanged = {
+  astra_tab_id: string;
+  enabled: boolean;
+  available: boolean;
+};
+
 function scopedEvent<T>(name: string) {
   return {
     listen(listener: Listener<T>): Promise<() => void> {
@@ -96,6 +103,7 @@ export const nativeEventNames = {
   keymapChanged: "astra:keymap-changed",
   importProgress: "astra:import-progress",
   find: "astra:find",
+  reader: "astra:reader",
   searchChanged: "astra:search",
   layoutChanged: "astra:layout",
   mediaPlayerChanged: "astra:media-player",
@@ -169,6 +177,7 @@ export const events = {
   keymapChanged: scopedEvent<KeymapChanged>(nativeEventNames.keymapChanged),
   importProgress: scopedEvent<ImportJobView>(nativeEventNames.importProgress),
   find: scopedEvent<FindResultView>(nativeEventNames.find),
+  reader: scopedEvent<ReaderChanged>(nativeEventNames.reader),
   searchChanged: scopedEvent<SearchChanged>(nativeEventNames.searchChanged),
   layoutChanged: scopedEvent<LayoutChanged>(nativeEventNames.layoutChanged),
   mediaPlayerChanged: scopedEvent<MediaPlayerChanged>(nativeEventNames.mediaPlayerChanged),

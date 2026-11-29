@@ -1819,9 +1819,12 @@ fn compute_footprint(root: &Path) -> Result<Footprint, String> {
     })
 }
 
-// `forge footprint`: enforce the §6.7 budget (defaults ≤4100 lines P2/P3,
-// ≤60 patches, ≤8 P3). Always writes out/footprint.json; exits 1 over
-// budget with the offending dimensions named.
+// `forge footprint`: enforce the §6.7 budget (defaults ≤4105 lines P2/P3,
+// ≤60 patches, ≤8 P3). The 4105 ceiling was reviewed with ASTRA-0024
+// (2026-11-29): suppressing the native reader toolbar costs its five body
+// lines and the series had no headroom, so the five lines are a recorded
+// increase rather than hidden inside another patch. Always writes
+// out/footprint.json; exits 1 over budget with the offending dimensions named.
 fn cmd_footprint(
     root: &Path,
     max_lines: usize,
@@ -2297,14 +2300,14 @@ fn main() {
             cmd_import(&root, check_only, os)
         }
         Some("footprint") => {
-            let mut max_lines = 4100usize;
+            let mut max_lines = 4105usize;
             let mut max_patches = 60usize;
             let mut max_p3 = 8usize;
             let mut it = args.iter().skip(1);
             while let Some(a) = it.next() {
                 let mut val = || it.next().map(|s| s.as_str()).unwrap_or("");
                 match a.as_str() {
-                    "--max-lines" => max_lines = val().parse().unwrap_or(4100),
+                    "--max-lines" => max_lines = val().parse().unwrap_or(4105),
                     "--max-patches" => max_patches = val().parse().unwrap_or(60),
                     "--max-p3" => max_p3 = val().parse().unwrap_or(8),
                     other => {

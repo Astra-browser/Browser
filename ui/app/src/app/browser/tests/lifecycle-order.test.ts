@@ -57,6 +57,7 @@ it("keeps the browser startup order", () => {
     "blocker",
     "layout",
     "keydown",
+    "reader",
   ]);
 });
 
@@ -88,6 +89,7 @@ it("keeps the browser teardown order", () => {
     "ui-commands",
     "keymap",
     "find-in-page",
+    "reader",
     "browser-import",
     "layout",
     "keydown",
