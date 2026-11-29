@@ -374,6 +374,32 @@ mod tests {
     use crate::approvals::classify;
     use crate::tools::ToolCall;
 
+    /// Serialises the one test that writes a process environment variable.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Sets a process variable for one test and restores the prior value.
+    struct EnvGuard {
+        name: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(name: &'static str, value: &str) -> Self {
+            let previous = std::env::var_os(name);
+            std::env::set_var(name, value);
+            Self { name, previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
     #[test]
     fn allowlisted_reads_pass_writes_denied() {
         let fake = FakeCli::new();
@@ -499,6 +525,7 @@ mod tests {
     // an evaluator. This test fails on the base tree, which inherits all of it.
     #[test]
     fn live_runner_child_environment_is_limited_to_the_allow_list() {
+        let _env = ENV_LOCK.lock().expect("env lock");
         let dir = std::env::temp_dir().join(format!(
             "astra-gh-env-mock-{}-{}",
             std::process::id(),
@@ -536,11 +563,8 @@ mod tests {
         let probe = "USERNAME";
         #[cfg(unix)]
         let probe = "USER";
-        if std::env::var_os(probe).is_none() {
-            eprintln!("SKIP: {probe} is unset, so no parent variable can prove the clear");
-            let _ = std::fs::remove_dir_all(&dir);
-            return;
-        }
+        let marker = format!("astra-env-probe-{}", std::process::id());
+        let _probe = EnvGuard::set(probe, &marker);
         let tool = GhTool::new(LiveCliRunner::new(bin.to_string_lossy().to_string()));
         let ok = tool
             .execute(&ToolCall::new("gh", "c1", r#"{"args":["issue","list"]}"#))
@@ -550,6 +574,10 @@ mod tests {
         assert!(
             !body.contains("user-present"),
             "child inherited the parent env: {body}"
+        );
+        assert!(
+            !body.contains(&marker),
+            "child inherited the probe value: {body}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -574,6 +602,7 @@ mod tests {
 
     #[test]
     fn live_runner_against_mocked_gh_binary() {
+        let _env = ENV_LOCK.lock().expect("env lock");
         // Mocked `gh`: a temp executable shell script echoing its argv as
         // JSON. Proves argv plumbing through the real spawn path.
         let dir = std::env::temp_dir().join(format!(
