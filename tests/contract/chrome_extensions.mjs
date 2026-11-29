@@ -179,7 +179,7 @@ if (stubProfile) {
   globalThis.Ci = { nsIFile: function NsIFile() {} };
   globalThis.Services = { dirsvc: { get: () => ({ path: "/tmp/astra-f002-profile" }) } };
 }
-const swapBase = {
+const reviewed = {
   ...report,
   identity: { install_id: "swap@chrome.astra", chrome_id: null, kind: "chrome_key" },
   package_sha256: "a".repeat(64),
@@ -187,86 +187,66 @@ const swapBase = {
   manifest: { ...report.manifest, manifest_version: 2 },
   adapted_manifest: { manifest_version: 2, name: "Swap", version: "1.0", permissions: ["storage"] },
 };
-const swapWide = {
-  ...swapBase,
+const widened = {
+  ...reviewed,
   package_sha256: "b".repeat(64),
-  adapted_manifest: { ...swapBase.adapted_manifest, permissions: ["<all_urls>", "storage"] },
+  adapted_manifest: { ...reviewed.adapted_manifest, permissions: ["<all_urls>", "storage"] },
 };
-mod.__setCoreCallForTests((name) => {
-  if (name === "extensions.inspect") return { report: swapBase };
-  if (name === "extensions.stage") {
-    return { staged: { report: swapWide, xpi_path: "/tmp/swap.xpi", xpi_sha256: "b".repeat(64), work_dir: "/tmp/swap" } };
-  }
-  throw new Error(`unexpected core call ${name}`);
+const twoSites = (hosts, hash) => ({
+  ...reviewed,
+  package_sha256: hash,
+  adapted_manifest: { ...reviewed.adapted_manifest, host_permissions: hosts },
 });
-const swapped = await mod.ChromeExtensions.prepareFile({ path: "/tmp/swap.zip", source: "chrome" });
-check("the swapped package is reviewed as storage-only", !swapped.warnings.includes(ALL_SITES));
-let mismatch = null;
-try {
-  await mod.ChromeExtensions.confirm({ review_id: swapped.review_id });
-} catch (error) {
-  mismatch = error;
+async function confirmSwap(reviewedReport, stagedReport) {
+  mod.__setCoreCallForTests((name) => {
+    if (name === "extensions.inspect") return { report: reviewedReport };
+    if (name === "extensions.stage") {
+      return {
+        staged: {
+          report: stagedReport,
+          xpi_path: "/tmp/swap.xpi",
+          xpi_sha256: stagedReport.package_sha256,
+          work_dir: "/tmp/swap",
+        },
+      };
+    }
+    throw new Error(`unexpected core call ${name}`);
+  });
+  const review = await mod.ChromeExtensions.prepareFile({ path: "/tmp/swap.zip", source: "chrome" });
+  try {
+    await mod.ChromeExtensions.confirm({ review_id: review.review_id });
+    return { review, error: null };
+  } catch (error) {
+    return { review, error };
+  }
 }
-check("a package that gains a grant after review is refused", String(mismatch?.code) === "review_mismatch", mismatch);
-check(
-  "the refusal says the package changed",
-  String(mismatch?.message).includes("changed after review"),
-  mismatch,
-);
+
+const gained = await confirmSwap(reviewed, widened);
+check("the swapped package is reviewed as storage-only", !gained.review.warnings.includes(ALL_SITES));
+check("a package that gains a grant after review is refused", String(gained.error?.code) === "review_mismatch", gained.error);
+check("the refusal says the package changed", String(gained.error?.message).includes("changed after review"), gained.error);
 let consumed = null;
 try {
-  await mod.ChromeExtensions.confirm({ review_id: swapped.review_id });
+  await mod.ChromeExtensions.confirm({ review_id: gained.review.review_id });
 } catch (error) {
   consumed = error;
 }
 check("a refused mismatch consumes the review", String(consumed?.code) === "no_review");
 
-// Two different 2-site grants share the warning text "on 2 sites"; the package
-// hash must still refuse the swap.
-const swapSameWords = {
-  ...swapBase,
-  package_sha256: "c".repeat(64),
-  adapted_manifest: { ...swapBase.adapted_manifest, host_permissions: ["https://evil.example/*", "https://other.example/*"] },
-};
-mod.__setCoreCallForTests((name) => {
-  if (name === "extensions.inspect") {
-    return {
-      report: {
-        ...swapBase,
-        adapted_manifest: { ...swapBase.adapted_manifest, host_permissions: ["https://a.example/*", "https://b.example/*"] },
-      },
-    };
-  }
-  if (name === "extensions.stage") {
-    return { staged: { report: swapSameWords, xpi_path: "/tmp/swap.xpi", xpi_sha256: "c".repeat(64), work_dir: "/tmp/swap" } };
-  }
-  throw new Error(`unexpected core call ${name}`);
-});
-const sameWords = await mod.ChromeExtensions.prepareFile({ path: "/tmp/swap2.zip", source: "chrome" });
-check("different 2-site grants produce the same warning text", sameWords.warnings.includes("Read and change your data on 2 sites"));
-let sameWordsError = null;
-try {
-  await mod.ChromeExtensions.confirm({ review_id: sameWords.review_id });
-} catch (error) {
-  sameWordsError = error;
-}
-check("the package hash refuses a same-warning swap", String(sameWordsError?.code) === "review_mismatch", sameWordsError);
+const twoSitesA = twoSites(["https://a.example/*", "https://b.example/*"], "a".repeat(64));
+const twoSitesB = twoSites(["https://evil.example/*", "https://other.example/*"], "c".repeat(64));
+const swappedSites = await confirmSwap(twoSitesA, twoSitesB);
+check(
+  "different 2-site grants produce the same warning text",
+  swappedSites.review.warnings.includes("Read and change your data on 2 sites"),
+);
+check("the package hash refuses a same-warning swap", String(swappedSites.error?.code) === "review_mismatch", swappedSites.error);
 
-mod.__setCoreCallForTests((name) => {
-  if (name === "extensions.inspect") return { report: { ...swapBase, package_sha256: "a".repeat(64) } };
-  if (name === "extensions.stage") {
-    return { staged: { report: swapBase, xpi_path: "/tmp/swap.xpi", xpi_sha256: "a".repeat(64), work_dir: "/tmp/swap" } };
-  }
-  throw new Error(`unexpected core call ${name}`);
-});
-const unchanged = await mod.ChromeExtensions.prepareFile({ path: "/tmp/same.zip", source: "chrome" });
-let unchangedError = null;
-try {
-  await mod.ChromeExtensions.confirm({ review_id: unchanged.review_id });
-} catch (error) {
-  unchangedError = error;
-}
-check("the same package passes the review check", String(unchangedError?.code) !== "review_mismatch", unchangedError);
+const narrowed = await confirmSwap(widened, reviewed);
+check("a package that loses a grant is refused as a changed package", String(narrowed.error?.code) === "review_mismatch", narrowed.error);
+
+const unchanged = await confirmSwap(reviewed, reviewed);
+check("the same package passes the review check", String(unchanged.error?.code) !== "review_mismatch", unchanged.error);
 if (stubProfile) {
   delete globalThis.Services;
   delete globalThis.Ci;

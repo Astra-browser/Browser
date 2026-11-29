@@ -134,9 +134,6 @@ const PERMISSION_TEXT = {
   webNavigation: "Read the address of pages as you browse",
 };
 
-// A site grant lives in `host_permissions` (MV3), host entries in `permissions`
-// (MV2) or `content_scripts[].matches`; all three must reach the review the
-// install prompt is auto-answered from.
 const WEBSITE_SCHEME = /^(?:\*|[a-z][a-z0-9+.-]*):\/\//iu;
 
 function isWebsiteGrant(value) {
@@ -559,6 +556,12 @@ async function moveStaged(staged, installId, version) {
   }
 }
 
+async function refuseReview(key, code, message, ...dirs) {
+  await discardStaging(...dirs);
+  REVIEWS.delete(key);
+  throw fail(code, message);
+}
+
 async function discardStaging(...dirs) {
   const ioUtils = io();
   for (const dir of dirs) {
@@ -630,8 +633,7 @@ export const ChromeExtensions = {
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("no_review", "this review is no longer available");
     if (entry.report.security?.blocked === true) {
-      REVIEWS.delete(key);
-      throw fail("blocked", BLOCKED_MESSAGE);
+      await refuseReview(key, "blocked", BLOCKED_MESSAGE);
     }
     const destination = `${root()}/staging/${key}`;
     let staged = null;
@@ -650,25 +652,23 @@ export const ChromeExtensions = {
       throw error;
     }
 
-    // Stage re-reads the package: install only the bytes the review hashed, or
-    // a swap after review would grant access the user never saw.
     const report = staged.report;
     if (!report || typeof report !== "object" || !report.identity) {
-      REVIEWS.delete(key);
-      throw fail("stage_failed", "the adapter produced no report for the package");
+      await refuseReview(key, "stage_failed", "the adapter produced no report for the package", destination);
     }
     if (report.security?.blocked === true) {
-      await discardStaging(destination);
-      REVIEWS.delete(key);
-      throw fail("blocked", BLOCKED_MESSAGE);
+      await refuseReview(key, "blocked", BLOCKED_MESSAGE, destination);
     }
     const stagedHash = String(report.package_sha256 ?? "");
-    if (stagedHash === "" || stagedHash !== String(entry.report.package_sha256 ?? "")) {
-      await discardStaging(destination);
-      REVIEWS.delete(key);
-      throw fail(
+    if (stagedHash === "") {
+      await refuseReview(key, "stage_failed", "the adapter produced no package hash", destination);
+    }
+    if (stagedHash !== String(entry.report.package_sha256 ?? "")) {
+      await refuseReview(
+        key,
         "review_mismatch",
         "the package changed after review; review it again before installing",
+        destination,
       );
     }
 
