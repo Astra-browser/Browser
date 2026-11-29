@@ -35,9 +35,10 @@
 //   reject unknown values.
 //
 // Live binding: in chrome, `ContextualIdentityService` is the source for
-// create/get/list/update/remove and `space.deleted` removes the space's
-// identity (clearData). The in-memory `_identities`/`_jars` remain the Node
-// fallback, so the isolation contract still runs without a binary.
+// create/get/list/update/remove, and `Tabs.deleteSpace` calls
+// `releaseSpaceContext` before it drops the space. The in-memory
+// `_identities`/`_jars` remain the Node fallback, so the isolation contract
+// still runs without a binary.
 //
 // Mapping (S-02 decision):
 // - one Astra space ↔ one contextual identity; `container_ref` on the space
@@ -87,14 +88,14 @@ function liveRecord(identity, ephemeral = false) {
   };
 }
 
+const SPACE_RE = /^space-(\d+)$/u;
+
 function spaceNumber(space) {
-  const m = /^space-(\d+)$/u.exec(String(space ?? ""));
+  const m = SPACE_RE.exec(String(space ?? ""));
   if (!m) return 0;
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n > 1 ? n - 1 : 0;
 }
-
-const SPACE_ID_RE = /^space-\d+$/u;
 
 function identityNameForSpace(space) {
   return `Astra ${space}`;
@@ -156,12 +157,15 @@ export function userContextForSpace(space) {
     return fallback;
   }
   try {
+    const listed = liveIdentityList(svc);
+    if (listed.error) throw listed.error;
     const name = identityNameForSpace(space);
-    const existing = svc
-      .getPublicIdentities()
-      .find((identity) => identity.name === name);
+    const existing = listed.identities.find(
+      (identity) => identity.name === name,
+    );
     const identity = existing ?? svc.create(name, "circle", "blue");
-    const context = Number(identity.userContextId) || 0;
+    const context = contextOfIdentity(identity);
+    if (!context) throw new Error("identity has no userContextId");
     _spaceContexts.set(space, context);
     return context;
   } catch {
@@ -177,7 +181,7 @@ export function userContextForSpace(space) {
  * is erased and no identity for the space survives.
  */
 export async function releaseSpaceContext(space) {
-  if (typeof space !== "string" || !SPACE_ID_RE.test(space)) return false;
+  if (typeof space !== "string" || !SPACE_RE.test(space)) return false;
   const cached = _spaceContexts.get(space);
   _spaceContexts.delete(space);
   const svc = liveIdentityService();

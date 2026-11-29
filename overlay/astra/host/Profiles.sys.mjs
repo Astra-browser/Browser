@@ -910,8 +910,8 @@ export const Profiles = {
     }
     if (!removed) return no();
     // Every space of the profile leaves with it: its tabs close and
-    // `space.deleted` lets the content binding drop each container and its
-    // site data. Spaces are never handed to another profile.
+    // `deleteSpace` releases each container and its site data before it
+    // reports success. Spaces are never handed to another profile.
     const owned = spacesForProfile(profile).map((space) => space.id);
     unbindProfileSpace(profile);
     for (const space of owned) {
