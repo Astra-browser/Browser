@@ -185,6 +185,7 @@ else
     "search_theme:tools/marionette-probe/search-theme-probe.py:outdir"
     "window_radius:tools/marionette-probe/window-radius-probe.py:none"
     "fullscreen:tools/marionette-probe/fullscreen-probe.py:none"
+    "reader_mode:tools/marionette-probe/reader-mode-probe.py:none"
     "native_surfaces:tools/marionette-probe/native-surfaces-probe.py:dirs"
     "owner_report:tools/marionette-probe/owner-report-probe.py:outdir"
     "sidebar_shield:tools/marionette-probe/sidebar-shield-probe.py:outdir"

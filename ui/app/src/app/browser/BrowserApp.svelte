@@ -125,6 +125,10 @@
       notices.show(m.notice_print_unavailable(), "data");
       return;
     }
+    if (command.id === "notice.reader-unavailable") {
+      notices.show(m.notice_reader_unavailable(), "data");
+      return;
+    }
     if (command.id.startsWith("launcher.edit=")) {
       try {
         launcherSeed = decodeURIComponent(command.id.slice("launcher.edit=".length));

@@ -2,6 +2,7 @@
   import {
     ArrowLeft02Icon,
     ArrowRight02Icon,
+    BookOpen01Icon,
     Cancel01Icon,
     Home01Icon,
     PrinterIcon,
@@ -14,6 +15,7 @@
   import { openAt } from "$features/menus";
   import IconButton from "$shared/ui/IconButton";
   import { tabs } from "$domain/tabs";
+  import { readerState, toggleReader } from "../lib/reader.svelte";
 
   /**
    * The page's own controls: back, forward, reload and home.
@@ -37,6 +39,7 @@
   } = $props();
 
   let active = $derived(tabs.activeTab());
+  const reader = $derived(readerState(active?.id));
 
   // A menu row shows a page, not a stack position; this many is enough to
   // reach back or ahead without turning the menu into a history browser.
@@ -150,6 +153,20 @@
     disabled={active === undefined}
     onclick={() => void commands.runCommand("nav.home").catch(() => {})}
   />
+  {#if reader.available || reader.enabled}
+    <!-- Offered only where the engine reports an article; a pressed control
+         leaves the reader document without any Firefox reader toolbar. -->
+    <IconButton
+      class="page-reader"
+      icon={BookOpen01Icon}
+      label={m.command_page_reader()}
+      shape="rounded"
+      {buttonSize}
+      size={iconSize}
+      active={reader.enabled}
+      onclick={() => toggleReader(active?.id)}
+    />
+  {/if}
   <IconButton
     class="page-print"
     icon={PrinterIcon}

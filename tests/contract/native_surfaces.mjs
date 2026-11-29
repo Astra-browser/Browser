@@ -333,6 +333,16 @@ check(
     .readFileSync(path.join(ROOT, "overlay", "astra", "chrome", "shell-chrome.css"), "utf8")
     .includes("split-view-footer"),
 );
+// The reader document is presentation only: Astra's control enters and leaves
+// it, so the engine's own toolbar must not answer over the article.
+const readerPatch = fs.readFileSync(
+  path.join(ROOT, "patches", "ASTRA-0024-astra-reader-toolbar.patch"),
+  "utf8",
+);
+check(
+  "the native reader toolbar is suppressed",
+  readerPatch.includes(".toolbar-container") && /display:\s*none\s*!important/u.test(readerPatch),
+);
 
 // DOM fullscreen (a video player's own fullscreen): the content slot is only
 // the rectangle the native deck is docked over. If the slot is raised above

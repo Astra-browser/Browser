@@ -237,6 +237,35 @@ worktree is 160. `UPSTREAM.md` does not mention this step. The repair is
 the object database and remain usable as the 3-way base. Without it, 3 of 21
 patches (0003, 0013, 0021) report as conflicts and no 3-way ever runs.
 
+## Reader mode from an Astra control (2026-11-29, branch `fix/wave5-reader`)
+
+Issue #22 (kyoiske/astra#20). The first wrong layer was the command route: the
+model flag `Navigation.setReaderMode` existed and `nav.reader-changed` was
+declared in the host event schema, but no command id reached the model, the
+live content binding never called the engine's reader actor, and the app had no
+control and never forwarded the event.
+
+| Layer | Change | Files |
+|---|---|---|
+| Route | `page.reader` toggles the tab in front; `page.reader.sync` publishes the live state after a tab switch or boot. Both run through the existing `run_command`, so no new wire name or schema command is added. | `overlay/astra/host/Commands.sys.mjs` |
+| Model | `setReaderMode` accepts the live `available` flag in the same write; `getReaderState` reads per tab; a closed tab drops its state. | `overlay/astra/host/Navigation.sys.mjs`, `overlay/astra/host/schemas/navigation.json` |
+| Engine | `readerStateOf` and `toggleReaderBrowser` read `browser.isArticle` / the `about:reader` address and send `Reader:ToggleReaderMode` to the `AboutReader` actor. `Reader:UpdateReaderButton` reports availability per browser, including background tabs. Commits record the state the engine landed on. | `overlay/astra/host/Content.sys.mjs` |
+| Suppression | `ASTRA-0024` hides `.toolbar-container` in the reader document, so no Firefox reader toolbar is drawn over the article. | `patches/ASTRA-0024-astra-reader-toolbar.patch` |
+| UI | A page control in the page-nav group is offered only when the tab reports an article; it reads pressed in reader mode and toggles through `page.reader`. `nav.reader-changed` is forwarded to `astra:reader`. | `features/toolbar/lib/reader.svelte.ts`, `features/toolbar/components/PageNav.svelte`, `shared/ipc/native-events.ts`, `chrome-entry/browser-chrome.ts` |
+
+**Write note (SCOPE rule 5):** `ReaderChanged` is a view type in the handwritten
+`shared/ipc/native-events.ts`, beside the transport it feeds; nothing was added
+to the generated `bindings.ts`. The event name and payload already exist in
+`overlay/astra/host/schemas/events.json`. No command or event name changed.
+
+**Footprint:** ASTRA-0024 adds five counted P2 body lines. The series sat exactly
+on the 4100 ceiling, so `forge/astra-forge/src/main.rs` records a reviewed
+4105 default with that reason; no other patch's counted lines were changed.
+
+**Live probe:** `tools/marionette-probe/reader-mode-probe.py` serves a real
+article over HTTP, drives the Astra control, switches tabs mid-state and reads
+the engine URL afterwards. Registered in both full-suite launchers.
+
 ## Integration: the Phase 7 stack is on main (2026-11-22, owner-directed)
 
 The seven-lane refactor stack was verified lane by lane and merged in order. No
@@ -2165,9 +2194,9 @@ accommodate a change is a failed ticket, not a passing one.
 | U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
 | U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | **done 2026-11-29** - parity was green (U-3). Deleted `History.sys.mjs`, `host/schemas/history.json`, `tests/contract/history_mirror.{mjs,py}` and `docs/astra/HISTORY_MIRROR.md`; removed the HostAPI import/export/reset and the dead private-window `History.visit` guard; `jar.mn` regenerated. One writer remains: `Content.onCommit -> SpaceHistory.noteTabVisit -> HistoryCall`. `history_places` 84/84 and `history_model` 187/187 stay green without edits; new `history_single_path` regression pins it | - |
 | U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
-| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
-| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
-| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | **refused 2026-11-29** (#24, D-69) — upstream's `SmartTabGroupingManager` is an `AIFeature` over ML engines, embeddings and a topic model, and its only entry point is the native tab-group editor panel, so the suggestion needs either the model pipeline (D-65 keeps it inert; ASTRA-0022 refuses `preloadModels`, `createEngine`, `MLEngineParent.getEngine`) or a second tab UI (SCOPE rule 2). A Space is a container, so a group cannot become one without re-opening the page in another partition. Grouping stays the manual `tab_group_*` verbs; group identity stays the engine's and Spaces stay the organisation model. Gate: `tests/contract/spaces_grouping.mjs` 23/23, plus the `ai.autoTabGroupingSuggest` live row (added, unrun until the release gate) | — |
+| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — — code and static gates on `fix/wave5-reader` (see the reader section above); live probe added, not run while the release gate holds the build and Marionette locks |
+| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | **refused 2026-11-29 (D-70)** — translation is an engine AI subsystem: `TranslationsFeature` extends `AIFeature`, `browser.ai.control.translations` is its native AI Controls row, the engine downloads and runs Bergamot models, and ASTRA-0022 makes `TranslationsParent.actorCreated` / `ensurePrefObservers` / `onLocationChange` inert. An Astra surface cannot run without re-enabling those entry points and starting a model, which D-54/D-65 forbid. #23 closed as not planned; no new probe row, because the D-65 rows `ai.translationsActorCreated` and `ai.translationsEnsurePrefObservers` already fail if the actor initialises. | — |
+| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
 | U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
 
 Amended 2026-11-24: this table is priority order, not a dependency graph. Only
@@ -2265,53 +2294,24 @@ a new decision, not a dormant path. Flipping
 `AIWindow.init` until the next window or restart; the pref is not reachable from
 an Astra surface (D-54).
 
-### U-8 evidence: smart grouping is refused (2026-11-29, #24)
+### Translation refusal (D-70, #23)
 
-The base had no grouping feature of its own: no smart-grouping command, event,
-surface, setting or string, and no product source naming the pipeline. An
-"Astra grouping" would therefore have to be built here, and both routes are
-closed by decisions already in force.
+Translation does not work on this base and is not a wiring gap: it is switched
+off at the layer that D-54/D-65 own. `browser.translations.enable` ships false;
+`TranslationsFeature` extends `AIFeature` and reads the native
+`browser.ai.control.translations` AI Controls row; the Bergamot engine downloads
+and runs language models; and ASTRA-0022 returns from
+`TranslationsParent.actorCreated`, `ensurePrefObservers` and `onLocationChange`
+before any state or observer exists. A detect/offer/translate/restore surface
+would need every one of those re-enabled, so #23 is refused rather than wired.
+No control, command, route, empty state or mock detect state was added.
 
-| Route | Why it cannot ship |
-|---|---|
-| Upstream `SmartTabGroupingManager` | An `AIFeature` over ML engines, the shared embeddings model and a topic-generation model; D-65 keeps every engine AI subsystem inert and ASTRA-0022 makes `AutoTabGroupingSuggestions.preloadModels`, `EngineProcess.createEngine` and `MLEngineParent.getEngine` return or throw before anything is loaded. Enabling it would mean reversing D-65 to add a feature nobody asked to buy with a model download. |
-| The native suggestion UI | The smart-suggest button and its suggestions live in the native tab-group editor panel, i.e. a second tab interface in a tab strip Astra does not draw; SCOPE rule 2 forbids it and the ticket's exit allows the refusal instead. |
-| A deterministic "group by domain" Spaces feature | New product surface with no owner ask, and it still cannot become a Space cheaply: a Space is a container, so moving a page into it means re-opening the document in the target partition (`SpaceClone`), losing the page's state; doing it without the re-open would place a page from one partition inside another Space and weaken the isolation boundary. |
-
-What exists and stays is the engine's manual grouping: `tab_group_create`,
-`tab_group_collapse` and `tab_group_ungroup` are routed to `TabGroups.sys.mjs`
-and reached only from a tab's menu and the tab list, and a group that would span
-two container identities is refused (`space_mismatch`).
-
-**Enforcement (D-66/ADR-0002, the check is the rule):**
-`tests/contract/spaces_grouping.mjs` **23/23**. It fails if any product source
-names `SmartTabGrouping`, `AutoTabGroupingSuggestions`,
-`browser.tabs.groups.smart`, `browser.ml.enable` or `browser.smartwindow`; if
-`mozilla.cfg` sets one of those prefs; if ASTRA-0022 stops carrying
-`ML_ENGINE_SUPPRESSED` / `AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED`; if the live
-probe loses its suggestion-refusal row or any one of its assertions (including
-the guard-only error classification); if a command,
-event or binding suggests or clusters; if a Space gains a third creator; or if
-the group module starts touching `space_id`. Its bite was proven by adding a
-file that names the manager and watching the suite fail, then removing it.
-
-**Live:** the refusal row is `ai.autoTabGroupingSuggest` in
-`tools/marionette-probe/native-surfaces-probe.py`, i.e. the same suite the ticket
-names. It collects the window's real `http(s)` tabs and calls
-`AutoTabGroupingSuggestions.buildProposals` on them (the product's suggestion
-request, not just the preload), then fails if it proposes anything, if any tab
-gains a group, if a `tabgroup-menu` is open, if a window was added, or if an AI
-root attribute appeared. The error is classified: only the ML guard's refusal
-(`ML engines are not available in Astra.`, thrown directly or carried as the
-wrapped engine's `cause`) is a refusal, so a missing method or any other error
-fails the row rather than passing it. That row is **unrun on this branch**: the release gate
-holds the build locks, so the live pass belongs to the gate run and the ticket
-is not proven live until it is green. The suite's existing 68 rows were green on
-the amended 160 build (#27), including `preloadModels` not reaching the model
-hub and `createEngine` refusing. No engine patch was added for this ticket.
-
-**Deferred:** none. If a future owner wants suggested grouping, it is a new
-`D-nn` that reopens the AI question, not a dormant path.
+The gate is already live: `native-surfaces-probe.py` rows
+`ai.translationsEnsurePrefObservers` and `ai.translationsActorCreated` fail the
+run if the actor registers an observer or touches state. Those rows stay as
+they are. Reopening translation needs a new decision that lifts the AI gate for
+translation alone, keeps the native selector and panel suppressed, and brings a
+probe amendment plus target-language and per-tab restore design.
 
 ### Wire record: Back/Forward history menu (2026-11-10)
 

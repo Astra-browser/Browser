@@ -23,7 +23,7 @@ const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).h
 const { Commands, addEventListener, __resetForTests } = HostAPI;
 // The same module instance HostAPI re-exports (one URL, one cache entry), so
 // the reopen seam drives the Commands the product calls.
-const { __setReopenForTests, __resetCommandsForTests, __bindPrintWindow, __unbindPrintWindow } =
+const { __setReopenForTests, __resetCommandsForTests, __bindPrintWindow, __unbindPrintWindow, __bindReaderWindow, __unbindReaderWindow } =
   await import(pathToFileURL(path.join(HOST, "Commands.sys.mjs")).href);
 
 __resetForTests();
@@ -141,6 +141,10 @@ for (const id of [
   check("supported() lists the tools", supported.includes("tool.notes") && supported.includes("tool.ai"));
   check("supported() lists the settings sections", supported.includes("settings.ai"));
   check("supported() lists page.print", supported.includes("page.print"));
+  check(
+    "supported() lists the reader toggle and its state read",
+    supported.includes("page.reader") && supported.includes("page.reader.sync"),
+  );
   assert.ok(supported.includes("browser.work"));
 }
 
@@ -361,6 +365,141 @@ for (const id of [
     Commands.run({ id: "page.print", window_id: "win-print" }),
   );
   check("an unbound window prints nothing", unbound.result.accepted === false);
+}
+
+// === Reader mode: the Astra toggle drives the engine's reader document =====
+{
+  const { Tabs, Navigation } = HostAPI;
+
+  // No tab in front: nothing to toggle, and no pretend state.
+  const empty = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader-empty" }),
+  );
+  check("page.reader without a tab is refused", empty.result.accepted === false);
+  check("page.reader without a tab names the refusal", empty.result.reason === "no_tab");
+
+  const made = await Tabs.create({
+    request_id: "reader-tab",
+    url: "https://reader.test/article",
+    window_id: "win-reader",
+  });
+  await Tabs.select({ request_id: "reader-sel", astra_tab_id: made.astra_tab_id });
+  const tabId = made.astra_tab_id;
+
+  const events = [];
+  const off = addEventListener((event) => {
+    if (event.type === "nav.reader-changed") events.push(event.data);
+  });
+
+  // No mounted window: the press is refused by name, never admitted as a
+  // toggle that cannot reach a browser.
+  const silent = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("page.reader without a mounted window is refused", silent.result.accepted === false);
+  check("page.reader without a window names the refusal", silent.result.reason === "unavailable");
+  check(
+    "page.reader without a window asks for the notice",
+    silent.seen.length === 1 && silent.seen[0] === "notice.reader-unavailable",
+  );
+
+  const calls = [];
+  __bindReaderWindow({
+    window_id: "win-reader",
+    reader: (id, action) => {
+      calls.push([id, action]);
+      return { enabled: true, available: true };
+    },
+  });
+
+  const entered = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("page.reader is admitted when the engine toggles", entered.result.accepted === true);
+  check(
+    "page.reader toggles the calling window's tab",
+    calls.length === 1 && calls[0][0] === tabId && calls[0][1] === "toggle",
+    JSON.stringify({ calls, tabId }),
+  );
+  check(
+    "page.reader publishes the engine's answer",
+    events.length === 1 &&
+      events[0].astra_tab_id === tabId &&
+      events[0].enabled === true &&
+      events[0].available === true,
+    JSON.stringify(events),
+  );
+  const stored = await Navigation.getReaderState({ astra_tab_id: tabId });
+  check(
+    "the model keeps the reader state for the tab",
+    stored.enabled === true && stored.available === true,
+  );
+
+  // A tab switch does not move the state to another tab: each tab owns its own.
+  const second = await Tabs.create({
+    request_id: "reader-tab-2",
+    url: "https://reader.test/other",
+    window_id: "win-reader",
+  });
+  await Tabs.select({ request_id: "reader-sel-2", astra_tab_id: second.astra_tab_id });
+  const firstStill = await Navigation.getReaderState({ astra_tab_id: tabId });
+  const secondState = await Navigation.getReaderState({ astra_tab_id: second.astra_tab_id });
+  check(
+    "reader state survives a tab switch",
+    firstStill.enabled === true && secondState.enabled === false,
+  );
+  await Tabs.select({ request_id: "reader-sel-back", astra_tab_id: tabId });
+
+  // Sync publishes what the live browser reports without toggling it.
+  calls.length = 0;
+  __bindReaderWindow({
+    window_id: "win-reader",
+    reader: (id, action) => {
+      calls.push([id, action]);
+      return { enabled: false, available: false };
+    },
+  });
+  events.length = 0;
+  const synced = await capture(() =>
+    Commands.run({ id: "page.reader.sync", window_id: "win-reader" }),
+  );
+  check("page.reader.sync is admitted", synced.result.accepted === true);
+  check(
+    "page.reader.sync reads the page, it does not toggle it",
+    calls.length === 1 && calls[0][1] === "state",
+  );
+  check(
+    "page.reader.sync publishes an unavailable page",
+    events.length === 1 && events[0].enabled === false && events[0].available === false,
+  );
+
+  // A page the engine cannot read is refused, with no state written.
+  __bindReaderWindow({ window_id: "win-reader", reader: () => null });
+  events.length = 0;
+  const ineligible = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("page.reader is refused on a page with no reader view", ineligible.result.accepted === false);
+  check("an ineligible page writes no reader state", events.length === 0);
+
+  // A throwing seam is a refusal, like print.
+  __bindReaderWindow({
+    window_id: "win-reader",
+    reader: () => {
+      throw new Error("gone");
+    },
+  });
+  const thrown = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("a throwing reader seam is a refusal", thrown.result.accepted === false);
+
+  __unbindReaderWindow({ window_id: "win-reader" });
+  const unbound = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("an unbound window toggles nothing", unbound.result.accepted === false);
+  off();
 }
 
 // === The launcher's key toggles once per press ============================

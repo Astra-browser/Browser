@@ -106,7 +106,16 @@
       "properties": {
         "request_id": { "type": "string" },
         "astra_tab_id": { "type": "string" },
-        "enabled": { "type": "boolean" }
+        "enabled": { "type": "boolean" },
+        "available": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "getReaderState": {
+      "type": "object",
+      "properties": {
+        "request_id": { "type": "string" },
+        "astra_tab_id": { "type": "string" }
       },
       "additionalProperties": false
     },
