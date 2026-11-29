@@ -710,6 +710,22 @@ mod tests {
         assert!(!listed.contains(".astra-write-"), "{listed}");
     }
 
+    /// A new file gets owner-only permissions: the temporary file is created
+    /// 0600 and no destination mode exists to restore.
+    #[cfg(unix)]
+    #[test]
+    fn new_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_guard, scoped) = test_jail();
+        write(&scoped, "note.md", "one").unwrap();
+        let mode = fs::metadata(scoped.root().join("note.md"))
+            .expect("written file")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
     #[test]
     fn write_size_cap_and_schemas_and_hooks() {
         let (_guard, scoped) = test_jail();
