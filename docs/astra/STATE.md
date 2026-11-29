@@ -2864,3 +2864,8 @@ checked only the parent.
 | Task | State | Notes |
 |---|---|---|
 | SEC-F006 | done (PR open) | `crates/astra-agents/src/tools/fs.rs`: per-component `symlink_metadata` + canonicalize (a dangling entry now fails resolution instead of being read as absent), reads re-resolve the name after opening, writes published by exclusive temp file + rename in the validated parent so no existing object is modified in place. New checks: `hard_link_write_never_modifies_the_object_outside_the_root` (fails on `36863020`: `left "PWNED-BY-AGENT"` vs `right "OUTSIDE-ORIGINAL"`), `dangling_junction_write_is_denied`, `junction_escape_is_denied`, `symlink_to_an_in_root_file_still_writes`, `replace_publishes_new_content_and_leaves_no_temp_file`, `new_file_is_owner_only`. `cargo test -p astra-agents` 148/148; `cargo clippy -p astra-agents --all-targets` and `cargo fmt --check` clean. Rationale: `DECISIONS.md` D-68. |
+## Security remediation queue (2026-11-30)
+
+| Finding | Task | Status | Branch | Notes |
+|---|---|---|---|---|
+| F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 36863020. `containers_isolation` 142 checks; live `f028_cold_delete` probe fails on base and passes on head; D-67 records the rule. |
