@@ -23,8 +23,15 @@ type Options = {
   /** A drop anywhere but back into the list's own order. */
   drop: (drop: Drop) => void;
   /** The tab under the pointer that this drop should pair with in a split,
-   *  or null for an ordinary placement. */
-  splitTarget?: (id: string, over: Element | null, x: number, y: number) => string | null;
+   *  or null for an ordinary placement. `rect` is that row's box before the
+   *  drag moved anything, when the list can report it. */
+  splitTarget?: (
+    id: string,
+    over: Element | null,
+    rect: DOMRect | null,
+    x: number,
+    y: number,
+  ) => string | null;
   /** Runs a tab-on-tab split instead of a placement. */
   split?: (id: string, target: string) => void;
 };
@@ -130,12 +137,7 @@ export class RowDrag {
       const reorder = this.#options.reorder();
       this.#essential = reorder?.essential ?? false;
       this.#reorder = reorder
-        ? Reorder.begin(
-            this.#options.list(),
-            `tab:${this.#id}`,
-            start.y,
-            this.#options.region?.(),
-          )
+        ? Reorder.begin(this.#options.list(), `tab:${this.#id}`, start.y, this.#options.region?.())
         : null;
     }
     if (!this.#dragging) return;
@@ -166,6 +168,10 @@ export class RowDrag {
     const id = this.#id;
     const reorder = this.#reorder;
     const essential = this.#essential;
+    // The lifted row waits in its slot and the rows it passed have slid
+    // aside, so the DOM under the pointer no longer names the row the person
+    // pointed at. The list's own pre-drag boxes do.
+    const hit = reorder?.rowAt(event.clientX, event.clientY) ?? null;
     if (reorder && this.#frame !== 0) reorder.update(event.clientX, event.clientY);
     this.#release(event);
     this.#reset();
@@ -175,7 +181,14 @@ export class RowDrag {
     // A drop on the middle of another tab is a split gesture, not a
     // placement. It is resolved before the reorder commits so the list never
     // records a move that the split then contradicts.
-    const splitTarget = this.#options.splitTarget?.(id, over, event.clientX, event.clientY) ?? null;
+    const splitTarget =
+      this.#options.splitTarget?.(
+        id,
+        hit?.element ?? over,
+        hit?.rect ?? null,
+        event.clientX,
+        event.clientY,
+      ) ?? null;
     if (splitTarget !== null) {
       reorder?.release();
       this.#options.split?.(id, splitTarget);

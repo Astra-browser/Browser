@@ -17,6 +17,7 @@ export type SplitDropCandidate = {
 export function splitDropTarget({
   dragged,
   over,
+  rect,
   x,
   y,
   enabled,
@@ -24,6 +25,8 @@ export function splitDropTarget({
 }: {
   dragged: string;
   over: SplitDropCandidate | null;
+  /** The row's box before the drag moved anything, when the caller has it. */
+  rect?: DOMRect | null;
   x: number;
   y: number;
   enabled: boolean;
@@ -33,13 +36,13 @@ export function splitDropTarget({
   const row = over?.closest("[data-astra-tab-id]");
   const target = row?.dataset.astraTabId ?? "";
   if (!row || !target || target === dragged) return null;
-  const rect = row.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  const inset = Math.min(24, rect.width * 0.15);
+  const box = rect ?? row.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return null;
+  const inset = Math.min(24, box.width * 0.15);
   const inside =
-    x >= rect.left + inset &&
-    x <= rect.right - inset &&
-    y >= rect.top + rect.height * 0.25 &&
-    y <= rect.bottom - rect.height * 0.25;
+    x >= box.left + inset &&
+    x <= box.right - inset &&
+    y >= box.top + box.height * 0.25 &&
+    y <= box.bottom - box.height * 0.25;
   return inside && canJoin(target) ? target : null;
 }

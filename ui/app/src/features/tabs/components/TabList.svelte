@@ -109,10 +109,11 @@
     // Only open tabs reorder in place; native places anything dropped in
     // this list among them.
     reorder: () => (variant === "list" && section === "today" ? { essential: false } : null),
-    splitTarget: (id, over, x, y) =>
+    splitTarget: (id, over, rect, x, y) =>
       splitDropTarget({
         dragged: id,
         over,
+        rect,
         x,
         y,
         enabled: preferences.value("split.drag-tab") !== "false",
