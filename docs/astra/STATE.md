@@ -2167,7 +2167,7 @@ accommodate a change is a failed ticket, not a passing one.
 | U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
 | U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
 | U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
-| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | **refused 2026-11-29** (#24, D-69) — upstream's `SmartTabGroupingManager` is an `AIFeature` over ML engines, embeddings and a topic model, and its only entry point is the native tab-group editor panel, so the suggestion needs either the model pipeline (D-65 keeps it inert; ASTRA-0022 refuses `preloadModels`, `createEngine`, `MLEngineParent.getEngine`) or a second tab UI (SCOPE rule 2). A Space is a container, so a group cannot become one without re-opening the page in another partition. Grouping stays the manual `tab_group_*` verbs; group identity stays the engine's and Spaces stay the organisation model. Gate: `tests/contract/spaces_grouping.mjs` 21/21 | — |
+| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | **refused 2026-11-29** (#24, D-69) — upstream's `SmartTabGroupingManager` is an `AIFeature` over ML engines, embeddings and a topic model, and its only entry point is the native tab-group editor panel, so the suggestion needs either the model pipeline (D-65 keeps it inert; ASTRA-0022 refuses `preloadModels`, `createEngine`, `MLEngineParent.getEngine`) or a second tab UI (SCOPE rule 2). A Space is a container, so a group cannot become one without re-opening the page in another partition. Grouping stays the manual `tab_group_*` verbs; group identity stays the engine's and Spaces stay the organisation model. Gate: `tests/contract/spaces_grouping.mjs` 23/23, plus the `ai.autoTabGroupingSuggest` live row (added, unrun until the release gate) | — |
 | U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
 
 Amended 2026-11-24: this table is priority order, not a dependency graph. Only
@@ -2284,20 +2284,27 @@ and reached only from a tab's menu and the tab list, and a group that would span
 two container identities is refused (`space_mismatch`).
 
 **Enforcement (D-66/ADR-0002, the check is the rule):**
-`tests/contract/spaces_grouping.mjs` **21/21**. It fails if any product source
+`tests/contract/spaces_grouping.mjs` **23/23**. It fails if any product source
 names `SmartTabGrouping`, `AutoTabGroupingSuggestions`,
 `browser.tabs.groups.smart`, `browser.ml.enable` or `browser.smartwindow`; if
 `mozilla.cfg` sets one of those prefs; if ASTRA-0022 stops carrying
-`ML_ENGINE_SUPPRESSED` / `AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED`; if a command,
+`ML_ENGINE_SUPPRESSED` / `AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED`; if the live
+probe loses its suggestion-refusal row; if a command,
 event or binding suggests or clusters; if a Space gains a third creator; or if
 the group module starts touching `space_id`. Its bite was proven by adding a
 file that names the manager and watching the suite fail, then removing it.
 
-**Live:** no probe row was added, because the outcome adds no surface for one to
-assert. The pipeline half is already live-proven by
-`tools/marionette-probe/native-surfaces-probe.py` **68/68** on the amended 160
-build (#27): the auto-grouping preload does not reach the model hub and
-`createEngine` refuses. No engine patch was added for this ticket.
+**Live:** the refusal row is `ai.autoTabGroupingSuggest` in
+`tools/marionette-probe/native-surfaces-probe.py`, i.e. the same suite the ticket
+names. It collects the window's real `http(s)` tabs and calls
+`AutoTabGroupingSuggestions.buildProposals` on them (the product's suggestion
+request, not just the preload), then fails if it proposes anything, if any tab
+gains a group, if a `tabgroup-menu` is open, if a window was added, or if an AI
+root attribute appeared. That row is **unrun on this branch**: the release gate
+holds the build locks, so the live pass belongs to the gate run and the ticket
+is not proven live until it is green. The suite's existing 68 rows were green on
+the amended 160 build (#27), including `preloadModels` not reaching the model
+hub and `createEngine` refusing. No engine patch was added for this ticket.
 
 **Deferred:** none. If a future owner wants suggested grouping, it is a new
 `D-nn` that reopens the AI question, not a dormant path.
