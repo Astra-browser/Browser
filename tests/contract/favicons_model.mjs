@@ -159,7 +159,7 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
   check("a tab with no icon projects null", freshView.icon === null);
 }
 
-// === A hostile page body is bounded while it is consumed ==================
+// === A hostile page body is bounded while it is consumed (F-031) ==================
 {
   const LIMIT = 512 * 1024;
   const TOTAL = 8 * 1024 * 1024;
@@ -220,7 +220,7 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
   check("the whole decoded body is never pulled", produced < TOTAL, `produced ${produced}`);
 }
 
-// === A page read that stalls is stopped by the request deadline ===========
+// === A page read that stalls is stopped by the request deadline (F-031) ===========
 {
   let armedMs = null;
   let cleared = false;
