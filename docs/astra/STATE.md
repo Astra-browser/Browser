@@ -2851,3 +2851,16 @@ Queue base `integration/d66-queue` at `36863020`; issue #33.
 | Task | State | Branch | Notes |
 |---|---|---|---|
 | F-001 `gh` wrapper boundary | done | `security/f-001-boundary-parsing` | `crates/astra-agents/src/tools/cli.rs` replaced the write-flag denylist with an explicit per-action option allow-list and starts the child with a cleared, allow-listed environment (D-67). `--jq`/`-q` and `--template`/`-t` are `ToolError::Denied` before spawn; `--json` field selection still works. Verified: `repro/B1 ... --jq env.REPRO_MARKER` leaked the marker on the base and is refused on this branch; `cargo test -p astra-agents` 113 + 8 + 27 passed; full gate `tools/perf/full-suite.ps1 -SkipLive -SkipPerf` has no failure outside BASELINE_FAILURES.md. |
+
+## Security F-006 — scoped-fs path containment (2026-11-30, `security/f-006-path-containment`)
+
+Finding F-006 (`kyoiske/astra#38`, medium, path traversal in `astra-agents` fs
+tools). Phase 1 recorded STILL-PRESENT on `36863020`: a hard link planted inside
+the jail names a file outside it, `resolve` canonicalizes to the in-root link
+name, and the in-place `fs::write` modified the object outside the root. A
+dangling final symlink reached the same sink through the new-file branch, which
+checked only the parent.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F006 | done (PR open) | `crates/astra-agents/src/tools/fs.rs`: per-component `symlink_metadata` + canonicalize (a dangling entry now fails resolution instead of being read as absent), reads re-resolve the name after opening, writes published by exclusive temp file + rename in the validated parent so no existing object is modified in place. New checks: `hard_link_write_never_modifies_the_object_outside_the_root` (fails on `36863020`: `left "PWNED-BY-AGENT"` vs `right "OUTSIDE-ORIGINAL"`), `dangling_junction_write_is_denied`, `junction_escape_is_denied`, `symlink_to_an_in_root_file_still_writes`, `replace_publishes_new_content_and_leaves_no_temp_file`, `new_file_is_owner_only`. `cargo test -p astra-agents` 148/148; `cargo clippy -p astra-agents --all-targets` and `cargo fmt --check` clean. Rationale: `DECISIONS.md` D-68. |
