@@ -250,6 +250,57 @@ function blobToDataUrl(win, blob) {
   });
 }
 
+/** The page HTML budget, counted on decoded bytes while the body is read. */
+const PAGE_TEXT_LIMIT = 512 * 1024;
+
+/** A fallback icon read must finish within this deadline. */
+const PAGE_FETCH_DEADLINE_MS = 10_000;
+
+/**
+ * Consume at most `limit` decoded bytes from a response body, then cancel it.
+ * A compressed response can decode to many times its wire size, so the budget
+ * is counted per decoded chunk: `response.text()` would allocate the whole
+ * body before any slice could apply.
+ */
+async function readBoundedText(body, limit) {
+  if (!body || typeof body.getReader !== "function") {
+    return null;
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let used = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.length === 0) {
+        continue;
+      }
+      const room = limit - used;
+      if (room <= 0) {
+        break;
+      }
+      const chunk = value.length > room ? value.subarray(0, room) : value;
+      text += decoder.decode(chunk, { stream: true });
+      used += chunk.length;
+      if (chunk.length < value.length || used >= limit) {
+        break;
+      }
+    }
+    text += decoder.decode();
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // Already closed or aborted.
+    }
+  }
+  return text;
+}
+
 /**
  * The engine only stores an icon for a browser it recognises as a tab
  * (`LinkHandlerParent` bails when `gBrowser.getTabForBrowser` has nothing).
@@ -289,8 +340,16 @@ async function fetchIconSource(doc, pageUrl) {
   if (conventional) {
     return conventional;
   }
+  const controller =
+    typeof AbortController === "function" ? new AbortController() : null;
+  const deadline = controller
+    ? setTimeout(() => controller.abort(), PAGE_FETCH_DEADLINE_MS)
+    : null;
   try {
-    const response = await win.fetch(pageUrl, { credentials: "include" });
+    const response = await win.fetch(pageUrl, {
+      credentials: "include",
+      signal: controller?.signal,
+    });
     if (!response.ok) {
       return null;
     }
@@ -298,7 +357,10 @@ async function fetchIconSource(doc, pageUrl) {
     if (!type.includes("html")) {
       return null;
     }
-    const text = (await response.text()).slice(0, 512 * 1024);
+    const text = await readBoundedText(response.body, PAGE_TEXT_LIMIT);
+    if (text === null) {
+      return null;
+    }
     const parsed = new win.DOMParser().parseFromString(text, "text/html");
     for (const link of parsed.querySelectorAll("link[rel]")) {
       const rel = (link.getAttribute("rel") || "").toLowerCase();
@@ -322,6 +384,10 @@ async function fetchIconSource(doc, pageUrl) {
     }
   } catch {
     // A page that will not be read again keeps its letter tile.
+  } finally {
+    if (deadline) {
+      clearTimeout(deadline);
+    }
   }
   return null;
 }
@@ -691,3 +757,7 @@ export const Favicons = {
     return { origin: resolved.entry.origin, revision: resolved.entry.revision };
   },
 };
+
+// The contract suite drives the fallback read directly; the public surface
+// stays `Favicons`.
+export { fetchIconSource as __fetchIconSource };
