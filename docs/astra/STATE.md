@@ -2166,7 +2166,7 @@ accommodate a change is a failed ticket, not a passing one.
 | U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | **done 2026-11-29** - parity was green (U-3). Deleted `History.sys.mjs`, `host/schemas/history.json`, `tests/contract/history_mirror.{mjs,py}` and `docs/astra/HISTORY_MIRROR.md`; removed the HostAPI import/export/reset and the dead private-window `History.visit` guard; `jar.mn` regenerated. One writer remains: `Content.onCommit -> SpaceHistory.noteTabVisit -> HistoryCall`. `history_places` 84/84 and `history_model` 187/187 stay green without edits; new `history_single_path` regression pins it | - |
 | U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
 | U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
-| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
+| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | **refused 2026-11-29 (D-70)** — translation is an engine AI subsystem: `TranslationsFeature` extends `AIFeature`, `browser.ai.control.translations` is its native AI Controls row, the engine downloads and runs Bergamot models, and ASTRA-0022 makes `TranslationsParent.actorCreated` / `ensurePrefObservers` / `onLocationChange` inert. An Astra surface cannot run without re-enabling those entry points and starting a model, which D-54/D-65 forbid. #23 closed as not planned; no new probe row, because the D-65 rows `ai.translationsActorCreated` and `ai.translationsEnsurePrefObservers` already fail if the actor initialises. | — |
 | U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
 | U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
 
@@ -2264,6 +2264,25 @@ a new decision, not a dormant path. Flipping
 `browser.smartwindow.enabled` from false to true at runtime does not re-run
 `AIWindow.init` until the next window or restart; the pref is not reachable from
 an Astra surface (D-54).
+
+### Translation refusal (D-70, #23)
+
+Translation does not work on this base and is not a wiring gap: it is switched
+off at the layer that D-54/D-65 own. `browser.translations.enable` ships false;
+`TranslationsFeature` extends `AIFeature` and reads the native
+`browser.ai.control.translations` AI Controls row; the Bergamot engine downloads
+and runs language models; and ASTRA-0022 returns from
+`TranslationsParent.actorCreated`, `ensurePrefObservers` and `onLocationChange`
+before any state or observer exists. A detect/offer/translate/restore surface
+would need every one of those re-enabled, so #23 is refused rather than wired.
+No control, command, route, empty state or mock detect state was added.
+
+The gate is already live: `native-surfaces-probe.py` rows
+`ai.translationsEnsurePrefObservers` and `ai.translationsActorCreated` fail the
+run if the actor registers an observer or touches state. Those rows stay as
+they are. Reopening translation needs a new decision that lifts the AI gate for
+translation alone, keeps the native selector and panel suppressed, and brings a
+probe amendment plus target-language and per-tab restore design.
 
 ### Wire record: Back/Forward history menu (2026-11-10)
 
