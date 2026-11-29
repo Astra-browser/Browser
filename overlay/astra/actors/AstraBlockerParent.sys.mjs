@@ -7,6 +7,25 @@
 // lives in the parent process. Nothing is cached here: the cache belongs to
 // the native engine and is keyed by URL.
 
+// Nothing on this path may trust the page with size: it controls both how many
+// class/id names a document carries and how long one of them is. Filter-list
+// tokens are short, so a candidate past the cap cannot match a rule and is
+// dropped before it is copied or re-serialized here.
+const MAX_TOKENS = 512;
+const MAX_TOKEN_LENGTH = 256;
+
+export function tokens(values) {
+  if (!Array.isArray(values)) return [];
+  const out = [];
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    if (value.length > MAX_TOKEN_LENGTH) continue;
+    out.push(value);
+    if (out.length >= MAX_TOKENS) break;
+  }
+  return out;
+}
+
 export class AstraBlockerParent extends JSWindowActorParent {
   async receiveMessage(message) {
     if (message.name !== "astra-blocker-cosmetic") return null;
@@ -33,12 +52,8 @@ export class AstraBlockerParent extends JSWindowActorParent {
       const service = Cc["@astra/blocker;1"].getService(
         Ci.nsIAstraBlockerService,
       );
-      const classes = Array.isArray(data.classes)
-        ? data.classes.filter((value) => typeof value === "string").slice(0, 512)
-        : [];
-      const ids = Array.isArray(data.ids)
-        ? data.ids.filter((value) => typeof value === "string").slice(0, 512)
-        : [];
+      const classes = tokens(data.classes);
+      const ids = tokens(data.ids);
       const parsed = JSON.parse(
         service.cosmeticFor(
           url,

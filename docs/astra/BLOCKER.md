@@ -207,9 +207,17 @@ network channel hook keeps blocking while the whole page layer - cosmetic CSS,
 scriptlet prefetch and procedural actions - never runs. Both registrations in
 `overlay/astra/host/Blocker.sys.mjs` therefore set
 `safeForUntrustedWebProcess: true`: the child half only does page work, and the
-parent half reads the page's URL plus bounded class/id strings and answers with
-the compiled payload. `blocker_coverage` pins the flag on both registrations so
-a later edit cannot drop it silently.
+parent half reads the page's URL plus class/id tokens bounded in both count and
+length, and answers with the compiled payload. `blocker_coverage` pins the flag on
+both registrations so a later edit cannot drop it silently.
+
+Admitting the actor also re-opens a channel that was idle before: the page
+controls the length of a class/id token, so `AstraBlockerChild` drops any token
+past `MAX_TOKEN_LENGTH` (256) while it collects, and `AstraBlockerParent` applies
+the same cap plus a 512-token limit again before the JSON reaches the engine. A
+page that puts a 100 KB string in one `class` attribute can no longer make the
+parent copy and re-serialize it on every lookup. `tests/contract/blocker_actor.mjs`
+pins both halves with real fixtures.
 
 ## Deferred / limits (honest)
 

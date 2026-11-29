@@ -87,8 +87,8 @@ pack was applied and expected the 153-era New Tab URL.
 
 **Verification:** `owner-report-probe` **24/24 PASS** with **1 recorded known
 red** (the 153-era New Tab URL) on the packaged Windows dev build, including the
-tlauncher document verdict; `node tests/contract/run-all.mjs` **76 passed / 1
-skipped / 0 failed** (4818 checks).
+tlauncher document verdict; `node tests/contract/run-all.mjs` **77 passed / 1
+skipped / 0 failed** (4824 checks).
 
 ## Wave 3 lane F: the page blocker had no actor on Firefox 160 (2026-11-29, branch `fix/wave3-blocker`)
 
@@ -99,14 +99,16 @@ half kept working.
 | Symptom | Cause | Fix |
 |---|---|---|
 | No cosmetic CSS and no scriptlet on any page; native `cosmeticFor()` still returns selectors | Firefox 160 refuses a dynamic JS actor in a web content process unless it sets `safeForUntrustedWebProcess` (`dom.jsipc.check_safeForUntrustedWebProcess`, default true). `WindowGlobalParent.getExistingActor("AstraBlocker")` stayed null and the actor was never created, so the child's `#apply` never ran. Registration itself throws nothing, so `Blocker.status()` stayed `active`; only the page layer was missing, because the channel hook is process-side. | `overlay/astra/host/Blocker.sys.mjs` registers `AstraBlocker` and `AstraBlockerProcess` with `safeForUntrustedWebProcess: true`. `blocker_coverage` pins the flag on both registrations. |
+| Admitting the actor re-opened a page-controlled channel to the parent | The child bounded the number of class/id tokens but not their length; one huge `class` token was copied and re-serialized in the parent on every lookup, where an OOM ends the whole browser. | `AstraBlockerChild` drops a token past `MAX_TOKEN_LENGTH` (256) while collecting (document walk and mutation batch), and `AstraBlockerParent` applies the same cap plus the 512-token limit again before the engine sees the JSON. |
 
 **Verification:** `blocker-probe` PASS (cosmetic `display=none`, agent-sheet
 path, counters, settings); `blocker-refresh-probe` **32/32 PASS** (first load,
 three reloads, second and third tab, switch back); `shields-probe` PASS (incl.
 `cosmetic rule hid the ad box :: display=none`); `adblocktester-probe --runs 1`
-**443/443, score 100**; `blocker_coverage` **30/30**; `blocker_host` 97/97.
-Live on the packaged Windows dev build (`D:\astra-build\obj-160-windows`,
-`--jobs 2`, overlay from this branch).
+**443/443, score 100**; `blocker_coverage` **30/30**; `blocker_host` 97/97;
+`blocker_actor` **6/6** (over-long token dropped in the child and in the parent,
+512-token cap). Live on the packaged Windows dev build
+(`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay from this branch).
 
 ## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
 
