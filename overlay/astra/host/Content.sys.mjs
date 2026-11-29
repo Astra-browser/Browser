@@ -33,13 +33,18 @@ import {
   __itemsSnapshot,
   emitItemsChanged,
 } from "./Tabs.sys.mjs";
-import { Navigation, __commitExternal } from "./Navigation.sys.mjs";
+import { Navigation, __commitExternal, __forgetReaderState } from "./Navigation.sys.mjs";
 import { setDriver as setTabHistoryDriver } from "./TabHistory.sys.mjs";
 import { Favicons, __setFaviconEventSink } from "./Favicons.sys.mjs";
 import { Media } from "./Media.sys.mjs";
 import { chooseMedia } from "./MediaSelection.sys.mjs";
 import { Blocker } from "./Blocker.sys.mjs";
-import { __bindPrintWindow, __unbindPrintWindow } from "./Commands.sys.mjs";
+import {
+  __bindPrintWindow,
+  __bindReaderWindow,
+  __unbindPrintWindow,
+  __unbindReaderWindow,
+} from "./Commands.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
 import {
   splitViewOf,
@@ -470,6 +475,57 @@ export function printBrowser(browser) {
   } catch {
     return false;
   }
+}
+
+/** True when an address is the engine's reader document for an article. */
+export function isReaderUrl(url) {
+  return typeof url === "string" && url.startsWith("about:reader");
+}
+
+/**
+ * What the engine's reader mode offers for one browser: whether it is showing
+ * the reader document, and whether the page it would read is an article. This
+ * is the only source of truth for the control; the model stores its answer.
+ */
+export function readerStateOf(browser) {
+  let spec = "";
+  try {
+    spec = browser?.currentURI?.spec ?? "";
+  } catch {
+    spec = "";
+  }
+  const enabled = isReaderUrl(spec);
+  if (enabled) return { enabled: true, available: true };
+  let available = false;
+  try {
+    available = browser?.isArticle === true;
+  } catch {
+    available = false;
+  }
+  return { enabled: false, available };
+}
+
+/**
+ * Toggle reader mode for one browser. Returns the state the navigation is
+ * heading for, or null when this page offers no reader document. The reader
+ * actor is the engine's own entry point; the next commit confirms the state.
+ */
+export function toggleReaderBrowser(browser) {
+  const state = readerStateOf(browser);
+  if (!state.enabled && !state.available) return null;
+  let actor = null;
+  try {
+    actor = browser?.browsingContext?.currentWindowGlobal?.getActor("AboutReader") ?? null;
+  } catch {
+    actor = null;
+  }
+  if (!actor) return null;
+  try {
+    actor.sendAsyncMessage("Reader:ToggleReaderMode", {});
+  } catch {
+    return null;
+  }
+  return { enabled: !state.enabled, available: true };
 }
 
 /** Stop one browser's in-flight load. */
@@ -1213,6 +1269,7 @@ export const Content = {
       }
       detachMedia(id);
       __setTabGroup(id, null);
+      __forgetReaderState(id);
       tabOf.delete(id);
       browsers.delete(id);
       pending.delete(id);
@@ -1583,6 +1640,30 @@ export const Content = {
     ];
     for (const type of groupEvents) win.addEventListener(type, projectGroups);
 
+    // The engine reports article availability per browser after it parses a
+    // document. That message is the truthful availability for a background tab
+    // too, so the control is offered before the tab is ever in front.
+    const onReaderUpdate = (message) => {
+      try {
+        const browser = message?.target;
+        const id = browser ? idOfTab(gb.getTabForBrowser(browser)) : null;
+        if (!id) return;
+        void Navigation.setReaderAvailable({
+          astra_tab_id: id,
+          available: message.data?.isArticle === true,
+        }).catch(() => {
+          // The tab closed between the message and this write.
+        });
+      } catch {
+        // A torn-down actor must not break the page.
+      }
+    };
+    try {
+      win.AboutReaderParent?.addMessageListener?.("Reader:UpdateReaderButton", onReaderUpdate);
+    } catch {
+      // No reader actor in this build; availability then arrives on commit.
+    }
+
     const progress = makeProgressListener({
       tabIdOf: (browser) => idOfTab(gb.getTabForBrowser(browser)),
       // A covering failure owns the row's title until a real page commits.
@@ -1602,8 +1683,18 @@ export const Content = {
         if (direction && extra.loading !== true) historyMoves.delete(id);
         return result;
       },
-      onCommit: (id, url) => {
+      onCommit: (id, url, browser) => {
         if (!isPrivateWindow(win)) noteTabVisit(id, url);
+        // Entering or leaving about:reader is a commit; record the state the
+        // engine really landed on so the Astra control follows the page.
+        const reader = readerStateOf(browser);
+        void Navigation.setReaderMode({
+          astra_tab_id: id,
+          enabled: reader.enabled,
+          available: reader.available || isReaderUrl(url),
+        }).catch(() => {
+          // The tab closed between the commit and this write.
+        });
       },
       onStop: (id, browser) => {
         // A load can stop without a commit (a bfcache traversal, a cancelled
@@ -2027,6 +2118,16 @@ export const Content = {
       print: (astra_tab_id) =>
         printBrowser(tabOf.get(astra_tab_id)?.linkedBrowser),
     });
+    // `page.reader` toggles the tab in front of the window that pressed it, and
+    // reads that tab's live availability; only this module holds its browser.
+    __bindReaderWindow({
+      window_id: archiveWindow,
+      reader: (astra_tab_id, action) => {
+        const browser = tabOf.get(astra_tab_id)?.linkedBrowser;
+        if (!browser) return null;
+        return action === "toggle" ? toggleReaderBrowser(browser) : readerStateOf(browser);
+      },
+    });
 
     // A restored session can carry split views. `split.restore` off means the
     // pages come back as ordinary tabs, not as a split.
@@ -2058,6 +2159,15 @@ export const Content = {
         off();
         __flushSpaceHistory();
         __unbindPrintWindow({ window_id: archiveWindow });
+        __unbindReaderWindow({ window_id: archiveWindow });
+        try {
+          win.AboutReaderParent?.removeMessageListener?.(
+            "Reader:UpdateReaderButton",
+            onReaderUpdate,
+          );
+        } catch {
+          // The actor's module is gone with the window.
+        }
         __unbindSplitWindow(archiveWindow);
         __forgetWindow(archiveWindow);
         Media.__setEngine(null, window_id);

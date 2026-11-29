@@ -308,6 +308,28 @@ export function __unbindPrintWindow({ window_id = DEFAULT_WINDOW_ID } = {}) {
   printWindows.delete(window_id || DEFAULT_WINDOW_ID);
 }
 
+// --- Reader mode -----------------------------------------------------------
+//
+// Reader mode is an engine navigation (`about:reader`), so the live content
+// binding owns the toggle and the availability flag. It registers one seam per
+// mounted window here, exactly like print. The command publishes the answer to
+// the model, which is what the Astra control reads; a press is refused when no
+// mounted window can answer it.
+
+/** window_id -> (astra_tab_id, action) => state */
+const readerWindows = new Map();
+
+/** Bind the live reader seam for one mounted window (Content.mountNative). */
+export function __bindReaderWindow({ window_id = DEFAULT_WINDOW_ID, reader } = {}) {
+  if (typeof reader !== "function") return false;
+  readerWindows.set(window_id || DEFAULT_WINDOW_ID, reader);
+  return true;
+}
+
+export function __unbindReaderWindow({ window_id = DEFAULT_WINDOW_ID } = {}) {
+  readerWindows.delete(window_id || DEFAULT_WINDOW_ID);
+}
+
 // --- Reopening a closed tab ------------------------------------------------
 //
 // The engine owns the closed-tab stack, per window: it is the same store
@@ -334,6 +356,7 @@ export function __resetCommandsForTests() {
   _sessionStoreRead = false;
   _launcherToggleAt = 0;
   printWindows.clear();
+  readerWindows.clear();
 }
 
 /** The engine's SessionStore, or null outside chrome. Read once, lazily. */
@@ -575,6 +598,37 @@ export const Commands = {
         }
         return admission(true);
       }
+      case "page.reader":
+      case "page.reader.sync": {
+        // The engine's reader mode is a navigation, and only the live content
+        // binding can reach the browser. `page.reader` toggles; `.sync` only
+        // publishes the current state so a tab switch or a restored page can
+        // offer the control without guessing. Both answer with the model
+        // event, never with a second copy of the state.
+        const current = selectedId(window_id);
+        if (!current) return refusal("no_tab");
+        const reader = readerWindows.get(window_id || DEFAULT_WINDOW_ID);
+        if (typeof reader !== "function") {
+          if (id === "page.reader") emit("ui-command", "notice.reader-unavailable");
+          return refusal("unavailable");
+        }
+        let state = null;
+        try {
+          state = reader(current, id === "page.reader" ? "toggle" : "state");
+        } catch {
+          state = null;
+        }
+        if (!state) {
+          if (id === "page.reader") emit("ui-command", "notice.reader-unavailable");
+          return refusal("unavailable");
+        }
+        await Navigation.setReaderMode({
+          astra_tab_id: current,
+          enabled: state.enabled === true,
+          available: state.available === true,
+        });
+        return admission(true);
+      }
       case "tab.next":
         return stepTab(1, window_id);
       case "tab.previous":
@@ -646,6 +700,8 @@ export const Commands = {
       ...Array.from({ length: 9 }, (_unused, index) => `tab.select.${index + 1}`),
       ...Array.from({ length: 9 }, (_unused, index) => `space.select.${index + 1}`),
       "page.print",
+      "page.reader",
+      "page.reader.sync",
       "nav.back",
       "nav.forward",
       "nav.reload",
