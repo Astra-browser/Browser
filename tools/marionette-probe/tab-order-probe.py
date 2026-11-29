@@ -64,7 +64,6 @@ def main():
         [FIREFOX, "-profile", profile, "-no-remote", "-remote-allow-system-access",
          "--marionette", "about:blank"],
         cwd=os.path.dirname(FIREFOX), stdout=log, stderr=subprocess.STDOUT,
-        env=dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1"),
     )
     session = None
     try:

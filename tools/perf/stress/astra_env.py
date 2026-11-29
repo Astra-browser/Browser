@@ -33,6 +33,11 @@ ROOT = os.path.dirname(
 )
 IS_WINDOWS = os.name == "nt"
 
+# Firefox 160 gates the Marionette chrome context on this, and every live probe
+# reads chrome state. Set here so it reaches the browser every probe launches;
+# the runners export it too, for the checks that start a browser themselves.
+os.environ.setdefault("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1")
+
 OBJDIR = os.environ.get("ASTRA_OBJDIR") or (
     "obj-astra-windows" if IS_WINDOWS else "obj-astra-linux"
 )

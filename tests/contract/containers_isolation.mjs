@@ -268,6 +268,27 @@ reset();
   void assert;
 }
 
+// === The live identity module is reachable on the pinned engine ===
+{
+  // Firefox 160 moved ContextualIdentityService to MOZ_SRC_FILES; the old
+  // resource path stopped existing there and the host silently fell back to
+  // the numeric mapping, so a space stopped being a real container.
+  const source = await (await import("node:fs/promises")).readFile(
+    path.join(HOST, "Containers.sys.mjs"),
+    "utf8",
+  );
+  check(
+    "Containers imports ContextualIdentityService from the 160 source module",
+    source.includes(
+      "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs",
+    ),
+  );
+  check(
+    "Containers no longer names the removed resource path",
+    !source.includes("resource://gre/modules/ContextualIdentityService.sys.mjs"),
+  );
+}
+
 // === Schema file parses and matches the module surface ===
 {
   reset();

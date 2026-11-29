@@ -63,13 +63,16 @@ const _jars = new Map(); // userContextId -> { cookies: Map, local: Map }
 let _nextUserContextId = 1;
 const _spaceContexts = new Map(); // space_id -> userContextId
 
+// Firefox 160 serves this module from the source tree (`MOZ_SRC_FILES`); the
+// old `resource://gre/modules/` path no longer exists there.
+const IDENTITY_SERVICE_URL =
+  "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs";
+
 function liveIdentityService() {
   try {
     const CU = globalThis.ChromeUtils;
     if (!CU) return null;
-    return CU.importESModule(
-      "resource://gre/modules/ContextualIdentityService.sys.mjs",
-    ).ContextualIdentityService;
+    return CU.importESModule(IDENTITY_SERVICE_URL).ContextualIdentityService;
   } catch {
     return null;
   }

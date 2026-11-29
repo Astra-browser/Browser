@@ -102,6 +102,7 @@ function Get-AstraProbeRegistry {
         "native_surfaces"        = @{ path = "tools/marionette-probe/native-surfaces-probe.py"; args = "dirs" }
         "owner_report"           = @{ path = "tools/marionette-probe/owner-report-probe.py"; args = "outdir" }
         "sidebar_shield"         = @{ path = "tools/marionette-probe/sidebar-shield-probe.py"; args = "outdir" }
+        "sidebar_restart"        = @{ path = "tools/marionette-probe/sidebar-restart-probe.py"; args = "outdir" }
         "sidebar_card_head"      = @{ path = "tools/marionette-probe/sidebar-card-head-probe.py"; args = "none" }
         "surface_park"           = @{ path = "tools/marionette-probe/surface-park-probe.py"; args = "none" }
         "surface_registry"       = @{ path = "tools/marionette-probe/surface-registry-probe.py"; args = "none" }
@@ -159,6 +160,26 @@ function Get-AstraProbeOutcome {
         0 { return "PASS" }
         2 { return "SKIP" }
         default { return "FAIL" }
+    }
+}
+
+# A contract suite uses the same convention as a probe (tests/contract/run-all.mjs):
+# 0 PASS, 2 SKIP when the environment cannot run it, anything else FAIL. The
+# first SKIP line the suite printed is the reason; it is never read as a pass.
+function Get-AstraContractOutcome {
+    param(
+        [AllowNull()][object]$ExitCode,
+        [AllowNull()][string[]]$LogLines
+    )
+    if ($null -eq $ExitCode) { return @{ status = "NOEXIT"; reason = "exit code not captured" } }
+    switch ([int]$ExitCode) {
+        0 { return @{ status = "PASS"; reason = "" } }
+        2 {
+            $why = @($LogLines | Where-Object { $_ -match "SKIP" } | Select-Object -First 1)
+            if (-not $why) { $why = "exit 2 (environment)" }
+            return @{ status = "SKIP"; reason = [string]$why }
+        }
+        default { return @{ status = "FAIL"; reason = "exit $ExitCode" } }
     }
 }
 
@@ -295,6 +316,9 @@ $env:ASTRA_ENGINE = $Engine
 $env:ASTRA_BINARY = $Binary
 $env:ASTRA_GECKODRIVER = $Driver
 $env:ASTRA_METADATA_AUTODETECT = "1"
+# Firefox 160's Marionette chrome context requires this on the browser process;
+# the suite exports it once for every probe and contract check it launches.
+$env:MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1"
 $env:TMP = Join-Path $Out "tmp"
 $env:TEMP = $env:TMP
 
@@ -379,18 +403,24 @@ foreach ($name in $Contracts) {
     & node $path *> $log
     $rc = $LASTEXITCODE
     $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
-    if ($rc -eq 0) {
-        Write-Host "PASS $name"
-        $Pass += 1
-        Add-Result "contract" $name "PASS" "" $seconds
-    } elseif ($name -eq "sidecar_spike" -and (Select-String -Path $log -Pattern "sidecar-stub" -Quiet)) {
-        Write-Host "SKIP $name (out/sidecar-stub not built; $log)"
-        $Skip += 1
-        Add-Result "contract" $name "SKIP" "out/sidecar-stub not built" $seconds
-    } else {
-        Write-Host "FAIL $name (see $log)"
-        $Fail += 1
-        Add-Result "contract" $name "FAIL" "exit $rc" $seconds
+    $logLines = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
+    $outcome = Get-AstraContractOutcome -ExitCode $rc -LogLines $logLines
+    switch ($outcome.status) {
+        "PASS" {
+            Write-Host "PASS $name"
+            $Pass += 1
+            Add-Result "contract" $name "PASS" "" $seconds
+        }
+        "SKIP" {
+            Write-Host "SKIP $name ($($outcome.reason); $log)"
+            $Skip += 1
+            Add-Result "contract" $name "SKIP" $outcome.reason $seconds
+        }
+        default {
+            Write-Host "FAIL $name (see $log)"
+            $Fail += 1
+            Add-Result "contract" $name "FAIL" $outcome.reason $seconds
+        }
     }
 }
 
