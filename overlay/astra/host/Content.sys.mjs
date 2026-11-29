@@ -42,7 +42,7 @@ import { Blocker } from "./Blocker.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
 import { __flushSpaceHistory, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
-import { releaseSpaceContext, userContextForSpace } from "./Containers.sys.mjs";
+import { userContextForSpace } from "./Containers.sys.mjs";
 import {
   ContentHide,
   createBlockerCosmeticProvider,
@@ -1775,10 +1775,6 @@ export const Content = {
             loadIn(id, url, true);
           }
         }
-        return;
-      }
-      if (event.type === "space.deleted" && event.data?.space) {
-        releaseSpaceContext(event.data.space);
         return;
       }
       if (event.type === "tab.space-changed" && id) {

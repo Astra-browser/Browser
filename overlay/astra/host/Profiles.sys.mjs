@@ -902,25 +902,34 @@ export const Profiles = {
     if (typeof profile !== "string" || profile === "") return no();
     const native = await nativeForUse();
     if (!native) return no();
+    const view = await currentView(native);
+    const name =
+      view?.profiles.find((entry) => entry.id === profile)?.name ?? "Profile";
+    // Every space is released first: its tabs close and its container store is
+    // erased and confirmed. A failed release leaves the profile and its
+    // remaining spaces intact for a retry.
+    for (const space of spacesForProfile(profile).map((entry) => entry.id)) {
+      const result = await Tabs.deleteSpace({
+        request_id: "profile-remove",
+        space,
+        owner: profile,
+      });
+      if (result?.accepted !== true) return no();
+    }
     let removed = false;
     try {
       removed = (await native.remove(profile)) === true;
     } catch {
       removed = false;
     }
-    if (!removed) return no();
-    // Every space of the profile leaves with it: its tabs close and
-    // `space.deleted` lets the content binding drop each container and its
-    // site data. Spaces are never handed to another profile.
-    const owned = spacesForProfile(profile).map((space) => space.id);
-    unbindProfileSpace(profile);
-    for (const space of owned) {
-      await Tabs.deleteSpace({
-        request_id: "profile-remove",
-        space,
-        owner: profile,
-      });
+    if (!removed) {
+      // The record survives; a profile always owns a space.
+      if (spacesForProfile(profile).length === 0) {
+        await spaceForProfile({ id: profile, name });
+      }
+      return no();
     }
+    unbindProfileSpace(profile);
     await announce(native);
     return ok();
   },

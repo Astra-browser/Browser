@@ -142,6 +142,7 @@ else
     "sessionstore:tools/perf/stress/sessionstore_probe.py"
     "containers_space:tools/perf/stress/containers_space_probe.py"
     "containers_private:tools/perf/stress/containers_private_move_probe.py"
+    "f028_cold_delete:tools/perf/stress/f028_cold_delete_probe.py"
     "native_nav:tools/perf/stress/native_nav_probe.py"
     "native_windows:tools/perf/stress/native_windows_probe.py"
     "permissions_store:tools/perf/stress/permissions_store_probe.py"
