@@ -7,7 +7,7 @@
               },
     "method":  "Three scenarios on real browser boots. Cold cache: boot 1 seeds f028=retained-container-secret in the space container and quits with no tab left there; boot 2 deletes the space through Tabs.deleteSpace and resolves the reused id. Live writer: a tab sets a persistent cookie every 5 ms while the space is deleted. Late tab: a tab is created one event-loop turn into the awaited erase.",
     "base":  {
-                 "commit":  "7ed08a0c",
+                 "commit":  "917b3b1b",
                  "exit":  1,
                  "run":  {
                              "boot1":  {
@@ -118,7 +118,7 @@
                                                            "operation_id":  null,
                                                            "accepted":  true,
                                                            "astra_tab_id":  "tab-4",
-                                                           "url":  "http://127.0.0.1:51605/late",
+                                                           "url":  "http://127.0.0.1:61203/late",
                                                            "window_id":  "win-1",
                                                            "index":  1
                                                        },
@@ -174,7 +174,7 @@
                          }
              },
     "head":  {
-                 "commit":  "d787a879",
+                 "commit":  "1823e03e",
                  "exit":  0,
                  "run":  {
                              "boot1":  {
