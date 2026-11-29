@@ -4,16 +4,20 @@
 
 //! Scoped filesystem tools (P6-T03): `fs_read`, `fs_write`, `fs_list`.
 //!
-//! Every path resolves inside a root jail: the tool joins the request path
-//! onto the workspace root, canonicalizes (following symlinks), and refuses
-//! anything that escapes the root. Symlink escapes — a link inside the root
-//! pointing outside — fail the same check, and the suite below pins both.
-//! Reads are output-capped; writes are size-capped and refuse to create
-//! files outside the jail (parent directories are canonicalized before the
-//! join is re-checked).
+//! Every request is resolved one component at a time inside a root jail:
+//! each component that exists is canonicalized and must still land under the
+//! root, so a symlink, a junction, or a dangling entry cannot widen the jail.
+//! Access is then bound to the object rather than to the pathname that named
+//! it: a read holds the opened file and refuses a path that no longer
+//! canonicalizes to the file it opened, and a write publishes a new file by
+//! atomic rename, so an existing object — including one planted as a hard
+//! link — is replaced by name and never modified in place. Reads are
+//! output-capped; writes are size-capped.
 
-use std::fs;
-use std::path::{Component, PathBuf};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 
@@ -52,15 +56,15 @@ impl ScopedFs {
         &self.root
     }
 
-    /// Resolve `request` inside the jail. Rejects absolute paths, `..`
-    /// escapes that survive the join, and — via canonicalization — symlink
-    /// escapes. Parent components are resolved for paths that do not exist
-    /// yet (writes), so `jail/new-file` checks the jailed parent.
+    /// Resolve `request` inside the jail. Rejects absolute paths and `..`; an
+    /// entry that exists is resolved component by component and must land
+    /// inside the root. Components that do not exist yet are appended
+    /// lexically, which is safe because `..` is already refused.
     fn resolve(&self, request: &str) -> Result<PathBuf, ToolError> {
         if request.trim().is_empty() {
             return Err(ToolError::Invalid("fs path must not be empty".to_owned()));
         }
-        let rel = std::path::Path::new(request);
+        let rel = Path::new(request);
         if rel.is_absolute()
             || rel.components().any(|c| {
                 matches!(
@@ -73,45 +77,73 @@ impl ScopedFs {
                 "path escapes the workspace root: {request}"
             )));
         }
-        let joined = self.root.join(rel);
-        // Canonicalize what exists: the full path for reads, the parent for
-        // writes-to-new-files. Both must stay inside the root afterwards,
-        // which is what catches symlink escapes.
-        let probe = if joined.exists() {
-            joined.canonicalize()
-        } else {
-            let parent = joined.parent().ok_or_else(|| {
-                ToolError::Denied(format!("path escapes the workspace root: {request}"))
-            })?;
-            if !parent.exists() {
-                // Missing parents: lexically re-check the join instead of
-                // inventing directories.
-                if !joined.starts_with(&self.root) {
-                    return Err(ToolError::Denied(format!(
-                        "path escapes the workspace root: {request}"
-                    )));
+        let components: Vec<Component<'_>> = rel.components().collect();
+        let mut path = self.root.clone();
+        for (index, component) in components.iter().enumerate() {
+            path.push(component.as_os_str());
+            // `symlink_metadata` never follows the entry, so a dangling link is
+            // observed here and then fails canonicalization: it is refused
+            // instead of being mistaken for an absent name.
+            match fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    let canonical = path.canonicalize().map_err(|e| {
+                        ToolError::Denied(format!(
+                            "cannot resolve {request} inside the workspace root: {e}"
+                        ))
+                    })?;
+                    if !canonical.starts_with(&self.root) {
+                        return Err(ToolError::Denied(format!(
+                            "path escapes the workspace root: {request}"
+                        )));
+                    }
+                    path = canonical;
                 }
-                return Ok(joined);
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    for rest in &components[index + 1..] {
+                        path.push(rest.as_os_str());
+                    }
+                    break;
+                }
+                Err(e) => return Err(ToolError::Failed(format!("cannot resolve path: {e}"))),
             }
-            let canonical_parent = parent
-                .canonicalize()
-                .map_err(|e| ToolError::Failed(format!("cannot resolve parent directory: {e}")))?;
-            let name = joined
-                .file_name()
-                .ok_or_else(|| ToolError::Invalid("fs path names no file".to_owned()))?;
-            Ok(canonical_parent.join(name))
         }
-        .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
-        if !probe.starts_with(&self.root) {
+        if !path.starts_with(&self.root) {
             return Err(ToolError::Denied(format!(
                 "path escapes the workspace root: {request}"
             )));
         }
-        Ok(probe)
+        Ok(path)
     }
 
-    fn read_capped(&self, path: &std::path::Path) -> Result<String, ToolError> {
-        let bytes = fs::read(path).map_err(|e| ToolError::Failed(e.to_string()))?;
+    /// Open one validated file and bind the checks to the object held.
+    fn open_file(&self, path: &Path) -> Result<File, ToolError> {
+        let file = File::open(path).map_err(|e| ToolError::Failed(e.to_string()))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(ToolError::Invalid(
+                "fs_read needs a file, not a directory".to_owned(),
+            ));
+        }
+        // The handle is what gets read, so a directory entry swapped after
+        // resolution is caught here rather than trusted.
+        let landed = path
+            .canonicalize()
+            .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
+        if landed != path {
+            return Err(ToolError::Denied(format!(
+                "refusing {path:?}: the path changed while it was being opened"
+            )));
+        }
+        Ok(file)
+    }
+
+    fn read_capped(&self, path: &Path) -> Result<String, ToolError> {
+        let mut file = self.open_file(path)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
         if bytes.len() > MAX_READ_BYTES {
             let capped = String::from_utf8_lossy(&bytes[..MAX_READ_BYTES]).into_owned();
             Ok(format!(
@@ -122,6 +154,112 @@ impl ScopedFs {
             String::from_utf8(bytes)
                 .map_err(|_| ToolError::Failed("file is not valid UTF-8".to_owned()))
         }
+    }
+
+    /// Write `content` at `path` by publishing a new file, never by modifying
+    /// an existing object in place.
+    fn publish(&self, path: &Path, content: &str) -> Result<(), ToolError> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| ToolError::Invalid("fs path names no file".to_owned()))?;
+        let mut permissions = None;
+        match fs::symlink_metadata(path) {
+            Ok(meta) => {
+                if !meta.file_type().is_file() {
+                    return Err(ToolError::Invalid(
+                        "fs_write needs a file path, not a directory".to_owned(),
+                    ));
+                }
+                if meta.permissions().readonly() {
+                    return Err(ToolError::Failed(
+                        "permission denied: file is read-only".to_owned(),
+                    ));
+                }
+                permissions = Some(meta.permissions());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ToolError::Failed(e.to_string())),
+        }
+        let mut temp = TempFile::create(parent)?;
+        let landed = temp
+            .path
+            .canonicalize()
+            .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
+        if !landed.starts_with(&self.root) {
+            return Err(ToolError::Denied(format!(
+                "path escapes the workspace root: {path:?}"
+            )));
+        }
+        temp.write(content.as_bytes(), permissions)?;
+        fs::rename(&temp.path, path).map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok(())
+    }
+}
+
+/// A file created exclusively beside its target and renamed into place.
+/// Dropping it removes whatever is still at that name.
+struct TempFile {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+impl TempFile {
+    fn create(parent: &Path) -> Result<Self, ToolError> {
+        for _ in 0..16 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default();
+            let name = format!(
+                ".astra-write-{}-{}-{nanos}",
+                std::process::id(),
+                TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            );
+            let path = parent.join(name);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    return Ok(Self {
+                        path,
+                        file: Some(file),
+                    })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(ToolError::Failed(format!(
+                        "cannot create a temporary file in {parent:?}: {e}"
+                    )))
+                }
+            }
+        }
+        Err(ToolError::Failed(format!(
+            "cannot create a temporary file in {parent:?}"
+        )))
+    }
+
+    fn write(
+        &mut self,
+        content: &[u8],
+        permissions: Option<fs::Permissions>,
+    ) -> Result<(), ToolError> {
+        let mut file = self
+            .file
+            .take()
+            .ok_or_else(|| ToolError::Failed("temporary file is already closed".to_owned()))?;
+        file.write_all(content)
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -225,12 +363,7 @@ impl AgentTool for FsWriteTool {
             )));
         }
         let path = self.fs.resolve(&args.path)?;
-        if path.is_dir() {
-            return Err(ToolError::Invalid(
-                "fs_write needs a file path, not a directory".to_owned(),
-            ));
-        }
-        fs::write(&path, &args.content).map_err(|e| ToolError::Failed(e.to_string()))?;
+        self.fs.publish(&path, &args.content)?;
         Ok(ToolResult::ok(
             &call.call_id,
             serde_json::json!({ "path": args.path, "bytes": args.content.len() }).to_string(),
@@ -286,6 +419,14 @@ impl AgentTool for FsListTool {
             .map_err(|e| ToolError::Failed(e.to_string()))?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
             .collect();
+        let landed = path
+            .canonicalize()
+            .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
+        if landed != path {
+            return Err(ToolError::Denied(format!(
+                "refusing {path:?}: the directory changed while it was being listed"
+            )));
+        }
         entries.sort();
         let truncated = entries.len() > MAX_LIST_ENTRIES;
         entries.truncate(MAX_LIST_ENTRIES);
@@ -318,6 +459,20 @@ mod tests {
         (guard, scoped)
     }
 
+    /// A directory outside any jail, removed on drop.
+    fn outside_dir(tag: &str) -> tempfile_guard::Guard {
+        let dir = std::env::temp_dir().join(format!(
+            "astra-fs-outside-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("outside dir");
+        tempfile_guard::Guard(dir)
+    }
+
     /// Minimal tempdir guard without a new dependency: removes the dir on drop.
     mod tempfile_guard {
         use std::path::PathBuf;
@@ -329,23 +484,27 @@ mod tests {
         }
     }
 
+    fn write(scoped: &ScopedFs, path: &str, content: &str) -> Result<ToolResult, ToolError> {
+        FsWriteTool::new(scoped.clone()).execute(&ToolCall::new(
+            "fs_write",
+            "c",
+            serde_json::json!({ "path": path, "content": content }).to_string(),
+        ))
+    }
+
+    fn read(scoped: &ScopedFs, path: &str) -> Result<ToolResult, ToolError> {
+        FsReadTool::new(scoped.clone()).execute(&ToolCall::new(
+            "fs_read",
+            "c",
+            serde_json::json!({ "path": path }).to_string(),
+        ))
+    }
+
     #[test]
     fn read_write_list_round_trip() {
         let (_guard, scoped) = test_jail();
-        let write = FsWriteTool::new(scoped.clone());
-        let ok = write
-            .execute(&ToolCall::new(
-                "fs_write",
-                "c1",
-                r#"{"path":"note.md","content":"hello"}"#,
-            ))
-            .unwrap();
-        assert!(ok.is_ok());
-
-        let read = FsReadTool::new(scoped.clone());
-        let ok = read
-            .execute(&ToolCall::new("fs_read", "c2", r#"{"path":"note.md"}"#))
-            .unwrap();
+        assert!(write(&scoped, "note.md", "hello").unwrap().is_ok());
+        let ok = read(&scoped, "note.md").unwrap();
         assert!(ok.output_json.unwrap().contains("hello"));
 
         let list = FsListTool::new(scoped);
@@ -358,7 +517,6 @@ mod tests {
     #[test]
     fn root_jail_blocks_dotdot_and_absolute_escapes() {
         let (_guard, scoped) = test_jail();
-        let read = FsReadTool::new(scoped.clone());
         for evil in [
             r#"{"path":"../outside.txt"}"#,
             r#"{"path":"/etc/hostname"}"#,
@@ -366,15 +524,14 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    read.execute(&ToolCall::new("fs_read", "c", evil)),
+                    FsReadTool::new(scoped.clone()).execute(&ToolCall::new("fs_read", "c", evil)),
                     Err(ToolError::Denied(_))
                 ),
                 "{evil}"
             );
         }
-        let write = FsWriteTool::new(scoped);
         assert!(matches!(
-            write.execute(&ToolCall::new(
+            FsWriteTool::new(scoped.clone()).execute(&ToolCall::new(
                 "fs_write",
                 "c",
                 r#"{"path":"../evil.txt","content":"x"}"#
@@ -383,35 +540,122 @@ mod tests {
         ));
     }
 
+    /// F-006: a hard link planted inside the root names an object that also
+    /// has a name outside it. Writing must not modify that object.
+    #[test]
+    fn hard_link_write_never_modifies_the_object_outside_the_root() {
+        let (_guard, scoped) = test_jail();
+        let outside = outside_dir("hardlink");
+        let victim = outside.0.join("victim.txt");
+        fs::write(&victim, "OUTSIDE-ORIGINAL").expect("victim");
+        fs::hard_link(&victim, scoped.root().join("planted.txt")).expect("hard link");
+
+        assert!(write(&scoped, "planted.txt", "PWNED-BY-AGENT")
+            .unwrap()
+            .is_ok());
+        assert_eq!(
+            fs::read_to_string(&victim).expect("victim"),
+            "OUTSIDE-ORIGINAL"
+        );
+        let ok = read(&scoped, "planted.txt").unwrap();
+        assert!(ok.output_json.unwrap().contains("PWNED-BY-AGENT"));
+    }
+
+    /// F-006, the branch the finding names: a dangling final link is refused
+    /// instead of being treated as a new file whose parent is checked.
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_write_is_denied() {
+        let (_guard, scoped) = test_jail();
+        let outside = outside_dir("dangling");
+        let target = outside.0.join("created.txt");
+        std::os::unix::fs::symlink(&target, scoped.root().join("link.txt")).expect("symlink");
+
+        let result = write(&scoped, "link.txt", "PWNED-BY-AGENT");
+        assert!(matches!(result, Err(ToolError::Denied(_))), "{result:?}");
+        assert!(!target.exists());
+    }
+
+    /// An in-root symlink is still followed: only escapes are refused.
+    #[cfg(unix)]
+    #[test]
+    fn symlink_to_an_in_root_file_still_writes() {
+        let (_guard, scoped) = test_jail();
+        write(&scoped, "note.md", "one").unwrap();
+        std::os::unix::fs::symlink(scoped.root().join("note.md"), scoped.root().join("link.md"))
+            .expect("symlink");
+
+        assert!(write(&scoped, "link.md", "two").unwrap().is_ok());
+        let ok = read(&scoped, "note.md").unwrap();
+        assert!(ok.output_json.unwrap().contains("two"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn symlink_escape_is_denied() {
         use std::os::unix::fs::symlink;
         let (_guard, scoped) = test_jail();
-        let outside = std::env::temp_dir().join(format!(
-            "astra-fs-outside-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        fs::write(&outside, "secret").expect("outside file");
-        symlink(&outside, scoped.root().join("link.txt")).expect("symlink");
-        let read = FsReadTool::new(scoped);
-        let result = read.execute(&ToolCall::new("fs_read", "c", r#"{"path":"link.txt"}"#));
+        let outside = outside_dir("symlink");
+        let victim = outside.0.join("secret.txt");
+        fs::write(&victim, "secret").expect("outside file");
+        symlink(&victim, scoped.root().join("link.txt")).expect("symlink");
+        let result = read(&scoped, "link.txt");
         assert!(matches!(result, Err(ToolError::Denied(_))), "{result:?}");
-        let _ = fs::remove_file(&outside);
+    }
+
+    /// A live directory junction is a reparse point: canonicalization resolves
+    /// it, so reading or listing through it leaves the root.
+    #[cfg(windows)]
+    #[test]
+    fn junction_escape_is_denied() {
+        let (_guard, scoped) = test_jail();
+        let outside = outside_dir("junction");
+        fs::write(outside.0.join("secret.txt"), "OUTSIDE-SECRET").expect("secret");
+        let link = scoped.root().join("live");
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside.0)
+            .status()
+            .expect("mklink");
+        assert!(status.success(), "junction not created");
+
+        assert!(matches!(
+            read(&scoped, "live/secret.txt"),
+            Err(ToolError::Denied(_))
+        ));
+        assert!(matches!(
+            FsListTool::new(scoped.clone()).execute(&ToolCall::new(
+                "fs_list",
+                "c",
+                r#"{"path":"live"}"#
+            )),
+            Err(ToolError::Denied(_))
+        ));
+    }
+
+    #[test]
+    fn replace_publishes_new_content_and_leaves_no_temp_file() {
+        let (_guard, scoped) = test_jail();
+        write(&scoped, "note.md", "one").unwrap();
+        write(&scoped, "note.md", "two").unwrap();
+        let ok = read(&scoped, "note.md").unwrap();
+        assert!(ok.output_json.unwrap().contains("two"));
+
+        let ok = FsListTool::new(scoped)
+            .execute(&ToolCall::new("fs_list", "c", r#"{"path":"."}"#))
+            .unwrap();
+        let listed = ok.output_json.unwrap();
+        assert!(listed.contains("note.md"));
+        assert!(!listed.contains(".astra-write-"), "{listed}");
     }
 
     #[test]
     fn write_size_cap_and_schemas_and_hooks() {
         let (_guard, scoped) = test_jail();
-        let write = FsWriteTool::new(scoped.clone());
         let big = "y".repeat(MAX_WRITE_BYTES + 1);
-        let args = serde_json::json!({ "path": "big.txt", "content": big }).to_string();
         assert!(matches!(
-            write.execute(&ToolCall::new("fs_write", "c", &args)),
+            write(&scoped, "big.txt", &big),
             Err(ToolError::Invalid(_))
         ));
         for tool in [
