@@ -1,0 +1,111 @@
+{
+    "finding":  "F-028",
+    "probe":  "tools/perf/stress/f028_cold_delete_probe.py",
+    "build":  {
+                  "app":  "160.0.1",
+                  "build_id":  "20261128072030"
+              },
+    "method":  "Two real browser boots on one profile. Boot 1 seeds f028=retained-container-secret in the space container and quits with no tab left there; boot 2 deletes the space through Tabs.deleteSpace after a cold start, then resolves the reused id.",
+    "base":  {
+                 "commit":  "36863020",
+                 "exit":  1,
+                 "run":  {
+                             "boot1":  {
+                                           "space":  "space-2",
+                                           "context":  1,
+                                           "cookieAfterVisit":  [
+                                                                    {
+                                                                        "name":  "f028",
+                                                                        "value":  "retained-container-secret"
+                                                                    }
+                                                                ]
+                                       },
+                             "boot2":  {
+                                           "spacesBefore":  [
+                                                                "space-1",
+                                                                "space-2"
+                                                            ],
+                                           "cookieBefore":  [
+                                                                {
+                                                                    "name":  "f028",
+                                                                    "value":  "retained-container-secret"
+                                                                }
+                                                            ],
+                                           "delete":  {
+                                                          "operation_id":  null,
+                                                          "accepted":  true
+                                                      },
+                                           "cookieAfterDelete":  [
+                                                                     {
+                                                                         "name":  "f028",
+                                                                         "value":  "retained-container-secret"
+                                                                     }
+                                                                 ],
+                                           "reusedContext":  1,
+                                           "cookieAtReusedContext":  [
+                                                                         {
+                                                                             "name":  "f028",
+                                                                             "value":  "retained-container-secret"
+                                                                         }
+                                                                     ]
+                                       },
+                             "checks":  {
+                                            "space created":  true,
+                                            "cookie stored in the space":  true,
+                                            "cookie survives restart":  true,
+                                            "delete accepted":  true,
+                                            "store erased by delete":  false,
+                                            "reused id inherits nothing":  false
+                                        },
+                             "pass":  false
+                         }
+             },
+    "head":  {
+                 "branch":  "security/f-028-context-isolation",
+                 "exit":  0,
+                 "run":  {
+                             "boot1":  {
+                                           "space":  "space-2",
+                                           "context":  1,
+                                           "cookieAfterVisit":  [
+                                                                    {
+                                                                        "name":  "f028",
+                                                                        "value":  "retained-container-secret"
+                                                                    }
+                                                                ]
+                                       },
+                             "boot2":  {
+                                           "spacesBefore":  [
+                                                                "space-1",
+                                                                "space-2"
+                                                            ],
+                                           "cookieBefore":  [
+                                                                {
+                                                                    "name":  "f028",
+                                                                    "value":  "retained-container-secret"
+                                                                }
+                                                            ],
+                                           "delete":  {
+                                                          "operation_id":  null,
+                                                          "accepted":  true
+                                                      },
+                                           "cookieAfterDelete":  [
+
+                                                                 ],
+                                           "reusedContext":  1,
+                                           "cookieAtReusedContext":  [
+
+                                                                     ]
+                                       },
+                             "checks":  {
+                                            "space created":  true,
+                                            "cookie stored in the space":  true,
+                                            "cookie survives restart":  true,
+                                            "delete accepted":  true,
+                                            "store erased by delete":  true,
+                                            "reused id inherits nothing":  true
+                                        },
+                             "pass":  true
+                         }
+             }
+}

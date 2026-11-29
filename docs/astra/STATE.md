@@ -1,4 +1,4 @@
-﻿# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
+# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
 
 Legend: `todo` Â· `doing` (locked) Â· `blocked` Â· `done`. A `doing` row's Agent+Branch
 lock it: no other agent may touch that task, its files, or its branch.
@@ -2868,4 +2868,4 @@ checked only the parent.
 
 | Finding | Task | Status | Branch | Notes |
 |---|---|---|---|---|
-| F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 36863020. `containers_isolation` 142 checks; live `f028_cold_delete` probe fails on base and passes on head; D-67 records the rule. |
+| F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 36863020. `containers_isolation` 143 checks and `profiles_model` 82; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-67 records the rule. |
