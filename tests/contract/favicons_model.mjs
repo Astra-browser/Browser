@@ -220,6 +220,81 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
   check("the whole decoded body is never pulled", produced < TOTAL, `produced ${produced}`);
 }
 
+// === A page read that stalls is stopped by the request deadline ===========
+{
+  let armedMs = null;
+  let cleared = false;
+  let aborted = false;
+  let onAbort = null;
+
+  class FakeAbortController {
+    constructor() {
+      this.signal = {
+        addEventListener: (_type, fn) => {
+          onAbort = fn;
+        },
+        get aborted() {
+          return aborted;
+        },
+      };
+    }
+    abort() {
+      aborted = true;
+      if (onAbort) onAbort();
+    }
+  }
+
+  const win = {
+    fetch: async (url, options) => {
+      if (url.endsWith("/favicon.ico")) {
+        return { ok: false };
+      }
+      return {
+        ok: true,
+        headers: { get: () => "text/html" },
+        body: {
+          getReader() {
+            return {
+              read() {
+                return new Promise((_resolve, reject) => {
+                  const fail = () => reject(new Error("aborted"));
+                  if (options.signal.aborted) {
+                    fail();
+                    return;
+                  }
+                  options.signal.addEventListener("abort", fail);
+                });
+              },
+              cancel: async () => {},
+            };
+          },
+        },
+      };
+    },
+    setTimeout: (fn, ms) => {
+      armedMs = ms;
+      globalThis.setTimeout(fn, 0);
+      return 1;
+    },
+    clearTimeout: () => {
+      cleared = true;
+    },
+    AbortController: FakeAbortController,
+    URL: globalThis.URL,
+    DOMParser: class {},
+    FileReader: class {},
+  };
+
+  const source = await __fetchIconSource(
+    { defaultView: win },
+    "https://stall.example/page",
+  );
+  check("a stalled page read returns no icon", source === null);
+  check("the page read arms the 10 s deadline", armedMs === 10_000);
+  check("the deadline aborts the request", aborted === true);
+  check("the deadline timer is cleared", cleared === true);
+}
+
 // === A normal page still parses through the bounded read ==================
 {
   const page = '<html><head><link rel="icon" href="/tiny.png"></head></html>';

@@ -340,10 +340,21 @@ async function fetchIconSource(doc, pageUrl) {
   if (conventional) {
     return conventional;
   }
-  const controller =
-    typeof AbortController === "function" ? new AbortController() : null;
+  const AbortCtor =
+    typeof win.AbortController === "function"
+      ? win.AbortController
+      : typeof AbortController === "function"
+        ? AbortController
+        : null;
+  const controller = AbortCtor ? new AbortCtor() : null;
+  const schedule =
+    typeof win.setTimeout === "function" ? win.setTimeout.bind(win) : setTimeout;
+  const unschedule =
+    typeof win.clearTimeout === "function"
+      ? win.clearTimeout.bind(win)
+      : clearTimeout;
   const deadline = controller
-    ? setTimeout(() => controller.abort(), PAGE_FETCH_DEADLINE_MS)
+    ? schedule(() => controller.abort(), PAGE_FETCH_DEADLINE_MS)
     : null;
   try {
     const response = await win.fetch(pageUrl, {
@@ -359,6 +370,7 @@ async function fetchIconSource(doc, pageUrl) {
     }
     const text = await readBoundedText(response.body, PAGE_TEXT_LIMIT);
     if (text === null) {
+      // A body that cannot be streamed cannot be bounded, so it is refused.
       return null;
     }
     const parsed = new win.DOMParser().parseFromString(text, "text/html");
@@ -385,8 +397,8 @@ async function fetchIconSource(doc, pageUrl) {
   } catch {
     // A page that will not be read again keeps its letter tile.
   } finally {
-    if (deadline) {
-      clearTimeout(deadline);
+    if (deadline !== null) {
+      unschedule(deadline);
     }
   }
   return null;
