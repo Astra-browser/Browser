@@ -199,7 +199,6 @@ export async function releaseSpaceContext(space) {
   // The durable identity beats the cache: a re-minted number can be another
   // space's, so a cache-only match is never erased.
   const claimed = contextOfIdentity(identity);
-  let removed = false;
   let erased = true;
   if (claimed) {
     // Erase before dropping the identity row: the row is how a retry resolves
@@ -207,9 +206,9 @@ export async function releaseSpaceContext(space) {
     erased = await eraseSpaceContext(claimed);
     if (erased) {
       try {
-        removed = svc.remove(claimed) === true;
+        svc.remove(claimed);
       } catch {
-        removed = false;
+        // The final list below is what decides success.
       }
     }
   }
@@ -223,8 +222,8 @@ export async function releaseSpaceContext(space) {
     erased = (await eraseSpaceContext(fallback)) && erased;
   }
   if (!erased) return false;
-  if (removed || !claimed) return true;
-  // Only report success when the profile shows the identity gone.
+  // Confirm against the profile after the await: a concurrent load can mint a
+  // replacement identity for the space, and that is not a successful deletion.
   const after = liveIdentityList(svc);
   return (
     after.error === null &&

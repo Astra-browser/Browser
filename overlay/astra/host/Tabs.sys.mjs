@@ -1210,10 +1210,14 @@ export const Tabs = {
         return { operation_id: null, accepted: false };
       }
     }
-    _spaces.splice(at, 1);
+    // A reorder (or another deletion) can run while the erase awaits, so the
+    // captured index is not trusted for the removal.
+    const index = _spaces.findIndex((entry) => entry.id === space);
+    if (index < 0) return { operation_id: null, accepted: false };
+    _spaces.splice(index, 1);
     emit("space.deleted", { space });
     if (_activeSpaceId === space) {
-      const next = _spaces[Math.min(at, _spaces.length - 1)];
+      const next = _spaces[Math.min(index, _spaces.length - 1)];
       _activeSpaceId = next.id;
       _activeProfileId = next.profile_id;
       _selectedId = "";

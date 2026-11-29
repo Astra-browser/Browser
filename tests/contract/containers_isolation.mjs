@@ -316,10 +316,21 @@ reset();
     remove(userContextId) {
       if (service._failRemove) throw new Error("remove failed");
       if (!identities.has(userContextId)) return false;
+      const name = identities.get(userContextId).name;
       globalThis.Services.clearData.deleteDataFromOriginAttributesPattern({
         userContextId,
       });
       identities.delete(userContextId);
+      if (service._respawnName) {
+        const id = nextId++;
+        identities.set(id, {
+          userContextId: id,
+          name: service._respawnName,
+          color: "blue",
+          icon: "circle",
+          public: true,
+        });
+      }
       return true;
     },
   };
@@ -414,6 +425,17 @@ reset();
       (await releaseSpaceContext("space-30")) === true,
     );
     check("retry removes the identity", !identities.has(30));
+
+    // A load that mints a replacement identity while the release awaits must
+    // not be reported as a successful deletion.
+    reset();
+    service.seed(40, "Astra space-40");
+    service._respawnName = "Astra space-40";
+    check(
+      "release fails when a load mints a replacement identity",
+      (await releaseSpaceContext("space-40")) === false,
+    );
+    service._respawnName = null;
 
     // The space deletion itself must refuse when the erase cannot be
     // confirmed, rather than reporting success to the caller.
