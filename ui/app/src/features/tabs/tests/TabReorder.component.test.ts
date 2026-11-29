@@ -156,6 +156,21 @@ test("dragging a tab onto the middle of another tab opens both in a split", asyn
   expect(native.setEssential).not.toHaveBeenCalled();
 });
 
+test("a tab held over another splits with the row it was pointed at, not the lifted one", async () => {
+  const { row } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const target = row("d").getBoundingClientRect();
+  const to = { x: target.left + target.width / 2, y: target.top + target.height / 2 };
+  const { init } = drag(handle, to);
+  // Once the slide has finished the lifted row waits in the target's slot and
+  // the rows it passed have moved: a hit test of the point names the dragged
+  // row itself.
+  await expect.poll(() => row("a").getBoundingClientRect().top).toBeGreaterThan(target.top - 1);
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
+  await expect.poll(() => surfaces.splitOpen.mock.calls).toEqual([["a", "d"]]);
+  expect(native.setEssential).not.toHaveBeenCalled();
+});
+
 test("letting go where it started moves nothing and puts every row back", async () => {
   const { row } = await list();
   const handle = row("b").querySelector<HTMLElement>(".tab-open")!;

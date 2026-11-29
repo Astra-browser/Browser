@@ -145,6 +145,19 @@ export class Reorder {
     return this.#index;
   }
 
+  /**
+   * The row whose box, before anything moved, holds the point. A lifted row
+   * has travelled to its slot and the rows it passed have slid aside, so a hit
+   * test of the moved DOM names a row that is no longer under the pointer.
+   */
+  rowAt(x: number, y: number): { element: HTMLElement; rect: DOMRect } | null {
+    return (
+      this.#slots.find(
+        ({ rect }) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom,
+      ) ?? null
+    );
+  }
+
   /** Where the drop lands: whether anything moved, and the tab it goes before. */
   target(): { changed: boolean; before: string | null } {
     if (!this.#inside || this.#index === this.#from) return { changed: false, before: null };
