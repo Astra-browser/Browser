@@ -88,7 +88,7 @@ pack was applied and expected the 153-era New Tab URL.
 **Verification:** `owner-report-probe` **24/24 PASS** with **1 recorded known
 red** (the 153-era New Tab URL) on the packaged Windows dev build, including the
 tlauncher document verdict; `node tests/contract/run-all.mjs` **77 passed / 1
-skipped / 0 failed** (4824 checks).
+skipped / 0 failed** (4859 checks) after rebasing onto `4e2da58a`.
 
 ## Wave 3 lane F: the page blocker had no actor on Firefox 160 (2026-11-29, branch `fix/wave3-blocker`)
 
@@ -108,7 +108,8 @@ three reloads, second and third tab, switch back); `shields-probe` PASS (incl.
 **443/443, score 100**; `blocker_coverage` **30/30**; `blocker_host` 97/97;
 `blocker_actor` **6/6** (over-long token dropped in the child and in the parent,
 512-token cap). Live on the packaged Windows dev build
-(`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay from this branch).
+(`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay from this branch, rebased
+onto `4e2da58a`).
 
 ## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
 
