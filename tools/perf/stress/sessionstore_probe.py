@@ -31,6 +31,8 @@ NAV = """const url = arguments[0], id = arguments[1]; const done = arguments[arg
 CREATE = """const url = arguments[0]; const done = arguments[arguments.length - 1];
 (async () => { try { done(JSON.stringify(await window.__astraHost.Tabs.create({request_id:'p', url, background:false}))); } catch (e) { done(JSON.stringify({error:String(e)})); } })();"""
 QUIT = """try { Services.startup.quit(Ci.nsIAppStartup.eAttemptQuit); return 'ok'; } catch (e) { return String(e); }"""
+FLUSH = """const done = arguments[arguments.length - 1];
+(async () => { try { done(JSON.stringify(await window.__astraHost.Metadata.flush({ request_id: 'p' }))); } catch (e) { done(JSON.stringify({error:String(e)})); } })();"""
 NATIVE = """return JSON.stringify([...gBrowser.tabs].map(t => ({ id: t.getAttribute('astra-tab-id') || null, url: (() => { try { return t.linkedBrowser?.currentURI?.spec ?? null; } catch (e) { return null; } })() })))"""
 
 
@@ -97,6 +99,9 @@ def main():
         out["before"] = json.loads(m.execute_async(LIST))
         out["prefs"] = json.loads(m.execute("""return JSON.stringify({startup:Services.prefs.getIntPref('browser.startup.page',-1),resume:Services.prefs.getBoolPref('browser.sessionstore.resume_from_crash',false),session:Services.prefs.getBoolPref('browser.sessionstore.restore_on_demand',false)})"""))
         out["native_before"] = json.loads(m.execute(NATIVE))
+        # Quit is the durability point: wait for the organisation to land
+        # instead of racing the 600 ms save debounce with a fixed sleep.
+        out["flush"] = json.loads(m.execute_async(FLUSH))
         m.execute(QUIT)
         try:
             proc.wait(timeout=20)
