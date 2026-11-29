@@ -126,8 +126,9 @@ fn split_opt(arg: &str) -> Option<(&str, Option<&str>)> {
 
 /// Variables the child may inherit: `gh`'s own auth, host, config and
 /// transport settings plus what the platform needs to start a process.
-/// Everything else in the agent process - unrelated credentials, keys,
-/// markers - stays out, so no evaluator can read it even if `gh` grows one.
+/// Every other variable - unrelated credentials, keys, markers - stays out,
+/// so a `gh` evaluator could read only the inputs `gh` itself is trusted with,
+/// never the rest of the agent process.
 const CHILD_ENV: &[&str] = &[
     "PATH",
     "HOME",
