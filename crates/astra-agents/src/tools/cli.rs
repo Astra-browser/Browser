@@ -15,13 +15,6 @@ use serde::Deserialize;
 
 use super::{parse_args, AgentTool, ToolCall, ToolError, ToolResult};
 
-/// Read-only `gh` subcommands the wrapper permits: `gh <group> <action>`
-/// where group and action are both allow-listed. Anything else — writes,
-/// auth, raw API — is denied before spawn.
-const GH_GROUPS: &[&str] = &["issue", "pr"];
-const GH_ISSUE_ACTIONS: &[&str] = &["list", "view", "status"];
-const GH_PR_ACTIONS: &[&str] = &["list", "view", "status"];
-
 /// How an allow-listed option consumes argv.
 #[derive(Clone, Copy)]
 enum Opt {
@@ -59,8 +52,11 @@ const ISSUE_LIST_OPTS: &[(&str, Opt)] = &[
     ("--type", Opt::Value),
 ];
 
-const ISSUE_VIEW_OPTS: &[(&str, Opt)] = &[("--comments", Opt::Bool), ("-c", Opt::Bool)];
+/// `view` accepts comments; the action decides whether the data is an issue
+/// or a pull request, so the option table is shared.
+const VIEW_OPTS: &[(&str, Opt)] = &[("--comments", Opt::Bool), ("-c", Opt::Bool)];
 
+/// `issue status` takes only the common options.
 const ISSUE_STATUS_OPTS: &[(&str, Opt)] = &[];
 
 const PR_LIST_OPTS: &[(&str, Opt)] = &[
@@ -85,19 +81,19 @@ const PR_LIST_OPTS: &[(&str, Opt)] = &[
     ("-s", Opt::Value),
 ];
 
-const PR_VIEW_OPTS: &[(&str, Opt)] = &[("--comments", Opt::Bool), ("-c", Opt::Bool)];
-
 const PR_STATUS_OPTS: &[(&str, Opt)] = &[("--conflict-status", Opt::Bool), ("-c", Opt::Bool)];
 
 /// Action-specific option table for an allow-listed `group action`, or
-/// `None` when the pair is not served.
+/// `None` when the pair is not served. This table is the only place the
+/// wrapper records which subcommands exist, so one edit serves both the
+/// action gate and its options.
 fn action_opts(group: &str, action: &str) -> Option<&'static [(&'static str, Opt)]> {
     match (group, action) {
         ("issue", "list") => Some(ISSUE_LIST_OPTS),
-        ("issue", "view") => Some(ISSUE_VIEW_OPTS),
+        ("issue", "view") => Some(VIEW_OPTS),
         ("issue", "status") => Some(ISSUE_STATUS_OPTS),
         ("pr", "list") => Some(PR_LIST_OPTS),
-        ("pr", "view") => Some(PR_VIEW_OPTS),
+        ("pr", "view") => Some(VIEW_OPTS),
         ("pr", "status") => Some(PR_STATUS_OPTS),
         _ => None,
     }
@@ -287,20 +283,9 @@ impl<R: CliRunner> GhTool<R> {
         let Some((group, rest)) = args.split_first() else {
             return false;
         };
-        if !GH_GROUPS.contains(&group.as_str()) {
-            return false;
-        }
         let Some((action, rest)) = rest.split_first() else {
             return false;
         };
-        let actions = if group == "issue" {
-            GH_ISSUE_ACTIONS
-        } else {
-            GH_PR_ACTIONS
-        };
-        if !actions.contains(&action.as_str()) {
-            return false;
-        }
         let Some(specific) = action_opts(group, action) else {
             return false;
         };
@@ -472,12 +457,8 @@ mod tests {
         ];
         for args_json in allowed {
             let parsed: serde_json::Value = serde_json::from_str(args_json).expect("test JSON");
-            let expected: Vec<String> = parsed["args"]
-                .as_array()
-                .expect("args array")
-                .iter()
-                .map(|value| value.as_str().expect("string arg").to_owned())
-                .collect();
+            let expected: Vec<String> =
+                serde_json::from_value(parsed["args"].clone()).expect("args array");
             let fake = FakeCli::new();
             fake.push(Ok("[]".to_owned()));
             let tool = GhTool::new(fake);
@@ -514,7 +495,6 @@ mod tests {
                 "@echo off\r\nif defined PATH echo path-present\r\nif defined USERNAME echo user-present\r\n",
             )
             .expect("mock gh");
-            assert!(std::env::var_os("USERNAME").is_some(), "probe var missing");
         }
         #[cfg(unix)]
         {
@@ -527,7 +507,15 @@ mod tests {
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
-            assert!(std::env::var_os("USER").is_some(), "probe var missing");
+        }
+        #[cfg(windows)]
+        let probe = "USERNAME";
+        #[cfg(unix)]
+        let probe = "USER";
+        if std::env::var_os(probe).is_none() {
+            eprintln!("SKIP: {probe} is unset, so no parent variable can prove the clear");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
         }
         let tool = GhTool::new(LiveCliRunner::new(bin.to_string_lossy().to_string()));
         let ok = tool
