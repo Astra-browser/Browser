@@ -202,12 +202,16 @@ export async function releaseSpaceContext(space) {
   let removed = false;
   let erased = true;
   if (claimed) {
-    try {
-      removed = svc.remove(claimed) === true;
-    } catch {
-      removed = false;
-    }
+    // Erase before dropping the identity row: the row is how a retry resolves
+    // the number, so a failed cleaner must leave it in place.
     erased = await eraseSpaceContext(claimed);
+    if (erased) {
+      try {
+        removed = svc.remove(claimed) === true;
+      } catch {
+        removed = false;
+      }
+    }
   }
   const fallback = spaceNumber(space);
   // A pre-identity numeric container leaves data no live identity owns.

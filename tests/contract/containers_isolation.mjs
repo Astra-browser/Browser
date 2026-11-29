@@ -395,7 +395,8 @@ reset();
     service._failRemove = false;
 
     // Erasure is confirmed through the engine callback: a failed cleaner is a
-    // failed deletion even when the identity row was removed.
+    // failed deletion, the identity row stays for a retry, and the retry
+    // completes the erase instead of losing the number.
     reset();
     service.seed(30, "Astra space-30");
     servicesFailFlags = 1;
@@ -403,7 +404,16 @@ reset();
       "delete fails when the engine reports a failed cleaner",
       (await releaseSpaceContext("space-30")) === false,
     );
+    check(
+      "a failed erasure keeps the durable identity for a retry",
+      identities.has(30),
+    );
     servicesFailFlags = 0;
+    check(
+      "retry after a failed erasure succeeds",
+      (await releaseSpaceContext("space-30")) === true,
+    );
+    check("retry removes the identity", !identities.has(30));
 
     // The space deletion itself must refuse when the erase cannot be
     // confirmed, rather than reporting success to the caller.
