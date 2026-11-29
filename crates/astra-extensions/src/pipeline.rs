@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use ring::digest;
@@ -58,6 +58,29 @@ struct Analysis {
     compat_prelude: bool,
 }
 
+struct TempCleanup {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl TempCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path, keep: false }
+    }
+
+    fn keep(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = digest::digest(&digest::SHA256, bytes);
     let mut out = String::with_capacity(64);
@@ -67,13 +90,32 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn directory_content_sha256(scan: &PackageScan) -> String {
-    let mut hasher_input = scan.manifest.clone();
-    for (name, data) in &scan.scan {
-        hasher_input.extend_from_slice(name.as_bytes());
-        hasher_input.extend_from_slice(data);
+/// Hash every regular file in a directory package, not the bounded scan.
+fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
+    let mut context = digest::Context::new(&digest::SHA256);
+    for relative in package::list_files(dir)? {
+        let name = relative
+            .to_str()
+            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
+        let path = dir.join(&relative);
+        let mut file = fs::File::open(&path)?;
+        context.update(name.as_bytes());
+        context.update(&fs::metadata(&path)?.len().to_le_bytes());
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            context.update(&buffer[..read]);
+        }
     }
-    sha256_hex(&hasher_input)
+    let digest = context.finish();
+    let mut out = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
 }
 
 fn chrome_id_from_key(key: &[u8]) -> String {
@@ -731,7 +773,7 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
     let package = scan.summary.clone();
     let package_sha256 = match (&bytes, &directory) {
         (Some(bytes), _) => sha256_hex(bytes),
-        (None, Some(_dir)) => directory_content_sha256(&scan),
+        (None, Some(dir)) => directory_tree_sha256(dir)?,
         _ => String::new(),
     };
 
@@ -813,6 +855,7 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
     if temp.exists() {
         fs::remove_dir_all(&temp)?;
     }
+    let cleanup = TempCleanup::new(temp.clone());
     let unpacked = temp.join("unpacked");
     fs::create_dir_all(&unpacked)?;
 
@@ -829,7 +872,7 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
         // and copy_directory reads the tree again. Refuse a copy that differs
         // from the scanned contents, or a file swapped during staging would
         // install under the reviewed hash.
-        if directory_content_sha256(&scan_directory(&unpacked)?) != analysis.report.package_sha256 {
+        if directory_tree_sha256(&unpacked)? != analysis.report.package_sha256 {
             return Err(ExtensionsError::Stage(
                 "the directory changed while it was staged".into(),
             ));
@@ -865,6 +908,7 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
     )?;
     fs::remove_dir_all(&unpacked)?;
     fs::rename(&temp, dest)?;
+    cleanup.keep();
 
     Ok(StagedPackage {
         report: analysis.report,

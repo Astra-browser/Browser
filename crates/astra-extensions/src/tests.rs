@@ -140,7 +140,7 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 }
 
 #[test]
-fn a_directory_package_stages_the_scanned_contents() {
+fn a_directory_package_hashes_every_file() {
     let dir = tempfile::tempdir().expect("temp");
     let source = dir.path().join("extension");
     std::fs::create_dir_all(&source).expect("mkdir");
@@ -150,6 +150,7 @@ fn a_directory_package_stages_the_scanned_contents() {
     )
     .expect("manifest");
     std::fs::write(source.join("bg.js"), "globalThis.folder = 1;").expect("script");
+    std::fs::write(source.join("payload.bin"), b"one").expect("payload");
 
     let report = crate::inspect(&source, Source::Chrome).expect("inspects");
     assert_eq!(report.format, PackageFormat::Directory);
@@ -160,6 +161,21 @@ fn a_directory_package_stages_the_scanned_contents() {
     let bytes = std::fs::read(&staged.xpi_path).expect("read xpi");
     let scan = crate::package::scan_zip(&bytes).expect("xpi is a zip");
     assert_eq!(scan.scan["bg.js"].as_slice(), b"globalThis.folder = 1;");
+
+    // A file the bounded scan never reads still changes the package hash.
+    std::fs::write(source.join("payload.bin"), b"two").expect("payload");
+    let changed = crate::inspect(&source, Source::Chrome).expect("inspects");
+    assert_ne!(changed.package_sha256, report.package_sha256);
+
+    // A tail past the per-file scan cap also changes it.
+    let mut big = vec![b'a'; 4 * 1024 * 1024];
+    std::fs::write(source.join("big.js"), &big).expect("big");
+    let first = crate::inspect(&source, Source::Chrome).expect("inspects");
+    let last = big.len() - 1;
+    big[last] = b'b';
+    std::fs::write(source.join("big.js"), &big).expect("big");
+    let second = crate::inspect(&source, Source::Chrome).expect("inspects");
+    assert_ne!(second.package_sha256, first.package_sha256);
 }
 
 #[test]

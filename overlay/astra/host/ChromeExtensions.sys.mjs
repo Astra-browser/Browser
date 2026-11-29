@@ -645,7 +645,7 @@ export const ChromeExtensions = {
     });
     const staged = payload?.staged;
     if (!staged || typeof staged.xpi_path !== "string") {
-      throw fail("stage_failed", "the adapter produced no package");
+      await refuseReview("stage_failed", "the adapter produced no package", destination);
     }
 
     const report = staged.report;
