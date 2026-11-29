@@ -46,6 +46,10 @@ OUT="${ASTRA_SUITE_OUT:-$ROOT/out/full-suite-$STAMP}"
 mkdir -p "$OUT"
 echo "results: $OUT"
 
+# Firefox 160's Marionette chrome context requires this on the browser process;
+# the suite exports it once for every probe and contract check it launches.
+export MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1
+
 fail=0
 skip=0
 
@@ -92,10 +96,13 @@ for t in "${CONTRACTS[@]}"; do
     fail=1
     continue
   fi
-  if node "tests/contract/$t.mjs" >"$OUT/contract-$t.log" 2>&1; then
+  node "tests/contract/$t.mjs" >"$OUT/contract-$t.log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
     echo "PASS $t"
-  elif [ "$t" = "sidecar_spike" ] && grep -q "sidecar-stub" "$OUT/contract-$t.log"; then
-    echo "SKIP $t (out/sidecar-stub not built; $OUT/contract-$t.log)"
+  elif [ "$rc" -eq 2 ]; then
+    why="$(grep -m1 "SKIP" "$OUT/contract-$t.log" || true)"
+    echo "SKIP $t (${why:-exit 2 (environment)}; $OUT/contract-$t.log)"
     skip=$((skip+1))
   else
     echo "FAIL $t (see $OUT/contract-$t.log)"
@@ -189,6 +196,7 @@ else
     "native_surfaces:tools/marionette-probe/native-surfaces-probe.py:dirs"
     "owner_report:tools/marionette-probe/owner-report-probe.py:outdir"
     "sidebar_shield:tools/marionette-probe/sidebar-shield-probe.py:outdir"
+    "sidebar_restart:tools/marionette-probe/sidebar-restart-probe.py:outdir"
     "sidebar_card_head:tools/marionette-probe/sidebar-card-head-probe.py:none"
     "surface_park:tools/marionette-probe/surface-park-probe.py:none"
     "surface_registry:tools/marionette-probe/surface-registry-probe.py:none"

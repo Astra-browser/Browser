@@ -118,6 +118,17 @@ try {
     try { $null = Get-AstraProbeArguments -Mode "bogus" -ProfileDir $profileDir -EvidenceDir $evidenceDir } catch { $threw = $true }
     Check "an unknown argument mode is rejected" $threw
 
+    $contractPass = Get-AstraContractOutcome -ExitCode 0 -LogLines @("all good")
+    Check "a contract suite that exits 0 is a PASS" ($contractPass.status -eq "PASS") $contractPass.status
+    $contractSkip = Get-AstraContractOutcome -ExitCode 2 -LogLines @("noise", "SKIP sidecar spike: the stdio spike binary is a Linux verifier")
+    Check "a contract suite that exits 2 is a SKIP" ($contractSkip.status -eq "SKIP") $contractSkip.status
+    Check "a contract SKIP carries the suite's own reason" ($contractSkip.reason -match "SKIP sidecar spike") $contractSkip.reason
+    $contractBare = Get-AstraContractOutcome -ExitCode 2 -LogLines @("")
+    Check "a contract SKIP without a reason still names the environment" ($contractBare.reason -eq "exit 2 (environment)") $contractBare.reason
+    $contractFail = Get-AstraContractOutcome -ExitCode 1 -LogLines @("boom")
+    Check "a contract suite that exits 1 is a FAIL" ($contractFail.status -eq "FAIL") $contractFail.status
+    Check "an uncaptured contract exit code never maps to PASS" ((Get-AstraContractOutcome -ExitCode $null -LogLines @()).status -eq "NOEXIT")
+
     $registry = Get-AstraProbeRegistry
     Check "the probe registry is not empty" ($registry.Count -gt 0) "count=$($registry.Count)"
     $badMode = @()
@@ -191,6 +202,23 @@ try {
         }
     }
     Check "every Linux probe argument mode matches its probe" ($shellContract.Count -eq 0) ($shellContract -join "; ")
+
+    # A probe the suite never registers is not covered by the gate at all; the
+    # sidebar restart proof sat unregistered for exactly that reason.
+    Check "sidebar_restart is registered in the Windows runner" ($registry.Contains("sidebar_restart")) "missing"
+    Check "sidebar_restart is registered in the Linux runner" ($shellModes.ContainsKey("sidebar_restart")) "missing"
+
+    # The chrome context needs this on the browser process; one export covers
+    # every probe instead of a per-probe copy that drifts.
+    $windowsRunner = Get-Content -LiteralPath (Join-Path $PSScriptRoot "full-suite.ps1") -Raw
+    $linuxRunner = Get-Content -LiteralPath $shellRunner -Raw
+    $envModule = Get-Content -LiteralPath (Join-Path $Root "tools/perf/stress/astra_env.py") -Raw
+    Check "the Windows runner exports MOZ_REMOTE_ALLOW_SYSTEM_ACCESS" `
+        ($windowsRunner -match '\$env:MOZ_REMOTE_ALLOW_SYSTEM_ACCESS\s*=\s*"1"') "missing"
+    Check "the Linux runner exports MOZ_REMOTE_ALLOW_SYSTEM_ACCESS" `
+        ($linuxRunner -match 'export MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1') "missing"
+    Check "astra_env exports MOZ_REMOTE_ALLOW_SYSTEM_ACCESS by default" `
+        ($envModule -match 'os\.environ\.setdefault\("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1"\)') "missing"
 }
 finally {
     Remove-Item -LiteralPath $Scratch -Recurse -Force -ErrorAction SilentlyContinue

@@ -125,7 +125,6 @@ open(os.path.join(profile, "user.js"), "w").write(
     'user_pref("media.autoplay.block-webaudio", false);\n'
 )
 log = open(os.path.join(profile, "browser.log"), "wb")
-env = {**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"}
 proc = subprocess.Popen(
     [BIN, "-profile", profile, "-no-remote", "-remote-allow-system-access",
      "--marionette", "about:blank"],

@@ -113,8 +113,7 @@ def main():
     process = subprocess.Popen(
         [FIREFOX, "-profile", profile, "-no-remote", "-remote-allow-system-access",
          "--marionette", "about:blank"],
-        cwd=os.path.dirname(FIREFOX), stdout=log, stderr=subprocess.STDOUT,
-        env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"})
+        cwd=os.path.dirname(FIREFOX), stdout=log, stderr=subprocess.STDOUT)
     session = None
     try:
         session = Marionette(PORT)
