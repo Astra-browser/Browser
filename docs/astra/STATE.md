@@ -2167,7 +2167,7 @@ accommodate a change is a failed ticket, not a passing one.
 | U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
 | U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
 | U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
-| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
+| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | **refused 2026-11-29** (#24, D-69) — upstream's `SmartTabGroupingManager` is an `AIFeature` over ML engines, embeddings and a topic model, and its only entry point is the native tab-group editor panel, so the suggestion needs either the model pipeline (D-65 keeps it inert; ASTRA-0022 refuses `preloadModels`, `createEngine`, `MLEngineParent.getEngine`) or a second tab UI (SCOPE rule 2). A Space is a container, so a group cannot become one without re-opening the page in another partition. Grouping stays the manual `tab_group_*` verbs; group identity stays the engine's and Spaces stay the organisation model. Gate: `tests/contract/spaces_grouping.mjs` 21/21 | — |
 | U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
 
 Amended 2026-11-24: this table is priority order, not a dependency graph. Only
@@ -2264,6 +2264,43 @@ a new decision, not a dormant path. Flipping
 `browser.smartwindow.enabled` from false to true at runtime does not re-run
 `AIWindow.init` until the next window or restart; the pref is not reachable from
 an Astra surface (D-54).
+
+### U-8 evidence: smart grouping is refused (2026-11-29, #24)
+
+The base had no grouping feature of its own: no smart-grouping command, event,
+surface, setting or string, and no product source naming the pipeline. An
+"Astra grouping" would therefore have to be built here, and both routes are
+closed by decisions already in force.
+
+| Route | Why it cannot ship |
+|---|---|
+| Upstream `SmartTabGroupingManager` | An `AIFeature` over ML engines, the shared embeddings model and a topic-generation model; D-65 keeps every engine AI subsystem inert and ASTRA-0022 makes `AutoTabGroupingSuggestions.preloadModels`, `EngineProcess.createEngine` and `MLEngineParent.getEngine` return or throw before anything is loaded. Enabling it would mean reversing D-65 to add a feature nobody asked to buy with a model download. |
+| The native suggestion UI | The smart-suggest button and its suggestions live in the native tab-group editor panel, i.e. a second tab interface in a tab strip Astra does not draw; SCOPE rule 2 forbids it and the ticket's exit allows the refusal instead. |
+| A deterministic "group by domain" Spaces feature | New product surface with no owner ask, and it still cannot become a Space cheaply: a Space is a container, so moving a page into it means re-opening the document in the target partition (`SpaceClone`), losing the page's state; doing it without the re-open would place a page from one partition inside another Space and weaken the isolation boundary. |
+
+What exists and stays is the engine's manual grouping: `tab_group_create`,
+`tab_group_collapse` and `tab_group_ungroup` are routed to `TabGroups.sys.mjs`
+and reached only from a tab's menu and the tab list, and a group that would span
+two container identities is refused (`space_mismatch`).
+
+**Enforcement (D-66/ADR-0002, the check is the rule):**
+`tests/contract/spaces_grouping.mjs` **21/21**. It fails if any product source
+names `SmartTabGrouping`, `AutoTabGroupingSuggestions`,
+`browser.tabs.groups.smart`, `browser.ml.enable` or `browser.smartwindow`; if
+`mozilla.cfg` sets one of those prefs; if ASTRA-0022 stops carrying
+`ML_ENGINE_SUPPRESSED` / `AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED`; if a command,
+event or binding suggests or clusters; if a Space gains a third creator; or if
+the group module starts touching `space_id`. Its bite was proven by adding a
+file that names the manager and watching the suite fail, then removing it.
+
+**Live:** no probe row was added, because the outcome adds no surface for one to
+assert. The pipeline half is already live-proven by
+`tools/marionette-probe/native-surfaces-probe.py` **68/68** on the amended 160
+build (#27): the auto-grouping preload does not reach the model hub and
+`createEngine` refuses. No engine patch was added for this ticket.
+
+**Deferred:** none. If a future owner wants suggested grouping, it is a new
+`D-nn` that reopens the AI question, not a dormant path.
 
 ### Wire record: Back/Forward history menu (2026-11-10)
 

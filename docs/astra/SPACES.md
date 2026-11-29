@@ -92,11 +92,26 @@ Additional properties:
 The Profiles page shows each profile's space count, and the space switcher only
 ever lists the profile in front.
 
+## Tab grouping
+
+A native tab group is the engine's, and it is not a Space and never becomes one
+(D-69). Grouping tabs is a manual action on the tab list or in a tab's menu
+(`tab_group_create`, `tab_group_collapse`, `tab_group_ungroup`), and a group
+never spans Spaces: creating one across two container identities is refused.
+
+Suggested grouping is refused, not deferred. Firefox's smart grouping is an AI
+feature over local models, and its only entry point is the native tab-group
+panel; D-65 keeps every engine AI subsystem inert, and SCOPE rule 2 keeps a
+second tab interface out of the product. A Space is a container as well, so
+pushing a page into another Space means re-opening it in that container, which a
+suggestion cannot do without discarding the page's state.
+
 ## Verification
 
 | Check | Command |
 |---|---|
 | Ownership, cross-profile refusal, delete cascade, bookmark import, session round-trip, per-space clear | `node tests/contract/spaces_profiles_model.mjs` |
+| The grouping refusal stays enforced (no AI pipeline, no grouping surface, no group-to-Space path) | `node tests/contract/spaces_grouping.mjs` |
 | Existing space and profile contracts | `node tests/contract/spaces_model.mjs`; `node tests/contract/profiles_model.mjs` |
 | Bookmarks and container isolation | `node tests/contract/bookmarks_model.mjs`; `node tests/contract/containers_isolation.mjs` |
 | UI typecheck/lint/tests | `cd ui/app && bun run typecheck && bun run lint && bun run test` |
