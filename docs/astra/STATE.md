@@ -83,12 +83,12 @@ pack was applied and expected the 153-era New Tab URL.
 | Row | First wrong state | Fix |
 |---|---|---|
 | `the tlauncher document rule matches` | The `||tlauncher.org^$doc` rule lives in `ublock-origin-filters-badware-risks`, a network list. The probe waited for native `initialized`, which is already true once the bundled seed is compiled, and the seed carries no `$document` rule, so the lookup could run against a partial pack. | `owner-report-probe.py` waits for `protection === 'active'` with an applied source pack, the readiness signal `blocker-probe` and `blocker-refresh-probe` already use. |
-| `the New Tab is in front, not a stuck cover` | Firefox 160's initial tab is `chrome://browser/content/blanktab.html`, not `about:blank`; the stage was `app` with no loading cover, so the product was correct and only the probe's exact string was stale. The product already treats both URLs as blank (`Content`, `Tabs`, `SplitView` match the `blanktab` prefix). | The probe accepts either blank URL through `is_blank_tab_url`, documented against the product's own definition. |
+| `the New Tab is in front, not a stuck cover` | Firefox 160's initial tab is `chrome://browser/content/blanktab.html`, not `about:blank`; the stage was `app` with no loading cover, so the product was correct and only the probe's exact string was stale. The product already treats both URLs as blank (`Content`, `Tabs`, `SplitView` match the `blanktab` prefix). | The row keeps its `about:blank` condition verbatim and is recorded as a known red (printed, listed in the summary, not counted as green, so the failure stays evidence). A second row, `the New Tab is in front of the engine's 160 blank document`, pins the 160 behaviour against the product's blank definition. |
 
-**Verification:** `owner-report-probe` **24/24 PASS** on the packaged Windows dev
-build, including the tlauncher document verdict and the New Tab row;
-`node tests/contract/run-all.mjs` **76 passed / 1 skipped / 0 failed** (4818
-checks).
+**Verification:** `owner-report-probe` **24/24 PASS** with **1 recorded known
+red** (the 153-era New Tab URL) on the packaged Windows dev build, including the
+tlauncher document verdict; `node tests/contract/run-all.mjs` **76 passed / 1
+skipped / 0 failed** (4818 checks).
 
 ## Wave 3 lane F: the page blocker had no actor on Firefox 160 (2026-11-29, branch `fix/wave3-blocker`)
 
