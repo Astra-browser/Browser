@@ -352,6 +352,10 @@ function emptyActions(revision, profileId = "default", tabId = null) {
 async function actionsForWindow(win, revision) {
   if (_addonWatchPending !== null) await _addonWatchPending;
   const manager = await addonManager();
+  // Recover policies on every projection, not only when the watch attached: an
+  // extension that was installed before the shell started has no event left to
+  // deliver, whatever order startup ran in.
+  if (manager) await seedKnownAddons(manager, win);
   const selected = win?.gBrowser?.selectedTab ?? null;
   const state = __tabsState();
   const tabId =
@@ -981,13 +985,14 @@ export const WebExtensions = {
     if (_addonWatchPending !== null) await _addonWatchPending;
     const manager = await addonManager();
     if (!manager) return [];
+    const win = mostRecentBrowserWindow();
+    await seedKnownAddons(manager, win);
     try {
       const addons = await manager.getAddonsByTypes(["extension"]);
       const byId = new Map();
       for (const addon of [...addons, ..._knownAddons.values()]) {
         if (addon && typeof addon.id === "string") byId.set(addon.id, addon);
       }
-      const win = mostRecentBrowserWindow();
       const pinned = pinnedIds();
       const views = [...byId.values()]
         .filter(

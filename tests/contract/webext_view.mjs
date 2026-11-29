@@ -324,6 +324,21 @@ check(
   addonListeners.size === 0,
 );
 
+// --- the projection recovers a policy with no watch and no event -----------
+// review finding: recovery cannot depend on startup order, so every projection
+// reads the window's active policies, not only the moment the watch attached.
+__resetWebExtensionsForTests();
+moduleListsBuiltinsOnly = true;
+installedAddons.length = 0;
+const coldAddon = { ...actionAddon, id: "cold@astra.test", name: "Cold" };
+installedAddons.push(coldAddon);
+manifests.set(coldAddon.id, { browser_action: { default_title: "Cold" } });
+globalThis.WebExtensionPolicy.getActiveExtensions = () => [{ id: coldAddon.id }];
+check(
+  "list() recovers a preinstalled extension with no window and no addon event",
+  (await WebExtensions.list()).some((view) => view.id === coldAddon.id),
+);
+
 // --- a restart keeps a preinstalled extension ------------------------------
 // review finding: a module-realm AddonManager can list only builtins, so an
 // extension installed before the shell started never gets an event. The watch
