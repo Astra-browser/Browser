@@ -156,11 +156,8 @@ export function userContextForSpace(space) {
   }
 }
 
-/**
- * Delete a space's identity and site data, resolving the owner from the
- * profile when this process's cache is cold. Success means the data is erased
- * and no identity for the space survives.
- */
+/** Delete a space's identity and site data, resolving the owner from the
+ *  profile when this process's cache is cold. Success means both are erased. */
 export function releaseSpaceContext(space) {
   if (typeof space !== "string" || !SPACE_ID_RE.test(space)) return false;
   const cached = _spaceContexts.get(space);
@@ -180,7 +177,9 @@ export function releaseSpaceContext(space) {
     listed.identities.find(
       (entry) => entry.name === identityNameForSpace(space),
     ) ?? null;
-  const claimed = cached || contextOfIdentity(identity);
+  // The durable identity beats the cache: a re-minted number can be another
+  // space's, so a cache-only match is never erased.
+  const claimed = contextOfIdentity(identity);
   const fallback = spaceNumber(space);
   const fallbackClaimed =
     fallback > 0 &&

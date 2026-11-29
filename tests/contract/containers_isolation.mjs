@@ -389,6 +389,26 @@ reset();
     check("a failed removal leaves the identity for a retry", identities.has(11));
     service._failRemove = false;
 
+    // A stale cache entry whose identity was re-minted to another space must
+    // not erase that space's data: the durable identity wins over the cache.
+    reset();
+    service.seed(20, "Astra space-20");
+    check(
+      "cached space resolves to its seeded identity",
+      userContextForSpace("space-20") === 20,
+    );
+    identities.delete(20);
+    service.seed(20, "Astra space-21");
+    const beforeStale = cleared.length;
+    releaseSpaceContext("space-20");
+    check(
+      "stale cache never erases another space's context",
+      identities.has(20) &&
+        !cleared
+          .slice(beforeStale)
+          .some((pattern) => pattern.userContextId === 20),
+    );
+
     // Without the engine's identity service the space's durable container is
     // the deterministic numeric context its tabs use; a cold cache must erase
     // that too, or the number's cookie store survives the deletion.
