@@ -278,6 +278,7 @@ reset();
   reset();
   const cleared = [];
   let servicesFailFlags = 0;
+  let servicesDelayMs = 0;
   const identities = new Map();
   let nextId = 1;
   const service = {
@@ -343,7 +344,11 @@ reset();
     clearData: {
       deleteDataFromOriginAttributesPattern: (pattern, callback) => {
         cleared.push(pattern);
-        callback?.onDataDeleted(servicesFailFlags);
+        if (servicesDelayMs > 0) {
+          setTimeout(() => callback?.onDataDeleted(servicesFailFlags), servicesDelayMs);
+        } else {
+          callback?.onDataDeleted(servicesFailFlags);
+        }
       },
     },
   };
@@ -500,6 +505,38 @@ reset();
       "the profile still owns a space after the race",
       __spacesState().spaces.some(
         (entry) => entry.profile_id === race[0].profile_id,
+      ),
+    );
+
+    // A tab created while the deletion awaits must be refused: otherwise it
+    // outlives the space and can repopulate the store after the erase.
+    await Tabs.createSpace({ request_id: "late-a", name: "Late" });
+    const lateSpace = __spacesState().spaces.find(
+      (entry) => entry.name === "Late",
+    );
+    check("late space is active", __spacesState().active_space_id === lateSpace.id);
+    service.seed(90, `Astra ${lateSpace.id}`);
+    const pendingDelete = Tabs.deleteSpace({
+      request_id: "late-delete",
+      space: lateSpace.id,
+    });
+    servicesDelayMs = 200;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const lateTab = await Tabs.create({
+      request_id: "late-tab",
+      url: "about:blank",
+    });
+    const lateResult = await pendingDelete;
+    servicesDelayMs = 0;
+    check(
+      "a tab created during the delete is refused",
+      lateTab.error?.code === "space_deleting",
+    );
+    check("the deleting space is still deleted", lateResult.accepted === true);
+    check(
+      "no tab outlives the deleted space",
+      [...__tabsState().tabs.values()].every(
+        (tab) => tab.space_id !== lateSpace.id,
       ),
     );
 

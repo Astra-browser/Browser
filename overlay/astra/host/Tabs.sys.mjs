@@ -922,6 +922,7 @@ export function emitItemsChanged() {
 }
 
 const _deletionQueues = new Map(); // profile_id -> tail promise
+const _deletingSpaces = new Set(); // space ids whose deletion is in flight
 
 /** Run one deletion at a time per profile, so the last-space guard and the
  *  destructive erase cannot interleave with another deletion of the same
@@ -957,6 +958,15 @@ async function deleteSpaceLocked({ request_id = "", space = "", owner = "" } = {
     }
     if (owned <= 1) return { operation_id: null, accepted: false };
   }
+  _deletingSpaces.add(space);
+  try {
+    return await finishSpaceDeletion({ request_id, space, removingProfile });
+  } finally {
+    _deletingSpaces.delete(space);
+  }
+}
+
+async function finishSpaceDeletion({ request_id, space, removingProfile }) {
   // Its tabs close with it: a tab cannot outlive the space that held it.
   // Close them before the erase — a live page in the container could write
   // storage during the awaited cleaner and survive the confirmation.
@@ -973,6 +983,12 @@ async function deleteSpaceLocked({ request_id = "", space = "", owner = "" } = {
   // relaxes the last-space guard.
   const released = await releaseSpaceContext(space);
   if (!released) {
+    return { operation_id: null, accepted: false };
+  }
+  // Nothing may have bound a tab while the cleaner ran; a tab that slipped in
+  // would repopulate the store after the confirmation, so refuse and keep the
+  // space rather than leave it behind.
+  if ([..._order].some((id) => _tabs.get(id)?.space_id === space)) {
     return { operation_id: null, accepted: false };
   }
   // A reorder can run while the erase awaits, so the index is re-resolved.
@@ -1040,6 +1056,12 @@ export const Tabs = {
     }
     url = safeTabUrl(url);
     const space_id = _activeSpaceId;
+    // A space being deleted must not gain a tab during the awaited erase; the
+    // page would outlive the space and repopulate the store after the
+    // confirmation read.
+    if (_deletingSpaces.has(space_id)) {
+      return err(request_id, "space_deleting", "the space is being deleted");
+    }
     // "Switch to an existing tab": opening a page that is already open in this
     // window and space selects that row instead of making a second copy. The
     // setting had a UI but no host reader at all.
@@ -1283,6 +1305,9 @@ export const Tabs = {
   async switchSpace({ request_id = "", space = "" } = {}) {
     const target = spaceOf(space);
     if (!target) return { operation_id: null, accepted: false };
+    if (_deletingSpaces.has(space)) {
+      return { operation_id: null, accepted: false };
+    }
     const previous = _activeSpaceId;
     const previousProfile = _activeProfileId;
     _activeSpaceId = space;
@@ -1908,6 +1933,7 @@ export function __resetTabsForTests() {
   _selectedBySpace.clear();
   _selectedByWindow.clear();
   _deletionQueues.clear();
+  _deletingSpaces.clear();
   // Spaces are part of the same model: leaving them behind made a suite's
   // spaces visible to the next one in the same process.
   _spaces = [
