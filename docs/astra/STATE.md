@@ -74,6 +74,45 @@ marker, and `native_surfaces` pins the marker in the CSS. `node --test
 ui/shell/src` **94/94**; `popup-window-probe.py` **21/21 PASS** on the
 packaged Windows dev build; `native_surfaces` **145/145**.
 
+## Wave 3 lane F: the owner-report blocker rows (2026-11-29, branch `fix/wave3-blocker`)
+
+Issue #56 (tlauncher document rule, New Tab as a stuck cover). Both product rows
+already answered correctly on `92b32c57`; the probe asked before the enabled list
+pack was applied and expected the 153-era New Tab URL.
+
+| Row | First wrong state | Fix |
+|---|---|---|
+| `the tlauncher document rule matches` | The `||tlauncher.org^$doc` rule lives in `ublock-origin-filters-badware-risks`, a network list. The probe waited for native `initialized`, which is already true once the bundled seed is compiled, and the seed carries no `$document` rule, so the lookup could run against a partial pack. | `owner-report-probe.py` waits for `protection === 'active'` with an applied source pack, the readiness signal `blocker-probe` and `blocker-refresh-probe` already use. |
+| `the New Tab is in front, not a stuck cover` | Firefox 160's initial tab is `chrome://browser/content/blanktab.html`, not `about:blank`; the stage was `app` with no loading cover, so the product was correct and only the probe's exact string was stale. The product already treats both URLs as blank (`Content`, `Tabs`, `SplitView` match the `blanktab` prefix). | The row keeps its `about:blank` condition verbatim and is recorded as a known red (printed, listed in the summary, not counted as green, so the failure stays evidence). A second row, `the New Tab is in front of the engine's 160 blank document`, pins the 160 behaviour against the product's blank definition. |
+
+**Verification:** `owner-report-probe` **24/24 PASS** with **1 recorded known
+red** (the 153-era New Tab URL) on the packaged Windows dev build, including the
+tlauncher document verdict; `node tests/contract/run-all.mjs` **77 passed / 1
+skipped / 0 failed** (4859 checks) after rebasing onto `4e2da58a`.
+
+## Wave 3 lane F: the page blocker had no actor on Firefox 160 (2026-11-29, branch `fix/wave3-blocker`)
+
+Issue #54 from the wave-2 live run, on base `92b32c57`: cosmetic rules hid no ad
+box, scriptlets and inline variants reported false in four probes. The network
+half kept working.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| No cosmetic CSS and no scriptlet on any page; native `cosmeticFor()` still returns selectors | Firefox 160 refuses a dynamic JS actor in a web content process unless it sets `safeForUntrustedWebProcess` (`dom.jsipc.check_safeForUntrustedWebProcess`, default true). `WindowGlobalParent.getExistingActor("AstraBlocker")` stayed null and the actor was never created, so the child's `#apply` never ran. Registration itself throws nothing, so `Blocker.status()` stayed `active`; only the page layer was missing, because the channel hook is process-side. | `overlay/astra/host/Blocker.sys.mjs` registers `AstraBlocker` and `AstraBlockerProcess` with `safeForUntrustedWebProcess: true`. `blocker_coverage` pins the flag on both registrations. |
+| Admitting the actor re-opened a page-controlled channel to the parent | The child bounded the number of class/id tokens but not their length, and the page also picks the size of its own URL, which every lookup re-sends; a huge token or URL was copied and re-serialized in the parent, where an OOM ends the whole browser. | `AstraBlockerChild` drops a token past `MAX_TOKEN_LENGTH` (256) while collecting and skips a document past `MAX_URL_LENGTH` (8192) before asking; `AstraBlockerParent` applies the same caps plus the 512-token limit again before the engine sees the JSON. |
+| The element-hiding and scriptlet switches were ignored by the request-time prefetch | The prefetch path skips `AstraBlockerParent`, which is where ordinary replies are filtered: `WARM_OBSERVER` handed the raw native payload to the content process and the window actor applied it, so scriptlets ran with `astra.blocker.scriptlets` off and CSS/procedural actions applied with `astra.blocker.cosmetic` off. | `filterPrefetchPayload` applies both switches before the hand-off (and skips a payload that carries nothing); `AstraBlockerChild` re-checks cosmetic filtering before CSS/procedural and scriptlets before injection, and `AstraBlockerProcess` refuses to inject when scriptlets are off. Contract checks in `blocker_host` and `blocker_actor`, plus three live probe rows. |
+
+**Verification:** `blocker-probe` PASS (cosmetic `display=none`, agent-sheet
+path, counters, settings); `blocker-refresh-probe` **35/35 PASS** (first load,
+three reloads, second and third tab, switch back, and the two switches: cosmetic
+only, scriptlets only, both back on); `shields-probe` PASS (incl.
+`cosmetic rule hid the ad box :: display=none`); `adblocktester-probe --runs 1`
+**443/443, score 100**; `blocker_coverage` **30/30**; `blocker_host` **102/102**;
+`blocker_actor` **10/10** (over-long token and URL bounded in the child and in the
+parent, 512-token cap, both switches honoured on the prefetch path). Live on the
+packaged Windows dev build (`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay
+from this branch, rebased onto `4e2da58a`).
+
 ## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
 
 The merged base `f47096bb` (github/feat/firefox-160-base) was verified in a fresh

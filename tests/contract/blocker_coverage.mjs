@@ -246,6 +246,17 @@ check(
     blockerHost.includes('"astra-blocker-prefetch"') &&
     blockerHost.includes("getAllDOMProcesses"),
 );
+// Firefox 160 only instantiates a dynamic JS actor in a web content process when
+// it declares `safeForUntrustedWebProcess` (dom.jsipc.check_safeForUntrustedWebProcess,
+// on by default). A missing flag is silent: the channel hook keeps blocking while
+// cosmetic CSS and scriptlets never reach a page.
+check(
+  "both dynamic actors are admitted to web content processes",
+  /safeForUntrustedWebProcess: true/.test(registration?.[0] ?? "") &&
+    /registerProcessActor\("AstraBlockerProcess"[\s\S]*?safeForUntrustedWebProcess: true/.test(
+      blockerHost,
+    ),
+);
 
 // 9. Browser-wide privacy posture stays strengthened. Each target closes a
 //    cheap high-entropy surface; the list is asserted so a later edit cannot

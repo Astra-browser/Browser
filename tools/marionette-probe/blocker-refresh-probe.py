@@ -283,6 +283,42 @@ try:
     view = read_doc(m, back)
     check("switch back to the first tab keeps it covered",
           layers(view)[0] and layers(view)[1], json.dumps(view))
+
+    # --- the two switches, live ---------------------------------------------
+    # The prefetch at request time skips the parent, so a switched-off layer
+    # must still not run: each switch is checked on the page it would change.
+    def set_switch(name, value):
+        m.chrome()
+        m.js("try { Services.prefs.setBoolPref(arguments[0], arguments[1]); } catch (e) {}",
+             [name, value])
+
+    def reload_and_read(handle):
+        m.content()
+        m.cmd("WebDriver:SwitchToWindow", {"handle": handle, "focus": True})
+        m.js("location.reload(); return true;")
+        time.sleep(0.4)
+        wait_doc(m, handle, url)
+        time.sleep(1.5)
+        return read_doc(m, handle)
+
+    set_switch("astra.blocker.scriptlets", False)
+    view = reload_and_read(back)
+    check("scriptlets off: cosmetic filtering still hides, no scriptlet runs",
+          view.get("display") == "none" and view.get("scriptlet") is False,
+          json.dumps(view))
+
+    set_switch("astra.blocker.cosmetic", False)
+    set_switch("astra.blocker.scriptlets", True)
+    view = reload_and_read(back)
+    check("cosmetic off: nothing is hidden, the scriptlet still runs",
+          view.get("display") == "block" and view.get("scriptlet") is True,
+          json.dumps(view))
+
+    set_switch("astra.blocker.cosmetic", True)
+    view = reload_and_read(back)
+    check("both switches back on: the page is covered again",
+          layers(view)[0] and layers(view)[1], json.dumps(view))
+
     check("network hook cancelled every ad image", HITS["ad"] == 0, f"hits={HITS['ad']}")
     print("HITS", HITS)
 finally:
