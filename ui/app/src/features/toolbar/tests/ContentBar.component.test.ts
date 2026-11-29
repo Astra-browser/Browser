@@ -7,6 +7,7 @@ import { emitNativeEvent } from "$shared/testing/native-events";
 import { tabs } from "$domain/tabs";
 import { ContextMenu } from "$features/menus";
 import ContentBar from "../components/ContentBar.svelte";
+import { disposeReader, initReader } from "../lib/reader.svelte";
 
 const native = vi.hoisted(() => ({
   back: vi.fn(async () => ({ accepted: true, operation_id: null })),
@@ -56,6 +57,7 @@ const stamp = () => revision((clock += 1));
 
 afterEach(() => {
   tabs.dispose();
+  disposeReader();
   native.back.mockClear();
   native.forward.mockClear();
   native.reload.mockClear();
@@ -192,4 +194,41 @@ test("the page menu runs Print through the one command", async () => {
   await expect.poll(menuLabels).toEqual(["Print"]);
   document.querySelectorAll<HTMLButtonElement>(".shell-menu-item")[0]!.click();
   await expect.poll(() => native.runCommand.mock.calls).toEqual([["page.print"]]);
+});
+
+test("reader view is offered only for an article and toggles the engine", async () => {
+  const { screen, tab } = await bar({ url: "https://www.example.com/article" });
+  initReader();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  native.runCommand.mockClear();
+  const control = () => screen.container.querySelector<HTMLButtonElement>("button.page-reader");
+
+  // A page the engine reports as an article gets the control.
+  emitNativeEvent("reader", {
+    astra_tab_id: tab.id,
+    enabled: false,
+    available: true,
+  });
+  await expect.poll(control).not.toBeNull();
+  expect(control()!.getAttribute("aria-pressed")).toBeNull();
+  control()!.click();
+  await expect.poll(() => native.runCommand.mock.calls).toEqual([["page.reader"]]);
+
+  // Entered: the same control reads as pressed and leaves reader mode.
+  emitNativeEvent("reader", {
+    astra_tab_id: tab.id,
+    enabled: true,
+    available: true,
+  });
+  await expect.poll(() => control()?.getAttribute("aria-pressed")).toBe("true");
+  control()!.click();
+  await expect.poll(() => native.runCommand.mock.calls).toEqual([["page.reader"], ["page.reader"]]);
+
+  // A page without a reader document offers no control at all.
+  emitNativeEvent("reader", {
+    astra_tab_id: tab.id,
+    enabled: false,
+    available: false,
+  });
+  await expect.poll(control).toBeNull();
 });

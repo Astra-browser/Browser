@@ -1666,6 +1666,13 @@ export type FindResultView = {
 	active: number | null,
 };
 
+/** The reader state of one tab, as the engine's reader actor reports it. */
+export type ReaderChanged = {
+	astra_tab_id: string,
+	enabled: boolean,
+	available: boolean,
+};
+
 export type FocusChanged = FocusStatus;
 
 export type FocusControl = { kind: "start"; minutes: number; breaks: boolean } | { kind: "stop" } |
