@@ -41,6 +41,12 @@ import { chooseMedia } from "./MediaSelection.sys.mjs";
 import { Blocker } from "./Blocker.sys.mjs";
 import { __bindPrintWindow, __unbindPrintWindow } from "./Commands.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
+import {
+  splitViewOf,
+  splitViewsOf,
+  tabList,
+  unsplitView,
+} from "./SplitAdapter.sys.mjs";
 import { __flushSpaceHistory, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
 import { releaseSpaceContext, userContextForSpace } from "./Containers.sys.mjs";
@@ -1018,10 +1024,10 @@ export const Content = {
             // selection in front decide again once the player closes.
             let selected = false;
             try {
-              const split = gb.selectedTab?.splitview;
+              const split = splitViewOf(gb.selectedTab);
               selected =
                 gb.selectedTab === nativeTab ||
-                (split ? split.tabs.includes(nativeTab) : false);
+                (split ? tabList(split).includes(nativeTab) : false);
             } catch {
               selected = false;
             }
@@ -1381,9 +1387,9 @@ export const Content = {
       // is hidden, or a background video never fires VideoTabHidden and the
       // automatic picture-in-picture window cannot open. Every pane of a
       // native split stays active; parking the siblings made them go dark.
-      const split = tab.splitview;
+      const split = splitViewOf(tab);
       const active = split
-        ? split.tabs.map((member) => idOfTab(member)).filter(Boolean)
+        ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
         : [id];
       applyTabActivation(browsers, active);
       // Only a real return to the tab brings the video back. A redundant
@@ -1486,9 +1492,9 @@ export const Content = {
       if (applying || nativeClosing > 0) return;
       const id = idOfTab(gb.selectedTab);
       if (id) {
-        const split = gb.selectedTab?.splitview;
+        const split = splitViewOf(gb.selectedTab);
         const active = split
-          ? split.tabs.map((member) => idOfTab(member)).filter(Boolean)
+          ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
           : [id];
         applyTabActivation(browsers, active);
         for (const memberId of active) {
@@ -1680,9 +1686,9 @@ export const Content = {
         const id = idOfTab(tab);
         if (!id) return;
         presentSelected(tab);
-        const split = tab.splitview;
+        const split = splitViewOf(tab);
         const active = split
-          ? split.tabs.map((member) => idOfTab(member)).filter(Boolean)
+          ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
           : [id];
         applyTabActivation(browsers, active);
       } catch {
@@ -2028,8 +2034,8 @@ export const Content = {
       const restore =
         win.Services?.prefs?.getStringPref("astra.settings.split.restore", "true") !== "false";
       if (!restore) {
-        for (const splitview of gb.splitViews ?? []) {
-          splitview.unsplitTabs("astra_setting");
+        for (const splitview of splitViewsOf(gb)) {
+          unsplitView(splitview, "astra_setting");
         }
       }
     } catch {
