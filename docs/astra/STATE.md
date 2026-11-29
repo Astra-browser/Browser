@@ -11,6 +11,53 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
+
+**ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
+correction may not leave behind: an unreferenced fix comment (`TODO`, `FIXME`,
+`HACK`, `XXX`, `workaround`, `quick fix`, `for now`; a reference is `#123`, an
+http(s) URL or a `*.md` path on the same line), a commented-out code block, and
+a file more than 20% comment by non-blank lines. The first two run tree-wide
+with no baseline. The density rule covers files a change adds and prints the
+pre-existing debt (`--density all --report` → 65 files); it does not carry an
+allowlist, and the narrowed scope is recorded in D-69 (which names D-66). Only
+ordinary comments count: doc comments (`/** */`, `///`, `//!`), licence headers
+and a trailing comment on a code line are not sediment, and a missing base ref
+fails the run rather than skipping the cap. String state (including a
+multi-line template literal) is tracked across lines, so `//` inside a string is
+content, and `.github/workflows` is scanned like any other first-party file.
+The tool names its correction in its header (ADR-0002 §3) and is exempt from its
+own scan.
+
+Seven existing comments were fixed rather than suppressed:
+`config/mozconfig.windows` ×3 and `forge/astra-forge/src/main.rs` now cite
+`docs/astra/WINDOWS_MASTER_PLAN.md` (W0.4, the task that resolves them),
+`PdfViewer.svelte` cites #75, the new ticket for its hardcoded "Download PDF"
+label, and the two workflow notes in `.github/workflows/` now cite their owner
+(`golden-firefox.yml` → `tests/golden/in-firefox/DEVIATIONS.md`; the CI comment
+names the check file).
+
+**Wiring:** CI job `comment-rules` (deep checkout, base ref passed as data), the
+discovered contract run, and `bun run check` / `bun run typecheck` beside
+`no-any`. ADR-0001 was already enforced (`tools/no-any.mjs`, strict flags in
+`ui/app/tsconfig.json`); ADR-0003 and ADR-0004 bind no path/model in Astra and
+the search evidence is in D-69.
+
+**#30 (MonitorAgent gate).** No production init caller exists in the 160 tree:
+`MonitorAgent.init`/`uninit` are called only by
+`browser/components/aiwindow/models/tests/browser/browser_monitor_agent.js`, the
+five production importers are AI-window modules reachable only through the
+AIWindow path ASTRA-0022 gates, and the module registers no startup observer or
+timer. A second gate would be dead code, so ASTRA-0022 is unchanged and the
+refusal is recorded in D-65 and on the issue.
+
+**Verification:** `node tests/contract/comment_rules.mjs` **30/30**; full
+contracts **79 suites: 77 passed, 2 skipped** (`sidecar_spike` fixture absent,
+`upstream_pin` engine source absent), 4 877 checks, 0 failed; `no-any` clean;
+`state-check` clean (93 rows); `brand-lint` clean; `node tools/comment-rules.mjs`
+clean over 2 205 files. No build or browser was run: this lane changes no
+product code.
+
 ## An installed extension has an Astra action again, and an Astra page keeps it (2026-11-29, branch `fix/wave3-extpopup`, #53)
 
 **Symptom (wave-2 live run):** a `sidebar_action` extension installed on the
@@ -236,6 +283,35 @@ worktree is 160. `UPSTREAM.md` does not mention this step. The repair is
 `git -C engine add -A` so the index matches the new tree; the 153 blobs stay in
 the object database and remain usable as the 3-way base. Without it, 3 of 21
 patches (0003, 0013, 0021) report as conflicts and no 3-way ever runs.
+
+## Reader mode from an Astra control (2026-11-29, branch `fix/wave5-reader`)
+
+Issue #22 (kyoiske/astra#20). The first wrong layer was the command route: the
+model flag `Navigation.setReaderMode` existed and `nav.reader-changed` was
+declared in the host event schema, but no command id reached the model, the
+live content binding never called the engine's reader actor, and the app had no
+control and never forwarded the event.
+
+| Layer | Change | Files |
+|---|---|---|
+| Route | `page.reader` toggles the tab in front; `page.reader.sync` publishes the live state after a tab switch or boot. Both run through the existing `run_command`, so no new wire name or schema command is added. | `overlay/astra/host/Commands.sys.mjs` |
+| Model | `setReaderMode` accepts the live `available` flag in the same write; `getReaderState` reads per tab; a closed tab drops its state. | `overlay/astra/host/Navigation.sys.mjs`, `overlay/astra/host/schemas/navigation.json` |
+| Engine | `readerStateOf` and `toggleReaderBrowser` read `browser.isArticle` / the `about:reader` address and send `Reader:ToggleReaderMode` to the `AboutReader` actor. `Reader:UpdateReaderButton` reports availability per browser, including background tabs. Commits record the state the engine landed on. | `overlay/astra/host/Content.sys.mjs` |
+| Suppression | `ASTRA-0024` hides `.toolbar-container` in the reader document, so no Firefox reader toolbar is drawn over the article. | `patches/ASTRA-0024-astra-reader-toolbar.patch` |
+| UI | A page control in the page-nav group is offered only when the tab reports an article; it reads pressed in reader mode and toggles through `page.reader`. `nav.reader-changed` is forwarded to `astra:reader`. | `features/toolbar/lib/reader.svelte.ts`, `features/toolbar/components/PageNav.svelte`, `shared/ipc/native-events.ts`, `chrome-entry/browser-chrome.ts` |
+
+**Write note (SCOPE rule 5):** `ReaderChanged` is a view type in the handwritten
+`shared/ipc/native-events.ts`, beside the transport it feeds; nothing was added
+to the generated `bindings.ts`. The event name and payload already exist in
+`overlay/astra/host/schemas/events.json`. No command or event name changed.
+
+**Footprint:** ASTRA-0024 adds five counted P2 body lines. The series sat exactly
+on the 4100 ceiling, so `forge/astra-forge/src/main.rs` records a reviewed
+4105 default with that reason; no other patch's counted lines were changed.
+
+**Live probe:** `tools/marionette-probe/reader-mode-probe.py` serves a real
+article over HTTP, drives the Astra control, switches tabs mid-state and reads
+the engine URL afterwards. Registered in both full-suite launchers.
 
 ## Integration: the Phase 7 stack is on main (2026-11-22, owner-directed)
 
@@ -2165,7 +2241,7 @@ accommodate a change is a failed ticket, not a passing one.
 | U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
 | U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | **done 2026-11-29** - parity was green (U-3). Deleted `History.sys.mjs`, `host/schemas/history.json`, `tests/contract/history_mirror.{mjs,py}` and `docs/astra/HISTORY_MIRROR.md`; removed the HostAPI import/export/reset and the dead private-window `History.visit` guard; `jar.mn` regenerated. One writer remains: `Content.onCommit -> SpaceHistory.noteTabVisit -> HistoryCall`. `history_places` 84/84 and `history_model` 187/187 stay green without edits; new `history_single_path` regression pins it | - |
 | U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
-| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
+| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — — code and static gates on `fix/wave5-reader` (see the reader section above); live probe added, not run while the release gate holds the build and Marionette locks |
 | U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | **refused 2026-11-29 (D-70)** — translation is an engine AI subsystem: `TranslationsFeature` extends `AIFeature`, `browser.ai.control.translations` is its native AI Controls row, the engine downloads and runs Bergamot models, and ASTRA-0022 makes `TranslationsParent.actorCreated` / `ensurePrefObservers` / `onLocationChange` inert. An Astra surface cannot run without re-enabling those entry points and starting a model, which D-54/D-65 forbid. #23 closed as not planned; no new probe row, because the D-65 rows `ai.translationsActorCreated` and `ai.translationsEnsurePrefObservers` already fail if the actor initialises. | — |
 | U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
 | U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |

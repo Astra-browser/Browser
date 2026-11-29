@@ -37,7 +37,7 @@
 {:else}
   <div class="pdf-fallback" role="status">
     <p>{m.download_open_named({ name: filename })}</p>
-    <!-- TODO(P4-T08 assembly): move to messages/en.json; new keys are outside this lane. -->
+    <!-- TODO(#75): move to messages/en.json with the other locales. -->
     <a class="download" href={src} download={filename}>Download PDF</a>
   </div>
 {/if}

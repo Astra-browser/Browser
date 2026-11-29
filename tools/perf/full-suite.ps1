@@ -115,6 +115,7 @@ function Get-AstraProbeRegistry {
         "extension_entry"        = @{ path = "tools/marionette-probe/extension-entry-probe.py"; args = "outdir" }
         "sidebar_strip"          = @{ path = "tools/marionette-probe/sidebar-strip-probe.py"; args = "outdir" }
         "fullscreen"             = @{ path = "tools/marionette-probe/fullscreen-probe.py"; args = "none" }
+        "reader_mode"            = @{ path = "tools/marionette-probe/reader-mode-probe.py"; args = "none" }
         "chrome_ext"             = @{ path = "tools/perf/stress/chrome_ext_probe.py"; args = "outdir" }
         "real_extensions"        = @{ path = "tools/perf/stress/real_extensions_probe.py"; args = "outdir" }
         "extension_bench"        = @{ path = "tools/perf/stress/extension_bench.py"; args = "outdir" }
