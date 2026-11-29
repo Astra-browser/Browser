@@ -90,25 +90,28 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Hash every regular file in a directory package, not the bounded scan.
+/// Hash every regular file in a directory package, not the bounded scan. Each
+/// name is length-prefixed and each file contributes its own digest, so two
+/// trees cannot produce the same input by shifting bytes across a boundary.
 fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
     let mut context = digest::Context::new(&digest::SHA256);
     for relative in package::list_files(dir)? {
         let name = relative
             .to_str()
             .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
-        let path = dir.join(&relative);
-        let mut file = fs::File::open(&path)?;
-        context.update(name.as_bytes());
-        context.update(&fs::metadata(&path)?.len().to_le_bytes());
+        let mut file = fs::File::open(dir.join(&relative))?;
+        let mut file_digest = digest::Context::new(&digest::SHA256);
         let mut buffer = [0u8; 64 * 1024];
         loop {
             let read = file.read(&mut buffer)?;
             if read == 0 {
                 break;
             }
-            context.update(&buffer[..read]);
+            file_digest.update(&buffer[..read]);
         }
+        context.update(&(name.len() as u64).to_le_bytes());
+        context.update(name.as_bytes());
+        context.update(file_digest.finish().as_ref());
     }
     let digest = context.finish();
     let mut out = String::with_capacity(64);
