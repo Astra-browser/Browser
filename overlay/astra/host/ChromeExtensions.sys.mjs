@@ -33,6 +33,8 @@ export function __setCoreCallForTests(fn) {
   _coreCall = typeof fn === "function" ? fn : null;
 }
 
+const BLOCKED_MESSAGE =
+  "Astra refused this package: it combines a known mining service with remote code or data exfiltration";
 const RECORD_VERSION = 1;
 const MAX_PACKAGE_BYTES = 96 * 1024 * 1024;
 const STORE_UPDATE_URL =
@@ -132,13 +134,9 @@ const PERMISSION_TEXT = {
   webNavigation: "Read the address of pages as you browse",
 };
 
-// Website access can enter a Chrome manifest through three separate fields, and
-// all three grant the same browsing access: MV3 `host_permissions`, MV2 host
-// entries inside `permissions`, and `content_scripts[].matches`. A review that
-// reads only `host_permissions` discloses nothing for the other two, so the
-// install prompt is auto-answered for access the user never saw. Every field
-// that can grant a site is enumerated here, once, so the reviewed set and the
-// granted set cannot drift apart again.
+// A site grant lives in `host_permissions` (MV3), host entries in `permissions`
+// (MV2) or `content_scripts[].matches`; all three must reach the review the
+// install prompt is auto-answered from.
 const WEBSITE_SCHEME = /^(?:\*|[a-z][a-z0-9+.-]*):\/\//iu;
 
 function isWebsiteGrant(value) {
@@ -631,13 +629,9 @@ export const ChromeExtensions = {
     const key = review_id || reviewId;
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("no_review", "this review is no longer available");
-    const persistence = persistenceForCurrentBuild();
     if (entry.report.security?.blocked === true) {
       REVIEWS.delete(key);
-      throw fail(
-        "blocked",
-        "Astra refused this package: it combines a known mining service with remote code or data exfiltration",
-      );
+      throw fail("blocked", BLOCKED_MESSAGE);
     }
     const destination = `${root()}/staging/${key}`;
     let staged = null;
@@ -656,11 +650,8 @@ export const ChromeExtensions = {
       throw error;
     }
 
-    // Stage re-reads the package, so its report is the one bound to the XPI
-    // that is about to be installed. A file swapped between review and confirm
-    // must not gain a grant the review never showed: the native prompt is
-    // auto-answered from that review, so any new warning is access the user did
-    // not see. Refuse instead of installing a package the review does not name.
+    // Stage re-reads the package: install only the bytes the review hashed, or
+    // a swap after review would grant access the user never saw.
     const report = staged.report;
     if (!report || typeof report !== "object" || !report.identity) {
       REVIEWS.delete(key);
@@ -669,24 +660,15 @@ export const ChromeExtensions = {
     if (report.security?.blocked === true) {
       await discardStaging(destination);
       REVIEWS.delete(key);
-      throw fail(
-        "blocked",
-        "Astra refused this package: it combines a known mining service with remote code or data exfiltration",
-      );
+      throw fail("blocked", BLOCKED_MESSAGE);
     }
-    const shown = new Set(entry.review.warnings);
-    const fresh = reviewFromReport(report, {
-      reviewId: key,
-      persistence,
-      fromFile: entry.review.from_file,
-    }).warnings;
-    const unreviewed = fresh.filter((warning) => !shown.has(warning));
-    if (unreviewed.length > 0) {
+    const stagedHash = String(report.package_sha256 ?? "");
+    if (stagedHash === "" || stagedHash !== String(entry.report.package_sha256 ?? "")) {
       await discardStaging(destination);
       REVIEWS.delete(key);
       throw fail(
         "review_mismatch",
-        `the package changed after review and now asks for: ${unreviewed.join("; ")}`,
+        "the package changed after review; review it again before installing",
       );
     }
 
