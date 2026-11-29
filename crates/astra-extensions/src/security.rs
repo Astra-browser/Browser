@@ -357,6 +357,7 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, manifest: &serde_json::Value) -> 
         if mining {
             let exfil =
                 by_category.contains_key("exfiltration") || by_category.contains_key("remote_code");
+            let privileged = by_category.contains_key("privilege");
             if exfil {
                 blocked = true;
                 escalated.push((
@@ -365,6 +366,14 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, manifest: &serde_json::Value) -> 
                     SecurityLevel::Blocked,
                     "a known mining service is combined with remote code or data exfiltration",
                 ));
+            } else if privileged {
+                blocked = true;
+                escalated.push((
+                    "mining-privilege",
+                    path,
+                    SecurityLevel::Blocked,
+                    "a known mining service is combined with a privileged API",
+                ));
             } else {
                 escalated.push((
                     "mining",
@@ -372,9 +381,6 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, manifest: &serde_json::Value) -> 
                     SecurityLevel::Medium,
                     "references a known browser-mining service",
                 ));
-            }
-            if by_category.contains_key("privilege") {
-                blocked = true;
             }
         }
     }
@@ -522,6 +528,25 @@ mod tests {
         let report = scan(&files, &serde_json::json!({}));
         assert_eq!(report.level, SecurityLevel::High);
         assert!(report.findings.iter().any(|f| f.id == "remote-script"));
+    }
+
+    #[test]
+    fn decoy_findings_do_not_hide_the_mining_privilege_reason() {
+        let mut files = BTreeMap::new();
+        for index in 0..40 {
+            files.insert(
+                format!("a{index:02}.js"),
+                b"importScripts('https://cdn.example/x.js');".to_vec(),
+            );
+        }
+        files.insert(
+            "z-mining.js".into(),
+            b"const host = 'coinhive.com'; chrome.debugger.attach({tabId: 1});".to_vec(),
+        );
+        let report = scan(&files, &serde_json::json!({}));
+        assert!(report.blocked);
+        assert_eq!(report.level, SecurityLevel::Blocked);
+        assert!(report.findings.iter().any(|f| f.id == "mining-privilege"));
     }
 
     #[test]
