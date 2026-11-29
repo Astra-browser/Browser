@@ -13,6 +13,18 @@
 // dropped before it is copied or re-serialized here.
 const MAX_TOKENS = 512;
 const MAX_TOKEN_LENGTH = 256;
+// The link picks the URL's size, and every lookup re-sends it. A cosmetic rule
+// keys on the host, which sits at the front, so a capped URL still answers the
+// lookup; past a few KB the extra bytes carry no matching information.
+const MAX_URL_LENGTH = 8192;
+
+/** The URL as the engine may see it: bounded, and still scheme-checked after. */
+export function boundedUrl(value) {
+  if (typeof value !== "string") return "";
+  return value.length > MAX_URL_LENGTH
+    ? value.slice(0, MAX_URL_LENGTH)
+    : value;
+}
 
 export function tokens(values) {
   if (!Array.isArray(values)) return [];
@@ -44,7 +56,7 @@ export class AstraBlockerParent extends JSWindowActorParent {
     }
 
     const data = message.data ?? {};
-    const url = typeof data.url === "string" ? data.url : "";
+    const url = boundedUrl(data.url);
     if (!/^https?:/iu.test(url)) {
       return { selectors: [], script: "", procedural: [] };
     }

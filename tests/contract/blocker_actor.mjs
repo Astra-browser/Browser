@@ -117,7 +117,34 @@ check(
   String(forwarded.classes.length),
 );
 
-// 4. The prefetch path skips the parent, so the process actor checks the
+// 4. The URL is page-sized too: the child refuses an over-long one and the
+//    parent caps its own copy before the engine sees it.
+const LONG_URL = `http://127.0.0.1/${"p".repeat(100_000)}`;
+check(
+  "the child throttles an over-long URL instead of sending it",
+  child.urlWithinLimit("http://127.0.0.1/") &&
+    child.urlWithinLimit(`http://127.0.0.1/${"p".repeat(8192)}`) === false &&
+    child.urlWithinLimit(LONG_URL) === false,
+);
+let boundedForwarded = null;
+const boundedService = {
+  cosmeticFor(url) {
+    boundedForwarded = url;
+    return JSON.stringify({ selectors: [".astra-test-ad"], script: "" });
+  },
+};
+globalThis.Cc = { "@astra/blocker;1": { getService: () => boundedService } };
+await actor.receiveMessage({
+  name: "astra-blocker-cosmetic",
+  data: { url: LONG_URL, classes: [], ids: [] },
+});
+check(
+  "the parent caps the URL it copies and still answers the lookup",
+  boundedForwarded !== null && boundedForwarded.length <= 8192,
+  String(boundedForwarded === null ? -1 : boundedForwarded.length),
+);
+
+// 5. The prefetch path skips the parent, so the process actor checks the
 //    scriptlet switch itself: a payload that reached it anyway must not run
 //    when the person turned scriptlets off, and must run otherwise.
 globalThis.JSProcessActorChild = class {};

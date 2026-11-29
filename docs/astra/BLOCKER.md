@@ -222,10 +222,13 @@ both registrations so a later edit cannot drop it silently.
 Admitting the actor also re-opens a channel that was idle before: the page
 controls the length of a class/id token, so `AstraBlockerChild` drops any token
 past `MAX_TOKEN_LENGTH` (256) while it collects, and `AstraBlockerParent` applies
-the same cap plus a 512-token limit again before the JSON reaches the engine. A
-page that puts a 100 KB string in one `class` attribute can no longer make the
-parent copy and re-serialize it on every lookup. `tests/contract/blocker_actor.mjs`
-pins both halves with real fixtures.
+the same cap plus a 512-token limit again before the JSON reaches the engine. The
+page also picks the size of its own URL, and every lookup re-sends it: the child
+skips a document past `MAX_URL_LENGTH` (8192) before asking, and the parent caps
+its own copy the same way. A page that puts a 100 KB string in one `class`
+attribute, or a 100 KB URL in the address, can no longer make the parent copy and
+re-serialize it on every lookup. `tests/contract/blocker_actor.mjs` pins both
+halves with real fixtures.
 
 ## Deferred / limits (honest)
 

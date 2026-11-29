@@ -23,6 +23,10 @@ const MAX_TOKEN_LENGTH = 256;
 // here before anything touches the page.
 const COSMETIC_PREF = "astra.blocker.cosmetic";
 const SCRIPTLETS_PREF = "astra.blocker.scriptlets";
+// A link can carry an arbitrarily long URL, and every lookup re-sends it. The
+// engine keys cosmetic rules on the host, so a URL past this is not worth a
+// round trip; the parent caps its own copy as well.
+const MAX_URL_LENGTH = 8192;
 const MAX_PROCEDURAL = 256;
 const MAX_MUTATION_NODES = 2048;
 // Minimum spacing between two parent lookups for one document. A batch that
@@ -134,6 +138,7 @@ export class AstraBlockerChild extends JSWindowActorChild {
     if (this.#started || !doc) return;
     const href = doc.location?.href ?? "";
     if (!/^https?:/iu.test(href)) return;
+    if (!urlWithinLimit(href)) return;
     this.#started = true;
     this.#url = href;
 
@@ -287,6 +292,7 @@ export class AstraBlockerChild extends JSWindowActorChild {
   }
 
   async #ask(classes, ids) {
+    if (!urlWithinLimit(this.#url)) return null;
     const generation = ++this.#request;
     try {
       const reply = await this.sendQuery("astra-blocker-cosmetic", {
@@ -474,6 +480,15 @@ function now(win) {
     // The window is gone; fall through.
   }
   return Date.now();
+}
+
+/** Whether this document's URL is short enough to be worth a lookup. */
+export function urlWithinLimit(url) {
+  return (
+    typeof url === "string" &&
+    url.length > 0 &&
+    url.length <= MAX_URL_LENGTH
+  );
 }
 
 /** A blocker switch, read in the realm that is about to run the layer. */

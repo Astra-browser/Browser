@@ -99,7 +99,7 @@ half kept working.
 | Symptom | Cause | Fix |
 |---|---|---|
 | No cosmetic CSS and no scriptlet on any page; native `cosmeticFor()` still returns selectors | Firefox 160 refuses a dynamic JS actor in a web content process unless it sets `safeForUntrustedWebProcess` (`dom.jsipc.check_safeForUntrustedWebProcess`, default true). `WindowGlobalParent.getExistingActor("AstraBlocker")` stayed null and the actor was never created, so the child's `#apply` never ran. Registration itself throws nothing, so `Blocker.status()` stayed `active`; only the page layer was missing, because the channel hook is process-side. | `overlay/astra/host/Blocker.sys.mjs` registers `AstraBlocker` and `AstraBlockerProcess` with `safeForUntrustedWebProcess: true`. `blocker_coverage` pins the flag on both registrations. |
-| Admitting the actor re-opened a page-controlled channel to the parent | The child bounded the number of class/id tokens but not their length; one huge `class` token was copied and re-serialized in the parent on every lookup, where an OOM ends the whole browser. | `AstraBlockerChild` drops a token past `MAX_TOKEN_LENGTH` (256) while collecting (document walk and mutation batch), and `AstraBlockerParent` applies the same cap plus the 512-token limit again before the engine sees the JSON. |
+| Admitting the actor re-opened a page-controlled channel to the parent | The child bounded the number of class/id tokens but not their length, and the page also picks the size of its own URL, which every lookup re-sends; a huge token or URL was copied and re-serialized in the parent, where an OOM ends the whole browser. | `AstraBlockerChild` drops a token past `MAX_TOKEN_LENGTH` (256) while collecting and skips a document past `MAX_URL_LENGTH` (8192) before asking; `AstraBlockerParent` applies the same caps plus the 512-token limit again before the engine sees the JSON. |
 | The element-hiding and scriptlet switches were ignored by the request-time prefetch | The prefetch path skips `AstraBlockerParent`, which is where ordinary replies are filtered: `WARM_OBSERVER` handed the raw native payload to the content process and the window actor applied it, so scriptlets ran with `astra.blocker.scriptlets` off and CSS/procedural actions applied with `astra.blocker.cosmetic` off. | `filterPrefetchPayload` applies both switches before the hand-off (and skips a payload that carries nothing); `AstraBlockerChild` re-checks cosmetic filtering before CSS/procedural and scriptlets before injection, and `AstraBlockerProcess` refuses to inject when scriptlets are off. Contract checks in `blocker_host` and `blocker_actor`, plus three live probe rows. |
 
 **Verification:** `blocker-probe` PASS (cosmetic `display=none`, agent-sheet
@@ -108,10 +108,10 @@ three reloads, second and third tab, switch back, and the two switches: cosmetic
 only, scriptlets only, both back on); `shields-probe` PASS (incl.
 `cosmetic rule hid the ad box :: display=none`); `adblocktester-probe --runs 1`
 **443/443, score 100**; `blocker_coverage` **30/30**; `blocker_host` **102/102**;
-`blocker_actor` **8/8** (over-long token dropped in the child and in the parent,
-512-token cap, both switches honoured on the prefetch path). Live on the packaged
-Windows dev build (`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay from this
-branch, rebased onto `4e2da58a`).
+`blocker_actor` **10/10** (over-long token and URL bounded in the child and in the
+parent, 512-token cap, both switches honoured on the prefetch path). Live on the
+packaged Windows dev build (`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay
+from this branch, rebased onto `4e2da58a`).
 
 ## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
 
