@@ -28,9 +28,15 @@ no `[data-row-action="extension"]` existed, and the engine's own
 | UI context | The Extensions page is an Astra tab (`astra-page:extensions`); `activeActions` required the projection's native `tab_id`, so every action disappeared while the page was in front. `policy.manifest.action` also threw here and aborted the whole projection. | `pickActions` keeps the projection's actions when the tab in front is an Astra page (`isPageTabId`), and the projection no longer assumes a readable manifest. |
 
 A sidebar-only extension (no browser action) now states the refusal in both
-surfaces — "Sidebar panels are not shown in Astra" — per D-65; the native
+surfaces - "Sidebar panels are not shown in Astra" - per D-65; the native
 sidebar stays inert. Additive wire field `WebExtensionView.sidebar_only?:
 boolean` (bindings updated; no command or event name changed).
+
+Startup recovery does not depend on the event stream: when the watch attaches,
+and again on every `list()` and window projection, the projection seeds from the
+window's active policies plus the profile's `extensions.webextensions.uuids`
+map, so an extension installed before the shell started is present without an
+event and a disabled one is listed as off.
 
 The window teardown was also dead: two `uninstall` keys existed in the
 `WebExtensions` object, so the later (addon removal) always won and

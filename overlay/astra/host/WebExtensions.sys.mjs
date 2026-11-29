@@ -567,20 +567,19 @@ function policyFor(win, id) {
   }
 }
 
-/** Active extension policies this window can see, with or without AddonManager
- *  enumeration: `getActivePolicies` filters by the window's private-browsing
- *  access, `getActiveExtensions` covers the rest of the process. */
-function activePolicies(win) {
-  const policies = new Map();
-  const add = (policy) => {
-    const id = policy?.id ?? policy?.extension?.id;
-    if (typeof id === "string" && id !== "" && !policies.has(id)) {
-      policies.set(id, policy);
-    }
+/** Every extension id this profile knows, enabled or not: the window's active
+ *  policies (`getActivePolicies` filters by private-browsing access,
+ *  `getActiveExtensions` covers the rest of the process) plus the profile's
+ *  extension UUID map, which keeps the disabled extensions the policy registry
+ *  no longer holds. */
+function knownExtensionIds(win) {
+  const ids = new Set();
+  const add = (id) => {
+    if (typeof id === "string" && id !== "") ids.add(id);
   };
   try {
     for (const policy of win?.gUnifiedExtensions?.getActivePolicies?.() ?? []) {
-      add(policy);
+      add(policy?.id ?? policy?.extension?.id);
     }
   } catch {
     // The window has no unified extensions (or is already gone).
@@ -588,20 +587,29 @@ function activePolicies(win) {
   try {
     for (const policy of
       globalThis.WebExtensionPolicy?.getActiveExtensions?.() ?? []) {
-      add(policy);
+      add(policy?.id ?? policy?.extension?.id);
     }
   } catch {
     // No policy registry in this realm (Node tests).
   }
-  return [...policies.values()];
+  try {
+    const uuidMap = JSON.parse(
+      Services.prefs.getStringPref("extensions.webextensions.uuids", "{}"),
+    );
+    if (uuidMap && typeof uuidMap === "object") {
+      for (const id of Object.keys(uuidMap)) add(id);
+    }
+  } catch {
+    // No profile prefs (Node tests) or a malformed map; the policies stand.
+  }
+  return [...ids];
 }
 
 /** Recover the extensions that already existed before the watch attached. */
 async function seedKnownAddons(manager, win) {
   let seeded = 0;
-  for (const policy of activePolicies(win)) {
-    const id = policy?.id ?? policy?.extension?.id;
-    if (typeof id !== "string" || id === "" || _knownAddons.has(id)) continue;
+  for (const id of knownExtensionIds(win)) {
+    if (_knownAddons.has(id)) continue;
     try {
       const addon = await manager.getAddonByID(id);
       if (addon && typeof addon.id === "string") {

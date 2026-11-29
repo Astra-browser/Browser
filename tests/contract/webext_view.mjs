@@ -339,6 +339,42 @@ check(
   (await WebExtensions.list()).some((view) => view.id === coldAddon.id),
 );
 
+// --- a disabled preinstalled extension is recovered too --------------------
+// review finding: the policy registry holds active extensions only, so a
+// disabled extension present at startup comes from the profile's UUID map.
+__resetWebExtensionsForTests();
+moduleListsBuiltinsOnly = true;
+installedAddons.length = 0;
+const disabledAddon = {
+  ...actionAddon,
+  id: "disabled@astra.test",
+  name: "Disabled",
+  userDisabled: true,
+  isActive: false,
+};
+installedAddons.push(disabledAddon);
+globalThis.WebExtensionPolicy.getActiveExtensions = () => [];
+const realServices = globalThis.Services;
+globalThis.Services = {
+  prefs: {
+    getStringPref: (key, fallback) =>
+      key === "extensions.webextensions.uuids"
+        ? JSON.stringify({ [disabledAddon.id]: "uuid-disabled" })
+        : fallback,
+    setStringPref() {},
+  },
+  wm: { getMostRecentWindow: () => null },
+};
+const disabledView = (await WebExtensions.list()).find(
+  (view) => view.id === disabledAddon.id,
+);
+check(
+  "a disabled preinstalled extension is recovered from the profile's uuid map",
+  disabledView?.enabled === false && disabledView?.state === "off",
+);
+if (realServices === undefined) delete globalThis.Services;
+else globalThis.Services = realServices;
+
 // --- a restart keeps a preinstalled extension ------------------------------
 // review finding: a module-realm AddonManager can list only builtins, so an
 // extension installed before the shell started never gets an event. The watch
