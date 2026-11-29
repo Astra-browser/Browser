@@ -253,10 +253,14 @@ control and never forwarded the event.
 | Suppression | `ASTRA-0024` hides `.toolbar-container` in the reader document, so no Firefox reader toolbar is drawn over the article. | `patches/ASTRA-0024-astra-reader-toolbar.patch` |
 | UI | A page control in the page-nav group is offered only when the tab reports an article; it reads pressed in reader mode and toggles through `page.reader`. `nav.reader-changed` is forwarded to `astra:reader`. | `features/toolbar/lib/reader.svelte.ts`, `features/toolbar/components/PageNav.svelte`, `shared/ipc/native-events.ts`, `chrome-entry/browser-chrome.ts` |
 
-**Write note (SCOPE rule 5):** `ReaderChanged` is a view type added additively to
-the checked-in generated `bindings.ts` (the generator that produced it is not in
-this tree); the event name and payload already exist in
+**Write note (SCOPE rule 5):** `ReaderChanged` is a view type in the handwritten
+`shared/ipc/native-events.ts`, beside the transport it feeds; nothing was added
+to the generated `bindings.ts`. The event name and payload already exist in
 `overlay/astra/host/schemas/events.json`. No command or event name changed.
+
+**Footprint:** ASTRA-0024 adds five counted P2 body lines. The series sat exactly
+on the 4100 ceiling, so `forge/astra-forge/src/main.rs` records a reviewed
+4105 default with that reason; no other patch's counted lines were changed.
 
 **Live probe:** `tools/marionette-probe/reader-mode-probe.py` serves a real
 article over HTTP, drives the Astra control, switches tabs mid-state and reads

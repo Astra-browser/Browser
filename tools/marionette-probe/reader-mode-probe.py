@@ -220,7 +220,11 @@ def main():
         # 4. The state belongs to the tab: a switch away and back keeps it.
         m.js("return Services.astraHost.Tabs.select({request_id:'r4',astra_tab_id:arguments[0]});",
              [plain_id])
-        wait(lambda: (lambda c: c if c.get("present") is False else None)(control()), 20)
+        isolated = wait(
+            lambda: (lambda c: c if c.get("present") is False else None)(control()), 20
+        ) or {}
+        check("the plain tab keeps no reader control", isolated.get("present") is False,
+              json.dumps(isolated))
         m.js("return Services.astraHost.Tabs.select({request_id:'r5',astra_tab_id:arguments[0]});",
              [article_id])
         restored = wait(lambda: (lambda c: c if c.get("pressed") == "true" else None)(control()), 20) or {}
@@ -232,12 +236,19 @@ def main():
         # 5. The same control leaves reader mode and restores the page.
         left_click = m.js(CLICK)
         check("the pressed control runs the reader command", left_click == "clicked", left_click)
-        back = wait(lambda: (lambda u: u if u and not u.startswith("about:reader") else None)(
-            m.js(URL)), 25)
-        check("the engine restored the article", back is not None, str(m.js(URL)))
-        left = wait(lambda: (lambda c: c if c.get("pressed") is None else None)(control()), 20) or {}
-        check("the control reads as unpressed after leaving", left.get("pressed") is None,
-              json.dumps(left))
+        back = wait(lambda: (lambda u: u if u == article_url else None)(m.js(URL)), 25)
+        check("the engine restored the article", back == article_url, str(m.js(URL)))
+        left = wait(
+            lambda: (lambda c: c if c.get("present") is True and c.get("pressed") is None else None)(
+                control()
+            ),
+            20,
+        ) or {}
+        check(
+            "the control stays visible and unpressed after leaving",
+            left.get("present") is True and left.get("pressed") is None,
+            json.dumps(left),
+        )
     finally:
         server.shutdown()
         if m:

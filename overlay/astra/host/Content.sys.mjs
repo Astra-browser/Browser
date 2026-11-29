@@ -506,9 +506,10 @@ export function readerStateOf(browser) {
 }
 
 /**
- * Toggle reader mode for one browser. Returns the state the navigation is
- * heading for, or null when this page offers no reader document. The reader
- * actor is the engine's own entry point; the next commit confirms the state.
+ * Toggle reader mode for one browser. Returns null when this page offers no
+ * reader document or the actor is unreachable. The answer is the state observed
+ * now, not a prediction: the reader document commits asynchronously and that
+ * commit is what sets `enabled`.
  */
 export function toggleReaderBrowser(browser) {
   const state = readerStateOf(browser);
@@ -525,7 +526,7 @@ export function toggleReaderBrowser(browser) {
   } catch {
     return null;
   }
-  return { enabled: !state.enabled, available: true };
+  return readerStateOf(browser);
 }
 
 /** Stop one browser's in-flight load. */
@@ -1658,8 +1659,11 @@ export const Content = {
         // A torn-down actor must not break the page.
       }
     };
+    // The actor calls `listener.receiveMessage(message)`, so the listener is an
+    // object; the same object is removed in detach.
+    const readerListener = { receiveMessage: onReaderUpdate };
     try {
-      win.AboutReaderParent?.addMessageListener?.("Reader:UpdateReaderButton", onReaderUpdate);
+      win.AboutReaderParent?.addMessageListener?.("Reader:UpdateReaderButton", readerListener);
     } catch {
       // No reader actor in this build; availability then arrives on commit.
     }
@@ -2163,7 +2167,7 @@ export const Content = {
         try {
           win.AboutReaderParent?.removeMessageListener?.(
             "Reader:UpdateReaderButton",
-            onReaderUpdate,
+            readerListener,
           );
         } catch {
           // The actor's module is gone with the window.

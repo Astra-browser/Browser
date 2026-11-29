@@ -30,7 +30,6 @@ import type {
   PageDialogPromptChanged,
   PasskeyPromptChanged,
   PreferenceChanged,
-  ReaderChanged,
   RuntimeStatusChanged,
   SearchChanged,
   TabChanged,
@@ -46,6 +45,13 @@ import type {
 type PayloadEvent<T> = { payload: T };
 type Listener<T> = (event: PayloadEvent<T>) => void;
 type PresentationTab = { tab: TabChanged; active: string | null };
+
+/** The reader state of one tab, as the engine's reader actor reports it. */
+export type ReaderChanged = {
+  astra_tab_id: string;
+  enabled: boolean;
+  available: boolean;
+};
 
 function scopedEvent<T>(name: string) {
   return {
