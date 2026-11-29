@@ -212,6 +212,14 @@ impl ScopedFs {
             )));
         }
         fs::rename(&temp.path, path).map_err(|e| ToolError::Failed(e.to_string()))?;
+        // Publish is the last name operation: if the destination no longer
+        // resolves to itself inside the root, the call fails rather than
+        // reporting a write that landed somewhere else.
+        if self.canonical_inside_root(path)? != path {
+            return Err(ToolError::Denied(format!(
+                "refusing {path:?}: the file left the workspace root"
+            )));
+        }
         Ok(())
     }
 }
