@@ -5,7 +5,7 @@
                   "app":  "160.0.1",
                   "build_id":  "20261128072030"
               },
-    "method":  "Two real browser boots on one profile. Boot 1 seeds f028=retained-container-secret in the space container and quits with no tab left there; boot 2 deletes the space through Tabs.deleteSpace after a cold start, then resolves the reused id.",
+    "method":  "Two scenarios on real browser boots. Cold cache: boot 1 seeds f028=retained-container-secret in the space container and quits with no tab left there; boot 2 deletes the space through Tabs.deleteSpace and resolves the reused id. Live writer: a tab sets a persistent cookie every 5 ms, the space is deleted while it is live, and the store is read again after the delete, after 400 ms, and after a restart.",
     "base":  {
                  "commit":  "36863020",
                  "exit":  1,
@@ -49,20 +49,74 @@
                                                                          }
                                                                      ]
                                        },
+                             "writer1":  {
+                                             "space":  "space-2",
+                                             "context":  1,
+                                             "cookieBeforeDelete":  [
+                                                                        {
+                                                                            "name":  "f028",
+                                                                            "value":  "retained-container-secret"
+                                                                        },
+                                                                        {
+                                                                            "name":  "racep",
+                                                                            "value":  "1"
+                                                                        }
+                                                                    ],
+                                             "delete":  {
+                                                            "operation_id":  null,
+                                                            "accepted":  true
+                                                        },
+                                             "cookieAfterDelete":  [
+                                                                       {
+                                                                           "name":  "f028",
+                                                                           "value":  "retained-container-secret"
+                                                                       },
+                                                                       {
+                                                                           "name":  "racep",
+                                                                           "value":  "1"
+                                                                       }
+                                                                   ],
+                                             "cookieAfterWait":  [
+                                                                     {
+                                                                         "name":  "f028",
+                                                                         "value":  "retained-container-secret"
+                                                                     },
+                                                                     {
+                                                                         "name":  "racep",
+                                                                         "value":  "1"
+                                                                     }
+                                                                 ]
+                                         },
+                             "writer2":  {
+                                             "cookieAfterRestart":  [
+                                                                        {
+                                                                            "name":  "f028",
+                                                                            "value":  "retained-container-secret"
+                                                                        },
+                                                                        {
+                                                                            "name":  "racep",
+                                                                            "value":  "1"
+                                                                        }
+                                                                    ]
+                                         },
                              "checks":  {
                                             "space created":  true,
                                             "cookie stored in the space":  true,
                                             "cookie survives restart":  true,
                                             "delete accepted":  true,
                                             "store erased by delete":  false,
-                                            "reused id inherits nothing":  false
+                                            "reused id inherits nothing":  false,
+                                            "writer: cookie stored":  true,
+                                            "writer: delete accepted":  true,
+                                            "writer: store empty after delete":  false,
+                                            "writer: store stays empty":  false,
+                                            "writer: empty after restart":  false
                                         },
                              "pass":  false
                          }
              },
     "head":  {
-                 "branch":  "security/f-028-context-isolation",
-        "commit":  "74180816",
+                 "commit":  "56fa7508",
                  "exit":  0,
                  "run":  {
                              "boot1":  {
@@ -98,13 +152,47 @@
 
                                                                      ]
                                        },
+                             "writer1":  {
+                                             "space":  "space-2",
+                                             "context":  1,
+                                             "cookieBeforeDelete":  [
+                                                                        {
+                                                                            "name":  "f028",
+                                                                            "value":  "retained-container-secret"
+                                                                        },
+                                                                        {
+                                                                            "name":  "racep",
+                                                                            "value":  "1"
+                                                                        }
+                                                                    ],
+                                             "delete":  {
+                                                            "operation_id":  null,
+                                                            "accepted":  true
+                                                        },
+                                             "cookieAfterDelete":  [
+
+                                                                   ],
+                                             "cookieAfterWait":  [
+
+                                                                 ]
+                                         },
+                             "writer2":  {
+                                             "cookieAfterRestart":  [
+
+                                                                    ]
+                                         },
                              "checks":  {
                                             "space created":  true,
                                             "cookie stored in the space":  true,
                                             "cookie survives restart":  true,
                                             "delete accepted":  true,
                                             "store erased by delete":  true,
-                                            "reused id inherits nothing":  true
+                                            "reused id inherits nothing":  true,
+                                            "writer: cookie stored":  true,
+                                            "writer: delete accepted":  true,
+                                            "writer: store empty after delete":  true,
+                                            "writer: store stays empty":  true,
+                                            "writer: empty after restart":  true
                                         },
                              "pass":  true
                          }
