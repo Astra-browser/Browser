@@ -263,13 +263,28 @@ test("another pointer neither steers the drag nor ends it", async () => {
     isPrimary: false,
   };
   window.dispatchEvent(
-    new PointerEvent("pointermove", { ...foreignMove, pointerId: 2, pointerType: "touch", buttons: 1 }),
+    new PointerEvent("pointermove", {
+      ...foreignMove,
+      pointerId: 2,
+      pointerType: "touch",
+      buttons: 1,
+    }),
   );
   window.dispatchEvent(
-    new PointerEvent("pointermove", { ...foreignMove, pointerId: 3, pointerType: "pen", buttons: 0 }),
+    new PointerEvent("pointermove", {
+      ...foreignMove,
+      pointerId: 3,
+      pointerType: "pen",
+      buttons: 0,
+    }),
   );
   window.dispatchEvent(
-    new PointerEvent("pointerup", { ...foreignMove, pointerId: 2, pointerType: "touch", buttons: 0 }),
+    new PointerEvent("pointerup", {
+      ...foreignMove,
+      pointerId: 2,
+      pointerType: "touch",
+      buttons: 0,
+    }),
   );
   await frame();
 

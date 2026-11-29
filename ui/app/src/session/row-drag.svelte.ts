@@ -130,12 +130,7 @@ export class RowDrag {
       const reorder = this.#options.reorder();
       this.#essential = reorder?.essential ?? false;
       this.#reorder = reorder
-        ? Reorder.begin(
-            this.#options.list(),
-            `tab:${this.#id}`,
-            start.y,
-            this.#options.region?.(),
-          )
+        ? Reorder.begin(this.#options.list(), `tab:${this.#id}`, start.y, this.#options.region?.())
         : null;
     }
     if (!this.#dragging) return;

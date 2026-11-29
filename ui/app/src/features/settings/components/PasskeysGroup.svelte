@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { passkeys, passkeyErrorMessage, passkeyStateLabel, passkeyUnavailableMessage } from "$domain/passkeys";
+  import {
+    passkeys,
+    passkeyErrorMessage,
+    passkeyStateLabel,
+    passkeyUnavailableMessage,
+  } from "$domain/passkeys";
   import type { PasskeyCall } from "$shared/ipc/bindings";
   import Button from "$shared/ui/Button";
   import Field from "$shared/ui/Field";
