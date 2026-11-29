@@ -4,14 +4,19 @@
 
 //! Scoped filesystem tools (P6-T03): `fs_read`, `fs_write`, `fs_list`.
 //!
-//! Every request is resolved one component at a time inside a root jail:
-//! each component that exists is canonicalized and must still land under the
-//! root, so a symlink, a junction, or a dangling entry cannot widen the jail.
-//! Access is then bound to the object rather than to the pathname that named
-//! it: a read re-resolves the pathname after opening and refuses it when it no
-//! longer names the opened file, and a write publishes a new file by exclusive
-//! temporary file and rename, so an existing object — including one planted as
-//! a hard link — is replaced by name and never modified in place. Reads are
+//! Every request is resolved one component at a time inside a root jail: each
+//! component that exists is canonicalized and must still land under the root,
+//! so a symlink, a junction or a dangling entry cannot widen the jail when the
+//! path is resolved. Each operation then re-checks the name it uses. A read
+//! opens the file and refuses a pathname that no longer resolves to it. A
+//! write never opens the target: it creates an exclusive temporary file with
+//! owner-only permissions, verifies its canonical path, writes it, applies the
+//! destination's mode, renames it over the target name, and re-checks the
+//! destination. An existing object — including one planted as a hard link — is
+//! therefore replaced by name and never modified in place. A live process that
+//! swaps a directory entry while an operation runs can race these pathname
+//! checks; binding that needs handle-relative opens (`openat`, `NtCreateFile`),
+//! which this crate cannot call under `forbid(unsafe_code)`. Reads are
 //! output-capped; writes are size-capped.
 
 use std::fs::{self, File, OpenOptions};
