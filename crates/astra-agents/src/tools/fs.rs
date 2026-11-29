@@ -608,6 +608,30 @@ mod tests {
         assert!(ok.output_json.unwrap().contains("two"));
     }
 
+    /// A junction to a missing target is a dangling reparse point: it must be
+    /// refused, not read as an absent name. This is the finding's dangling
+    /// branch, exercisable on Windows where a file symlink needs a privilege.
+    #[cfg(windows)]
+    #[test]
+    fn dangling_junction_write_is_denied() {
+        let (_guard, scoped) = test_jail();
+        let outside = outside_dir("dangling-junction");
+        let missing = outside.0.join("missing");
+        let link = scoped.root().join("dangle");
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&missing)
+            .status()
+            .expect("mklink");
+        assert!(status.success(), "junction not created");
+        assert!(!link.exists(), "a junction to a missing target resolves");
+
+        let result = write(&scoped, "dangle/escaped.txt", "PWNED-BY-AGENT");
+        assert!(matches!(result, Err(ToolError::Denied(_))), "{result:?}");
+        assert!(!missing.join("escaped.txt").exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn symlink_escape_is_denied() {
