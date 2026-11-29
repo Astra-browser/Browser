@@ -47,6 +47,14 @@ The per-site shield persists under `astra.blocker.site-policies`; the
 fingerprint and cookie overrides persist under `astra.privacy.*`. Every switch
 has a Host route and a Settings control; no setting is a dead toggle.
 
+The element-hiding and scriptlet switches are enforced on every path, including
+the request-time prefetch that skips the parent: `filterPrefetchPayload` strips
+the selectors and procedural actions when cosmetic filtering is off and the
+script when scriptlets are off, and both actors read the switch they are about
+to use (`AstraBlockerProcess` before injecting, `AstraBlockerChild` before
+applying CSS or procedural actions). A prefetched payload therefore cannot run a
+layer the person turned off.
+
 ## Wiring (route → host → engine)
 
 | Surface | Route | Host module | Native |

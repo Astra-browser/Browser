@@ -982,6 +982,26 @@ const CSP_OBSERVER = {
   },
 };
 
+/**
+ * A prefetch payload with each switch applied: cosmetic filtering owns the
+ * selectors and the procedural actions, scriptlets own the script.
+ *
+ * Ordinary replies get this treatment in `AstraBlockerParent`; the prefetch
+ * below bypasses the parent and hands the raw engine view to the content
+ * process, so without it a prefetch would run a layer the person switched off.
+ */
+export function filterPrefetchPayload(payload, cosmetic, scriptlets) {
+  const source = payload && typeof payload === "object" ? payload : {};
+  return {
+    ...source,
+    selectors: cosmetic && Array.isArray(source.selectors) ? source.selectors : [],
+    procedural:
+      cosmetic && Array.isArray(source.procedural) ? source.procedural : [],
+    script:
+      scriptlets && typeof source.script === "string" ? source.script : "",
+  };
+}
+
 // The scriptlet half must be in the page before its first inline script runs.
 // The child asks at DOMWindowCreated, but the engine's cosmetic resources are
 // built lazily per URL, and that build can outlast the page's head. Warm the
@@ -1019,13 +1039,21 @@ const WARM_OBSERVER = {
         Ci.nsIAstraBlockerService,
       );
       const raw = service.cosmeticFor(url, "[]", "[]");
-      const payload = JSON.parse(raw || "{}");
+      const payload = filterPrefetchPayload(
+        JSON.parse(raw || "{}"),
+        prefBool(COSMETIC_PREF, true),
+        prefBool(SCRIPTLETS_PREF, true),
+      );
       if (!payload || typeof payload !== "object") return;
       // Hand the scriptlet payload to the content process before the document
       // exists. The window actor is per document, so the hand-off goes
       // through the process actor and reaches the next document's actor
       // synchronously at DOMWindowCreated.
-      if (typeof payload.script === "string" && payload.script !== "") {
+      const carries =
+        payload.script !== "" ||
+        payload.selectors.length > 0 ||
+        payload.procedural.length > 0;
+      if (carries) {
         const data = { url, payload };
         const send = (process) => {
           try {

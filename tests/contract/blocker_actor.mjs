@@ -117,5 +117,45 @@ check(
   String(forwarded.classes.length),
 );
 
+// 4. The prefetch path skips the parent, so the process actor checks the
+//    scriptlet switch itself: a payload that reached it anyway must not run
+//    when the person turned scriptlets off, and must run otherwise.
+globalThis.JSProcessActorChild = class {};
+const processModule = await import(
+  pathToFileURL(path.join(ACTORS, "AstraBlockerProcess.sys.mjs")).href
+);
+
+let evaluated = 0;
+globalThis.Cu = {
+  Sandbox: () => ({}),
+  evalInSandbox: () => {
+    evaluated += 1;
+  },
+};
+
+const scriptletPayload = 'setConstant("probeScriptlet", "true")';
+const processActor = new processModule.AstraBlockerProcessChild();
+const docA = { defaultView: {} };
+
+globalThis.Services = {
+  prefs: { getBoolPref: (name, fallback) => (name === "astra.blocker.scriptlets" ? false : fallback) },
+};
+const off = processActor.inject(docA, scriptletPayload, "http://127.0.0.1/");
+check(
+  "scriptlets off: the process actor does not run a prefetched script",
+  off === false && evaluated === 0,
+  `inject=${off} evaluated=${evaluated}`,
+);
+
+globalThis.Services = {
+  prefs: { getBoolPref: (_name, fallback) => fallback },
+};
+const on = processActor.inject({ defaultView: {} }, scriptletPayload, "http://127.0.0.1/");
+check(
+  "scriptlets on: the process actor runs it once in the page realm",
+  on === true && evaluated === 1,
+  `inject=${on} evaluated=${evaluated}`,
+);
+
 console.log(`\nblocker actor contract: ${failed === 0 ? "PASS" : "FAIL"} (${passed} checks, ${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

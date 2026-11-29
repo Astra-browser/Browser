@@ -18,6 +18,11 @@ const MAX_SEEN = 512;
 // so a token is dropped before it can cross into the parent. Filter-list tokens
 // are short; anything past this cannot match one.
 const MAX_TOKEN_LENGTH = 256;
+// The same switches `AstraBlockerParent` applies to ordinary replies. A
+// prefetched payload skips the parent, so the layer it carries is checked again
+// here before anything touches the page.
+const COSMETIC_PREF = "astra.blocker.cosmetic";
+const SCRIPTLETS_PREF = "astra.blocker.scriptlets";
 const MAX_PROCEDURAL = 256;
 const MAX_MUTATION_NODES = 2048;
 // Minimum spacing between two parent lookups for one document. A batch that
@@ -277,6 +282,7 @@ export class AstraBlockerChild extends JSWindowActorChild {
   }
 
   #applyProcedural(doc) {
+    if (!prefAllowed(COSMETIC_PREF)) return;
     for (const action of this.#procedural) runProcedural(doc, action);
   }
 
@@ -300,6 +306,7 @@ export class AstraBlockerChild extends JSWindowActorChild {
     // The scriptlet is the time-critical layer (an ad JSON hook must exist
     // before the page's inline scripts), so it goes in before the CSS sheet.
     if (
+      prefAllowed(SCRIPTLETS_PREF) &&
       !this.#scriptInjected &&
       typeof reply.script === "string" &&
       reply.script !== ""
@@ -313,14 +320,16 @@ export class AstraBlockerChild extends JSWindowActorChild {
         this.#scriptInjected = false;
       }
     }
-    const selectors = Array.isArray(reply.selectors)
-      ? reply.selectors.slice(0, MAX_SELECTORS)
-      : [];
+    const cosmetic = prefAllowed(COSMETIC_PREF);
+    const selectors =
+      cosmetic && Array.isArray(reply.selectors)
+        ? reply.selectors.slice(0, MAX_SELECTORS)
+        : [];
     this.#lastCss = selectors
       .map((selector) => `${selector}{display:none!important;}`)
       .join("\n");
     this.#applyCss(doc);
-    if (Array.isArray(reply.procedural) && reply.procedural.length > 0) {
+    if (cosmetic && Array.isArray(reply.procedural) && reply.procedural.length > 0) {
       this.#procedural = reply.procedural.slice(0, MAX_PROCEDURAL);
     } else {
       this.#procedural = [];
@@ -465,6 +474,15 @@ function now(win) {
     // The window is gone; fall through.
   }
   return Date.now();
+}
+
+/** A blocker switch, read in the realm that is about to run the layer. */
+function prefAllowed(name) {
+  try {
+    return Services.prefs.getBoolPref(name, true);
+  } catch {
+    return true;
+  }
 }
 
 /** Add one class/id token unless the page made it too long to be a list token. */
