@@ -246,14 +246,49 @@ const narrowed = await confirmSwap(widened, reviewed);
 check("a package that loses a grant is refused as a changed package", String(narrowed.error?.code) === "review_mismatch", narrowed.error);
 
 const unchanged = await confirmSwap(reviewed, reviewed);
-check("the same package passes the review check", String(unchanged.error?.code) !== "review_mismatch", unchanged.error);
+check("the same package reaches the install boundary", String(unchanged.error?.code) === "unavailable", unchanged.error);
 let replay = null;
 try {
   await mod.ChromeExtensions.confirm({ review_id: unchanged.review.review_id });
 } catch (error) {
   replay = error;
 }
-check("a confirm claims the review before staging", String(replay?.code) === "no_review");
+check("a settled confirm has consumed the review", String(replay?.code) === "no_review");
+
+let releaseStage = null;
+const stageGate = new Promise((resolve) => {
+  releaseStage = resolve;
+});
+let stageCalls = 0;
+mod.__setCoreCallForTests(async (name) => {
+  if (name === "extensions.inspect") return { report: reviewed };
+  if (name === "extensions.stage") {
+    stageCalls += 1;
+    await stageGate;
+    return {
+      staged: {
+        report: reviewed,
+        xpi_path: "/tmp/swap.xpi",
+        xpi_sha256: reviewed.package_sha256,
+        work_dir: "/tmp/swap",
+      },
+    };
+  }
+  throw new Error(`unexpected core call ${name}`);
+});
+const overlapping = await mod.ChromeExtensions.prepareFile({ path: "/tmp/overlap.zip", source: "chrome" });
+const firstConfirm = mod.ChromeExtensions.confirm({ review_id: overlapping.review_id }).catch((error) => error);
+let secondConfirm = null;
+try {
+  await mod.ChromeExtensions.confirm({ review_id: overlapping.review_id });
+} catch (error) {
+  secondConfirm = error;
+}
+check("a second confirm during staging gets no_review", String(secondConfirm?.code) === "no_review");
+check("staging runs once for two confirms", stageCalls === 1);
+releaseStage();
+const firstResult = await firstConfirm;
+check("the first confirm still reaches the install boundary", String(firstResult?.code) === "unavailable", firstResult);
 if (stubProfile) {
   delete globalThis.Services;
   delete globalThis.Ci;

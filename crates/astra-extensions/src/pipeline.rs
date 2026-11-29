@@ -67,6 +67,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+fn directory_content_sha256(scan: &PackageScan) -> String {
+    let mut hasher_input = scan.manifest.clone();
+    for (name, data) in &scan.scan {
+        hasher_input.extend_from_slice(name.as_bytes());
+        hasher_input.extend_from_slice(data);
+    }
+    sha256_hex(&hasher_input)
+}
+
 fn chrome_id_from_key(key: &[u8]) -> String {
     let digest = digest::digest(&digest::SHA256, key);
     let mut id = [0u8; 16];
@@ -722,15 +731,7 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
     let package = scan.summary.clone();
     let package_sha256 = match (&bytes, &directory) {
         (Some(bytes), _) => sha256_hex(bytes),
-        (None, Some(dir)) => {
-            let mut hasher_input = manifest_bytes.clone();
-            for (name, data) in &scan.scan {
-                hasher_input.extend_from_slice(name.as_bytes());
-                hasher_input.extend_from_slice(data);
-            }
-            let _ = dir;
-            sha256_hex(&hasher_input)
-        }
+        (None, Some(_dir)) => directory_content_sha256(&scan),
         _ => String::new(),
     };
 
@@ -824,6 +825,15 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
         }
     } else if let Some(dir) = &analysis.directory {
         package::copy_directory(dir, &unpacked)?;
+        // The hash a directory package is reviewed under comes from the scan,
+        // and copy_directory reads the tree again. Refuse a copy that differs
+        // from the scanned contents, or a file swapped during staging would
+        // install under the reviewed hash.
+        if directory_content_sha256(&scan_directory(&unpacked)?) != analysis.report.package_sha256 {
+            return Err(ExtensionsError::Stage(
+                "the directory changed while it was staged".into(),
+            ));
+        }
     } else {
         return Err(ExtensionsError::Stage("no package data".into()));
     }

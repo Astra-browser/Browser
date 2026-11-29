@@ -140,6 +140,29 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 }
 
 #[test]
+fn a_directory_package_stages_the_scanned_contents() {
+    let dir = tempfile::tempdir().expect("temp");
+    let source = dir.path().join("extension");
+    std::fs::create_dir_all(&source).expect("mkdir");
+    std::fs::write(
+        source.join("manifest.json"),
+        r#"{"manifest_version":3,"name":"Folder","version":"1.0","permissions":["storage"]}"#,
+    )
+    .expect("manifest");
+    std::fs::write(source.join("bg.js"), "globalThis.folder = 1;").expect("script");
+
+    let report = crate::inspect(&source, Source::Chrome).expect("inspects");
+    assert_eq!(report.format, PackageFormat::Directory);
+    let destination = dir.path().join("staged");
+    let staged = crate::stage(&source, Source::Chrome, &destination).expect("stages");
+    assert_eq!(staged.report.package_sha256, report.package_sha256);
+
+    let bytes = std::fs::read(&staged.xpi_path).expect("read xpi");
+    let scan = crate::package::scan_zip(&bytes).expect("xpi is a zip");
+    assert_eq!(scan.scan["bg.js"].as_slice(), b"globalThis.folder = 1;");
+}
+
+#[test]
 fn an_unsigned_zip_is_inspected_but_marked_unsigned() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("plain.zip");

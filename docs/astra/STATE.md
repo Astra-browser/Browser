@@ -96,10 +96,13 @@ Finding F-002: the Chrome package review read website access only from
 no website warning. `permissionWarnings` now enumerates every grant field (MV2
 `permissions`, MV3 `host_permissions`, `content_scripts[].matches`), and confirm
 installs only when the staged `package_sha256` equals the reviewed package's
-hash, so a file swapped after review is refused.
+hash, so a file swapped after review is refused. `stage` also re-hashes a
+copied directory and refuses a tree that changed between the scan and the copy,
+which closes the same gap for directory packages.
 
-**Verification:** `node tests/contract/chrome_extensions.mjs` **56 checks**
-(8 disclosure checks, 9 confirm checks; the suite was 39 before). CI contract run 74 passed /
+**Verification:** `node tests/contract/chrome_extensions.mjs` **59 checks**
+(8 disclosure checks, 12 confirm checks; the suite was 39 before). `cargo test -p
+astra-extensions` 42 passed, including a directory-package stage. CI contract run 74 passed /
 1 failed / 2 skipped, the failure being the frozen `preference_event` row; the
 local worktree also fails `upstream_pin` because its `engine/` is 153.6.0
 (CI skips it without an engine tree). `state-check` and `brand-lint` clean. No
