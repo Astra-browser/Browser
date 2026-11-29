@@ -823,6 +823,56 @@ const done = arguments[arguments.length - 1];
         after: { preloadPromiseSet },
       };
 
+      // #24/D-69: ask for a grouping suggestion itself. The request must yield
+      // no proposal and open no tab-group or AI surface, whichever layer
+      // refuses it; a proposal here is an AI grouping surface in the product.
+      const httpTabs = [...gBrowser.tabs].filter((tab) => {
+        const uri = tab.linkedBrowser?.currentURI;
+        return uri && (uri.schemeIs("http") || uri.schemeIs("https"));
+      });
+      const groupShape = () =>
+        [...gBrowser.tabs].map((tab, index) => `${index}:${tab.group?.id ?? ""}`).join("|");
+      const shapeBefore = groupShape();
+      const windowCount = () => windowTracker()?.orderedWindows.length ?? -1;
+      const aiRootAttributes = () =>
+        ["hide-ai-sidebar", "aiwindow-immersive-view", "aiwindow-first-run"]
+          .filter((name) => document.documentElement.hasAttribute(name))
+          .join(",");
+      const windowsBefore = windowCount();
+      const attributesBefore = aiRootAttributes();
+      let proposals = null;
+      let suggestError = null;
+      let suggestTimedOut = false;
+      try {
+        proposals = await Promise.race([
+          AutoTabGroupingSuggestions.buildProposals(httpTabs, []),
+          new Promise((resolve) => {
+            setTimeout(() => {
+              suggestTimedOut = true;
+              resolve(null);
+            }, 30000);
+          }),
+        ]);
+      } catch (e) {
+        suggestError = String(e && e.message || e);
+      }
+      rows["ai.autoTabGroupingSuggest"] = {
+        why: "a grouping suggestion must propose nothing and open no surface",
+        candidates: httpTabs.length,
+        proposals: Array.isArray(proposals) ? proposals.length : null,
+        error: suggestError,
+        timedOut: suggestTimedOut,
+        after: {
+          groupsUnchanged: groupShape() === shapeBefore,
+          groupMenuOpen: [...document.querySelectorAll("tabgroup-menu")].some(
+            (menu) => menu.open === true
+          ),
+          windowDelta: windowCount() - windowsBefore,
+          aiAttributesBefore: attributesBefore,
+          aiAttributes: aiRootAttributes(),
+        },
+      };
+
       err = null;
       const abort = new AbortController();
       const abortTimer = setTimeout(() => abort.abort(), 150);
@@ -1269,6 +1319,22 @@ def main():
             ai_preload.get("error") is None
             and (ai_preload.get("after") or {}).get("preloadPromiseSet") is False,
             json.dumps(ai_preload)[:700]))
+        ai_suggest = entry.get("ai.autoTabGroupingSuggest") or {}
+        suggest_after = ai_suggest.get("after") or {}
+        suggest_proposals = ai_suggest.get("proposals")
+        checks.append(check(
+            results, "a grouping suggestion proposes nothing and opens no surface",
+            (ai_suggest.get("candidates") or 0) > 0
+            and (
+                suggest_proposals == 0
+                or (suggest_proposals is None and ai_suggest.get("error") is not None)
+            )
+            and suggest_after.get("groupsUnchanged") is True
+            and suggest_after.get("groupMenuOpen") is False
+            and suggest_after.get("windowDelta") == 0
+            and suggest_after.get("aiAttributesBefore") == ""
+            and suggest_after.get("aiAttributes") == "",
+            json.dumps(ai_suggest)[:900]))
         refusal = "ML engines are not available in Astra."
         ai_create = entry.get("ai.engineProcessCreateEngine") or {}
         checks.append(check(

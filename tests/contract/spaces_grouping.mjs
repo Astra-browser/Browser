@@ -87,6 +87,27 @@ check(
   patch.includes("AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED"),
 );
 
+// === The live refusal row still exists ======================================
+// A refusal is only as good as the row that proves it: the probe must ask the
+// product's suggestion entry point, not merely observe that no surface renders.
+const probe = fs.readFileSync(
+  path.join(ROOT, "tools", "marionette-probe", "native-surfaces-probe.py"),
+  "utf8",
+);
+check(
+  "the live probe asks for a grouping suggestion",
+  probe.includes('rows["ai.autoTabGroupingSuggest"]') &&
+    probe.includes("AutoTabGroupingSuggestions.buildProposals"),
+);
+check(
+  "the live row fails on a proposal, a group menu, a window or an AI attribute",
+  probe.includes("groupsUnchanged") &&
+    probe.includes("groupMenuOpen") &&
+    probe.includes("windowDelta") &&
+    probe.includes("aiAttributes") &&
+    probe.includes("proposals"),
+);
+
 // === No grouping surface exists =============================================
 const groupCommands = COMMAND_MANIFEST.filter((entry) => /group/u.test(entry.name));
 const groupNames = groupCommands.map((entry) => entry.name).sort();
