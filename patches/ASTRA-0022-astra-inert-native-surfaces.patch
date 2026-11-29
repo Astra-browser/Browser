@@ -7,7 +7,8 @@ Risk: low (suppressed surfaces only; the engine keeps the capability and no Astr
 Test: tools/marionette-probe/native-surfaces-probe.py forces every AI gate on (pref and availability) and fails on an observed side effect, not only a refusal: an "inference" process, a model-hub/huggingface request, a recorded genai/selectionMenu/smartWindow Glean metric, a new AI store file, or any AI window state, root attribute or chatStore definition. The startup rows also fail if SidebarController or AIWindow initialises or registers an observer (identity-checked on the observer service); the live suite carries the rest. Idle baseline before/after by tools/perf/idle-baseline.ps1 (fresh profile, homepage, untouched, 1 sample/s, private WS headline, working set and commit reported separately).
 Verified-On: 160.0.1
 Removal-Plan: drop when Astra's own sidebar never touches the native controller and an Astra AI surface needs an engine path; restoring the removed dispatches and guards reverts the suppression
----diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
+---
+diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
 index 7f605e9..392466b 100644
 --- a/browser/base/content/browser.js
 +++ b/browser/base/content/browser.js

@@ -44,8 +44,11 @@ function section(file) {
 }
 
 // The guard must be the first thing the function does. Lines between the
-// signature and the guard may only be hunk context or an added comment, so a
-// later edit cannot put work back in front of the refusal.
+// signature and the guard may only be comments, braces, guard keywords or a
+// continued parameter list. Context lines count as executable too: if an
+// unchanged statement sits before the guard, the guard is not first. The
+// side-effect search starts at the function, not at the guard, so a statement
+// that stayed in context cannot hide in front of it.
 function guardBefore(file, signature, guard, sideEffect = "") {
   const body = section(file);
   if (!body) {
@@ -55,22 +58,34 @@ function guardBefore(file, signature, guard, sideEffect = "") {
   if (sig < 0) {
     return false;
   }
-  const guardAt = body.indexOf(guard, sig + signature.length);
+  let sigEnd = sig + signature.length;
+  if (!signature.trimEnd().endsWith("{")) {
+    const close = body.indexOf(") {", sig);
+    if (close < 0) {
+      return false;
+    }
+    sigEnd = close + 3;
+  }
+  const guardAt = body.indexOf(guard, sigEnd);
   if (guardAt < 0) {
     return false;
   }
-  const between = body.slice(sig + signature.length, guardAt);
+  const between = body.slice(sigEnd, guardAt);
   const workBeforeGuard = between.split("\n").some((line) => {
-    if (!line.startsWith("+")) {
+    if (line[0] !== " " && line[0] !== "+") {
       return false;
     }
-    const added = line.slice(1).trim();
-    return (
-      added !== "" &&
-      !added.startsWith("//") &&
-      !added.startsWith("if") &&
-      !added.startsWith("}")
-    );
+    const code = line.slice(1).trim();
+    if (code === "") {
+      return false;
+    }
+    if (/^(\/\/|\/\*|\*|\*\/)/.test(code)) {
+      return false;
+    }
+    if (/^(if|else|\})/.test(code)) {
+      return false;
+    }
+    return !code.endsWith(",");
   });
   if (workBeforeGuard) {
     return false;
@@ -78,7 +93,7 @@ function guardBefore(file, signature, guard, sideEffect = "") {
   if (!sideEffect) {
     return true;
   }
-  const effectAt = body.indexOf(sideEffect, guardAt);
+  const effectAt = body.indexOf(sideEffect, sigEnd);
   return effectAt < 0 || effectAt > guardAt;
 }
 
@@ -279,7 +294,7 @@ const probeAssertions = [
   "no AI path starts an inference process or fetches a model",
   "no AI path records Glean telemetry",
   "no AI path opens a store file",
-  "every AI module is accounted for and none is reachable",
+  "every AI module is accounted for exactly once and none is reachable",
 ];
 for (const label of probeAssertions) {
   check(`the probe asserts: ${label}`, probe.includes(label));

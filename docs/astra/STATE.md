@@ -2286,9 +2286,10 @@ probe amendment plus target-language and per-tab restore design.
 
 ### AI silence: observed side effects, not refusal strings (2026-11-29, #28/#31)
 
-Lane 4 (`fix/wave5-ai`) closed the ASTRA-0022 proof gaps. Every claim below is a
-live probe row and the Python checker fails when a row is missing or no longer
-discriminates. **Live run deferred:** the release gate held the build and
+Lane 4 (`fix/wave5-ai`) closed the ASTRA-0022 proof gaps, recorded as **D-71**
+(which supersedes the AIWindow half of D-64 and D-65's pref-only gate). Every
+claim below is a live probe row and the Python checker fails when a row is
+missing or no longer discriminates. **Live run deferred:** the release gate held the build and
 browser locks, so no packaged build was launched or rebuilt in this lane. The
 engine change is patch-only until `forge overlay` and a rebuild; the existing
 binary carries the old AIWindow gate, so its AIWindow rows are expected **red**

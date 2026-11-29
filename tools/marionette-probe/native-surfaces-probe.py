@@ -692,8 +692,10 @@ const done = arguments[arguments.length - 1];
           } catch (e) {}
         },
       };
+      let aiObserverRegistered = false;
       try {
         Services.obs.addObserver(aiRequestObserver, "http-on-modify-request");
+        aiObserverRegistered = true;
       } catch (e) {}
       const inferenceCount = () => {
         try {
@@ -746,6 +748,7 @@ const done = arguments[arguments.length - 1];
         }
         return snap;
       };
+      let aiStoresReadable = true;
       const aiStoreFiles = async () => {
         const names = [];
         try {
@@ -760,7 +763,9 @@ const done = arguments[arguments.length - 1];
               names.push(base);
             }
           }
-        } catch (e) {}
+        } catch (e) {
+          aiStoresReadable = false;
+        }
         return names.sort();
       };
       const withPrefs = async (pairs, fn) => {
@@ -1129,6 +1134,7 @@ const done = arguments[arguments.length - 1];
       const aiWindowBefore = aiState();
       let aiWindowError = null;
       let aiWindowAvailable = null;
+      let aiWindowPrefs = null;
       await withPrefs(
         [
           ["browser.smartwindow.enabled", true],
@@ -1136,6 +1142,16 @@ const done = arguments[arguments.length - 1];
         ],
         async () => {
           try {
+            aiWindowPrefs = {
+              enabled: Services.prefs.getBoolPref(
+                "browser.smartwindow.enabled",
+                false
+              ),
+              defaultWindow: Services.prefs.getBoolPref(
+                "browser.smartwindow.isDefaultWindow",
+                false
+              ),
+            };
             aiWindowAvailable = AIWindow.isAvailable === true;
             AIWindow.init(window);
             AIWindow.updateImmersiveView(
@@ -1157,6 +1173,7 @@ const done = arguments[arguments.length - 1];
         why: "AIWindow must not initialise, toggle, launch or record smart_window telemetry even when its prefs are on",
         error: aiWindowError,
         availableWithPrefOn: aiWindowAvailable,
+        prefsWithPrefOn: aiWindowPrefs,
         before: aiWindowBefore,
         after: aiState(),
       };
@@ -1183,7 +1200,12 @@ const done = arguments[arguments.length - 1];
         },
         inference: { before: aiInferenceBefore, after: aiInferenceAfter },
         requests: aiRequests.slice(),
-        stores: { before: aiStoresBefore, after: aiStoresAfter },
+        stores: {
+          before: aiStoresBefore,
+          after: aiStoresAfter,
+          readable: aiStoresReadable,
+        },
+        observerRegistered: aiObserverRegistered,
       };
 
       // Every AI module in the 160 build, and why it cannot act. The probe
@@ -1688,10 +1710,13 @@ def main():
         ai_window = entry.get("ai.aiWindowInit") or {}
         ai_window_after = ai_window.get("after") or {}
         ai_window_before = ai_window.get("before") or {}
+        ai_window_prefs = ai_window.get("prefsWithPrefOn") or {}
         checks.append(check(
             results,
             "AIWindow stays structurally silent with its prefs on",
             ai_window.get("error") is None
+            and ai_window_prefs.get("enabled") is True
+            and ai_window_prefs.get("defaultWindow") is True
             and ai_window.get("availableWithPrefOn") is False
             and ai_window_before == ai_window_after
             and ai_window_after.get("initialized") is False
@@ -1704,16 +1729,18 @@ def main():
             json.dumps(ai_window)[:900]))
         ai_effects = entry.get("ai.sideEffects") or {}
         ai_glean = ai_effects.get("glean") or {}
-        ai_values = ai_glean.get("values") or {}
+        ai_values = (ai_glean.get("after") or {}).get("values") or {}
         ai_inference = ai_effects.get("inference") or {}
         ai_stores = ai_effects.get("stores") or {}
         checks.append(check(
             results,
             "no AI path starts an inference process or fetches a model",
-            ai_inference.get("before") == 0
+            ai_effects.get("observerRegistered") is True
+            and ai_inference.get("before") == 0
             and ai_inference.get("after") == 0
             and not ai_effects.get("requests"),
-            json.dumps({"inference": ai_inference,
+            json.dumps({"observer": ai_effects.get("observerRegistered"),
+                        "inference": ai_inference,
                         "requests": ai_effects.get("requests")})[:700]))
         checks.append(check(
             results,
@@ -1725,18 +1752,38 @@ def main():
         checks.append(check(
             results,
             "no AI path opens a store file",
-            (ai_stores.get("before") or []) == (ai_stores.get("after") or []),
+            ai_stores.get("readable") is True
+            and (ai_stores.get("before") or []) == (ai_stores.get("after") or []),
             json.dumps(ai_stores)[:700]))
         ai_inventory = entry.get("ai.inventory") or {}
         ai_entries = ai_inventory.get("entries") or []
+        required_inventory = {
+            "AIWindow",
+            "GenAI",
+            "LinkPreview",
+            "AutoTabGroupingSuggestions",
+            "SmartTabGroupingManager",
+            "MonitorAgent",
+            "EngineProcess.createEngine",
+            "MLEngineParent.getEngine",
+            "TranslationsParent",
+            "ChatStore",
+            "MemoryStore/MemoriesSchedulers/JourneyManager",
+            "AITabStore/AITabSql/ConversationSuggestions",
+            "SmartFormFill/FormAutofillML",
+        }
+        inventory_names = [row.get("name") for row in ai_entries]
         checks.append(check(
             results,
-            "every AI module is accounted for and none is reachable",
-            len(ai_entries) >= 12
+            "every AI module is accounted for exactly once and none is reachable",
+            required_inventory.issubset(set(inventory_names))
+            and len(inventory_names) == len(set(inventory_names))
             and all(row.get("classification") in ("suppressed", "gated", "not-reachable")
                     for row in ai_entries)
             and not any(row.get("classification") == "reachable" for row in ai_entries),
-            json.dumps(ai_entries)[:1200]))
+            json.dumps({"missing": sorted(required_inventory - set(inventory_names)),
+                        "names": inventory_names,
+                        "entries": ai_entries})[:1200]))
 
         failed = checks.count(False)
         print(f"\nnative surfaces live: {len(checks) - failed}/{len(checks)} passed", flush=True)
