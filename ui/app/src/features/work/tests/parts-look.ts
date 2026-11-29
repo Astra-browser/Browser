@@ -1,11 +1,6 @@
-import type {
-  WorkArtifactV1,
-  WorkEnvironmentSnapshot,
-  WorkExecutionFact,
-  WorkRuntimeProjection,
-  WorkStepFact,
-} from "$shared/ipc/bindings";
+import type { WorkArtifactV1, WorkStepFact } from "$shared/ipc/bindings";
 import type { BoardScene } from "./board-fixtures";
+import { environmentSnapshot, executionFact, runtimeProjection } from "./work-fixtures";
 
 type Data = WorkArtifactV1["data"];
 type Stage = "done" | "working" | "handoff";
@@ -327,7 +322,7 @@ export function fixScene(stage: Stage): BoardScene {
         ),
       ]
     : [];
-  const run = {
+  const run = executionFact({
     id,
     approved_revision: "1",
     status: done ? "completed" : "running",
@@ -340,7 +335,17 @@ export function fixScene(stage: Stage): BoardScene {
         {
           node: "agent",
           parent: null,
-          capability: { kind: "agent", grant: { folders: [ROOT] } },
+          capability: {
+            kind: "agent",
+            grant: {
+              provider: "open_ai",
+              model: "m",
+              max_turns: 4,
+              max_steps: 8,
+              browse_hops: 4,
+              folders: [ROOT],
+            },
+          },
           limits: LIMITS,
         },
       ],
@@ -376,9 +381,9 @@ export function fixScene(stage: Stage): BoardScene {
         ...(done ? { ended_ms: "1790620200000", summary: "2 files changed · tests pass" } : {}),
       },
     ],
-  } as unknown as WorkExecutionFact;
+  });
   const work = `${id}-work`;
-  const projection = {
+  const projection = runtimeProjection({
     version: 1,
     interrupted: [],
     executions: [run],
@@ -393,11 +398,11 @@ export function fixScene(stage: Stage): BoardScene {
       context_revision: "1",
       objective_author: "user",
       questions: [],
-      status: done ? "plan_ready" : "running",
+      status: done ? "plan_ready" : "needs_input",
       plan: null,
     },
-  } as unknown as WorkRuntimeProjection;
-  const snapshot = {
+  });
+  const snapshot = environmentSnapshot({
     version: 1,
     profile: PROFILE,
     id: `${id}-canvas`,
@@ -408,14 +413,23 @@ export function fixScene(stage: Stage): BoardScene {
     areas: [],
     view: { revision: "1", x: 0, y: 0, zoom_milli: 1000, placements: [] },
     elements: [
-      { id: `${id}-request`, area: null, reference: { kind: "objective", objective: work } },
+      {
+        id: `${id}-request`,
+        area: null,
+        reference: { kind: "objective" as const, objective: work },
+      },
       ...made.map((artifact) => ({
         id: `el-${artifact.id}`,
         area: null,
-        reference: { kind: "artifact", objective: work, execution: id, artifact: artifact.id },
+        reference: {
+          kind: "artifact" as const,
+          objective: work,
+          execution: id,
+          artifact: artifact.id,
+        },
       })),
     ],
-  } as unknown as WorkEnvironmentSnapshot;
+  });
   return {
     name: id,
     snapshot,
@@ -472,7 +486,7 @@ export function searchScene(stage: "searching" | "done"): BoardScene {
         )
       : []),
   ];
-  const run = {
+  const run = executionFact({
     id,
     approved_revision: "1",
     status: done ? "completed" : "running",
@@ -523,9 +537,9 @@ export function searchScene(stage: "searching" | "done"): BoardScene {
         need: { kind: "retry", host: "airbnb.com", reason: "couldnt_read" },
       },
     ],
-  } as unknown as WorkExecutionFact;
+  });
   const work = `${id}-work`;
-  const projection = {
+  const projection = runtimeProjection({
     version: 1,
     interrupted: [],
     executions: [run],
@@ -540,11 +554,11 @@ export function searchScene(stage: "searching" | "done"): BoardScene {
       context_revision: "1",
       objective_author: "user",
       questions: [],
-      status: done ? "plan_ready" : "running",
+      status: done ? "plan_ready" : "needs_input",
       plan: null,
     },
-  } as unknown as WorkRuntimeProjection;
-  const snapshot = {
+  });
+  const snapshot = environmentSnapshot({
     version: 1,
     profile: PROFILE,
     id: `${id}-canvas`,
@@ -557,7 +571,7 @@ export function searchScene(stage: "searching" | "done"): BoardScene {
     elements: [
       { id: `${id}-request`, area: null, reference: { kind: "objective", objective: work } },
     ],
-  } as unknown as WorkEnvironmentSnapshot;
+  });
   return {
     name: id,
     snapshot,

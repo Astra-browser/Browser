@@ -81,7 +81,9 @@
     if (!extension.enabled) return m.webext_state_off();
     if (extension.state === "failed") return m.webext_state_failed();
     if (extension.state === "starting") return m.webext_state_starting();
-    return actionFor(extension)?.enabled ? m.webext_ready_page() : m.webext_no_action_page();
+    if (actionFor(extension)?.enabled) return m.webext_ready_page();
+    if (extension.sidebar_only === true) return m.webext_sidebar_only();
+    return m.webext_no_action_page();
   }
 </script>
 
@@ -151,7 +153,7 @@
               disabled={!extension.enabled ||
                 (action === null && !extension.has_options) ||
                 extensions.isInvoking(extension.install_id)}
-              title={usable ? extension.name : m.webext_no_action_page()}
+              title={usable ? extension.name : status(extension)}
               aria-label={usable ? extension.name : `${extension.name} — ${status(extension)}`}
               onclick={(event) => use(event, extension)}
             >

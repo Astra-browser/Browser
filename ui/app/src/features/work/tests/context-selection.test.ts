@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { contextSelection, formatBytes, referencesCanvasBlock } from "../lib/context-selection";
 import type { WorkEnvironmentSnapshot, WorkRuntimeProjection } from "$shared/ipc/bindings";
+import { projection } from "./environment-fixtures";
+import { runtimeProjection } from "./work-fixtures";
 import { tabFixture } from "$shared/testing/fixtures";
 
 const snapshot: WorkEnvironmentSnapshot = {
@@ -29,7 +31,7 @@ const snapshot: WorkEnvironmentSnapshot = {
 describe("contextSelection", () => {
   test("carries the identity token Rust recomputes for each selected element", () => {
     const objectives = new Map<string, WorkRuntimeProjection>([
-      ["work-1", { work: { revision: "7" } } as unknown as WorkRuntimeProjection],
+      ["work-1", runtimeProjection({ work: { ...projection.work, revision: "7" } })],
     ]);
     const selection = contextSelection(
       snapshot,

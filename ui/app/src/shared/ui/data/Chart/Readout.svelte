@@ -12,8 +12,8 @@
   }: {
     readout: Readout;
     indicator?: "dot" | "line";
-    onevidence?: (reference: ChartEvidence) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
 </script>
 

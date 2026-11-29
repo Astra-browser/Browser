@@ -25,6 +25,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { htmlAssetRefs, jsImportRefs, resolveRelative } from "./bundle-closure.mjs";
 
 const appRoot = new URL(".", import.meta.url);
 const appDir = fileURLToPath(new URL("../../../overlay/astra/chrome/app", appRoot));
@@ -54,6 +55,30 @@ for (const document of ["browser-chrome.html", "onboarding.html"]) {
 // --- static files (not bundled; restored after emptyOutDir wipes them) ---
 // None: the app ships only its bundled document + assets (P3-T21).
 files.sort();
+
+// --- bundle closure ---
+// A document that names an asset the build did not emit boots to an empty
+// `#root` with an unrelated TypeError from the missing chunk. That used to be
+// only visible in the running browser; fail the build instead.
+const emitted = new Set(files);
+const unresolved = [];
+for (const rel of files) {
+  const text = await readFile(join(appDir, rel), "utf8");
+  if (rel.endsWith(".html")) {
+    for (const target of htmlAssetRefs(text)) {
+      if (!emitted.has(target)) unresolved.push(`${rel} -> ./${target}`);
+    }
+  }
+  if (rel.endsWith(".js")) {
+    for (const spec of jsImportRefs(text)) {
+      const target = resolveRelative(rel, spec);
+      if (!emitted.has(target)) unresolved.push(`${rel} -> ${spec}`);
+    }
+  }
+}
+if (unresolved.length) {
+  throw new Error(`stage-chrome: emitted bundle is not closed:\n  - ${unresolved.join("\n  - ")}`);
+}
 
 // --- CSP audit (U-04) ---
 const failures = [];

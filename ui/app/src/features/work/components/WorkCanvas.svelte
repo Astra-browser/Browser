@@ -118,13 +118,14 @@
     /** The admitted picture of each subject, by merge key. */
     pictures?: ReadonlyMap<string, { profile: string; digest: string }>;
     /** Without a camera, the canvas opens on its home run. */
-    initialView?: Omit<CanvasView, "viewport"> & { viewport?: CanvasView["viewport"] };
-    remoteView?: { sequence: number; view: CanvasView };
+    initialView?:
+      (Omit<CanvasView, "viewport"> & { viewport?: CanvasView["viewport"] }) | undefined;
+    remoteView?: { sequence: number; view: CanvasView } | undefined;
     authoritative: ReadonlySet<string>;
     fitBottomInset?: number;
     fitTopInset?: number;
     /** The run a canvas with no saved camera opens on: framed to its width, its result whole. */
-    home?: { x: number; y: number; width: number };
+    home?: { x: number; y: number; width: number } | undefined;
     /** A lift, the pane or the takeover is open: the camera does not follow the agent. */
     still?: boolean;
     virtualizeFrom?: number;
@@ -132,7 +133,7 @@
     onopen?: (id: string) => void;
     /** A prose link inside a result; opens through a native intent. */
     onopenlink?: (href: string) => void;
-    onaction?: (id: string, action?: string) => void;
+    onaction?: ((id: string, action?: string) => void) | undefined;
     onevidence?: (id: string, reference: EvidenceReference) => void;
     onviewchange?: (view: CanvasView) => void;
     onselectionchange?: (ids: string[]) => void;
@@ -423,9 +424,11 @@
     resting = resting.filter((node) => !ids.has(node.id));
     for (const node of previous) {
       if (!isAgentNode(node) || ids.has(node.id) || resting.some((r) => r.id === node.id)) continue;
+      const agent = { ...node.data.agent! };
+      delete agent.caption;
       const still = {
         ...node,
-        data: { ...node.data, agent: { ...node.data.agent!, caption: undefined } },
+        data: { ...node.data, agent },
         class: "resting",
       };
       resting.push(still);
@@ -475,7 +478,12 @@
           const names = classes(node);
           if (!names.includes(GLIDE)) return node;
           const kept = names.filter((name) => name !== GLIDE);
-          return { ...node, class: kept.length ? kept.join(" ") : undefined };
+          if (!kept.length) {
+            const cleared = { ...node };
+            delete cleared.class;
+            return cleared;
+          }
+          return { ...node, class: kept.join(" ") };
         });
       },
       duration("slow") + 40,

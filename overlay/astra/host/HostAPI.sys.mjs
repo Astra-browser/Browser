@@ -32,7 +32,6 @@ import {
 } from "./Tabs.sys.mjs";
 import { Navigation, __commitExternal, __resetNavigationForTests } from "./Navigation.sys.mjs";
 import { Windows, __bindCurrentWindow, __resetWindowsForTests } from "./Windows.sys.mjs";
-import { History, __resetHistoryForTests } from "./History.sys.mjs";
 import { Panes, __resetPanesForTests } from "./Panes.sys.mjs";
 import { SplitView, __resetSplitForTests, __setSplitStoreForTests } from "./SplitView.sys.mjs";
 import { Peek, __resetPeekForTests } from "./Peek.sys.mjs";
@@ -96,7 +95,6 @@ export {
   Boot,
   Windows,
   __bindCurrentWindow,
-  History,
   Tabs,
   Navigation,
   Panes,
@@ -169,7 +167,6 @@ export function __resetForTests() {
   __resetTabsForTests();
   __resetNavigationForTests();
   __resetWindowsForTests();
-  __resetHistoryForTests();
   __resetPanesForTests();
   __resetSplitForTests();
   __resetPeekForTests();

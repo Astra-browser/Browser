@@ -1,15 +1,12 @@
 import type { TabView } from "$shared/ipc/bindings";
 import * as m from "$shared/i18n/messages";
-import { pageSurface, type PageTab } from "$domain/surface";
+import { PAGE_TAB_PREFIX, pageSurface, type PageTab } from "$domain/surface";
 
 /** The name a page tab wears comes from the one surface registry. */
 function pageTitle(kind: PageTab): string {
-  const messages = m as unknown as Record<string, () => string>;
-  return messages[pageSurface(kind).labelKey]?.() ?? kind;
+  const message = m[pageSurface(kind).labelKey];
+  return typeof message === "function" ? String(Reflect.apply(message, undefined, [])) : kind;
 }
-
-/** The synthetic tab ids page tabs carry; native tabs never use this shape. */
-const PAGE_TAB_PREFIX = "astra-page:";
 
 function pageTabId(kind: PageTab): string {
   return `${PAGE_TAB_PREFIX}${kind}`;

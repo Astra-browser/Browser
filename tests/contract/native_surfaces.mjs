@@ -272,6 +272,47 @@ for (const name of [
 
 const jar = fs.readFileSync(path.join(ROOT, "overlay", "astra", "jar.mn"), "utf8");
 check("SplitView is packaged in jar.mn", jar.includes("host/SplitView.sys.mjs"));
+
+// The engine's split method lives behind one adapter. A second module naming it
+// is how a future upstream rename would break the shell instead of one file.
+const splitAdapterCallers = fs
+  .readdirSync(HOST)
+  .filter((name) => name.endsWith(".sys.mjs"))
+  .filter((name) =>
+    /\baddTabSplitView\b/u.test(fs.readFileSync(path.join(HOST, name), "utf8")),
+  );
+check(
+  "only the split adapter references the engine's split method",
+  JSON.stringify(splitAdapterCallers) === JSON.stringify(["SplitAdapter.sys.mjs"]),
+  splitAdapterCallers.join(" "),
+);
+
+const splitEngineReferences = (pattern) =>
+  fs
+    .readdirSync(HOST)
+    .filter((name) => name.endsWith(".sys.mjs"))
+    .filter((name) =>
+      pattern.test(fs.readFileSync(path.join(HOST, name), "utf8")),
+    );
+
+const unsplitCallers = splitEngineReferences(/\bunsplitTabs\b/u);
+check(
+  "only the split adapter references the engine's unsplit method",
+  JSON.stringify(unsplitCallers) === JSON.stringify(["SplitAdapter.sys.mjs"]),
+  unsplitCallers.join(" "),
+);
+
+const splitPropertyReaders = splitEngineReferences(/\.splitview\b/u);
+check(
+  "only the split adapter reads the engine's tab split property",
+  JSON.stringify(splitPropertyReaders) === JSON.stringify(["SplitAdapter.sys.mjs"]),
+  splitPropertyReaders.join(" "),
+);
+check(
+  "the split adapter is packaged in jar.mn",
+  jar.includes("host/SplitAdapter.sys.mjs"),
+);
+
 // The split picker is the tab menu's only caller, and drag-to-tab is a real
 // setting rather than a hard-coded gesture.
 const picker = fs.readFileSync(path.join(ROOT, "ui", "app", "src", "features", "split", "components", "SplitPicker.svelte"), "utf8");
@@ -291,6 +332,16 @@ check(
   fs
     .readFileSync(path.join(ROOT, "overlay", "astra", "chrome", "shell-chrome.css"), "utf8")
     .includes("split-view-footer"),
+);
+// The reader document is presentation only: Astra's control enters and leaves
+// it, so the engine's own toolbar must not answer over the article.
+const readerPatch = fs.readFileSync(
+  path.join(ROOT, "patches", "ASTRA-0024-astra-reader-toolbar.patch"),
+  "utf8",
+);
+check(
+  "the native reader toolbar is suppressed",
+  readerPatch.includes(".toolbar-container") && /display:\s*none\s*!important/u.test(readerPatch),
 );
 
 // DOM fullscreen (a video player's own fullscreen): the content slot is only
@@ -324,14 +375,18 @@ check(
 );
 check(
   "the popup keeps the native chrome visible",
-  /:root:where\(:not\(\[data-astra-popup\]\):not\(\[chromehidden~="toolbar"\]\)\)/u.test(
+  /:root:where\(:not\(\[data-astra-popup\]\):not\(\[popup-window\]\):not\(\[chromehidden~="toolbar"\]\)\)/u.test(
     chromeCss,
   ),
 );
 check(
+  "the Firefox 160 popup marker hides the Astra root",
+  /:root\[popup-window\] #astra-root/u.test(chromeCss),
+);
+check(
   "the popup hide rule cannot outrank the native deck dock",
   chromeCss.includes(":root:where(") &&
-    !/:root:not\(\[data-astra-popup\]\):not\(\[chromehidden~="toolbar"\]\)/u.test(
+    !/:root:not\(\[data-astra-popup\]\):not\(\[popup-window\]\):not\(\[chromehidden~="toolbar"\]\)/u.test(
       chromeCss,
     ),
 );

@@ -48,7 +48,7 @@
     splitting: boolean;
     onSelect: (id: string) => void;
     /** Which row reads as the tab in front; null while a page tab is in front. */
-    activeId?: string | null;
+    activeId?: string | null | undefined;
   } = $props();
 
   let inFront = $derived(activeId === undefined ? tabs.activeId() : activeId);
@@ -109,10 +109,11 @@
     // Only open tabs reorder in place; native places anything dropped in
     // this list among them.
     reorder: () => (variant === "list" && section === "today" ? { essential: false } : null),
-    splitTarget: (id, over, x, y) =>
+    splitTarget: (id, over, rect, x, y) =>
       splitDropTarget({
         dragged: id,
         over,
+        rect,
         x,
         y,
         enabled: preferences.value("split.drag-tab") !== "false",

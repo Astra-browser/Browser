@@ -18,8 +18,8 @@
     ask: SignInAsk;
     placement?: "canvas" | "island";
     busy?: boolean;
-    onopen?: () => void;
-    oncheck?: (page: WorkHumanPageV1) => Promise<WorkHumanCheckOutcomeV1>;
+    onopen?: (() => void) | undefined;
+    oncheck?: ((page: WorkHumanPageV1) => Promise<WorkHumanCheckOutcomeV1>) | undefined;
   } = $props();
   let checking = $state(false);
   let checked = $state<{ key: string; outcome: WorkHumanCheckOutcomeV1 } | null>(null);

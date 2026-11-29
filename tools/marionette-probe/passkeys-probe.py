@@ -153,7 +153,7 @@ def check(name, cond, detail=""):
         print(f"FAIL {name} {detail}")
 
 
-profile = tempfile.mkdtemp(prefix="astra-passkey-", dir="/tmp/opencode")
+profile = tempfile.mkdtemp(prefix="astra-passkey-", dir=OUT)
 proc = subprocess.Popen(
     [FIREFOX, "-profile", profile, "-no-remote", "-remote-allow-system-access",
      "--marionette", "about:blank"],
@@ -181,6 +181,82 @@ for _ in range(60):
     except Exception:
         pass
     time.sleep(1)
+
+if astra_env.IS_WINDOWS:
+    # ASTRA-0014 and the vault crate are Linux-only (D-51). On Windows the
+    # platform authenticator is Gecko's Windows Hello service, so the refusal
+    # must name Windows Hello and no Astra vault may exist.
+    windows = m.script("""
+    return (async () => {
+      const host = Services.astraHost.Passkeys;
+      const status = host.call({ call: { kind: "status" } });
+      const webauthn = Cc["@mozilla.org/webauthn/service;1"].getService(Ci.nsIWebAuthnService);
+      return {
+        status,
+        os: Services.appinfo.OS,
+        hello: webauthn.isUVPAA === true,
+        path: Services.prefs.getStringPref("astra.passkeys.vault", ""),
+        ui_pref: Services.prefs.getBoolPref("astra.passkeys.ui", false),
+      };
+    })();
+    """)
+    body = windows.get("status", {}).get("status", {})
+    check("the platform is Windows", str(windows.get("os", "")).lower() == "winnt", json.dumps(windows))
+    check(
+        "the refusal names Windows Hello, not a generic platform code",
+        body.get("error") == "windows_hello" and body.get("reason") == "windows_hello",
+        json.dumps(body),
+    )
+    check("Windows does not create the Linux vault", body.get("exists") is False and body.get("available") is False, json.dumps(body))
+    check(
+        "no Astra vault path is published on Windows",
+        windows.get("path") == "" and windows.get("ui_pref") is False,
+        json.dumps(windows),
+    )
+    check(
+        "Windows Hello availability matches the engine's platform authenticator",
+        body.get("system_auth_available") == windows.get("hello"),
+        json.dumps(windows),
+    )
+    created = m.script(
+        "return Services.astraHost.Passkeys.call({ call: { kind: \"enable\", pin: \"%s\", "
+        "system_unlock: false } });" % PIN
+    )
+    check(
+        "creating a vault on Windows is refused with the Windows Hello code",
+        created.get("ok") is False and created.get("error") == "windows_hello",
+        json.dumps(created),
+    )
+
+    m.script("return Services.astraHost.Commands.run({id:'settings.privacy'});")
+    time.sleep(3)
+    shown = m.script("""
+      const doc = document.querySelector('.astra-app-frame')?.contentDocument;
+      const text = doc?.body?.innerText ?? '';
+      return {
+        frame: !!doc,
+        hello: text.includes('Windows Hello'),
+        generic: text.includes("aren't available on this build"),
+        vault: text.includes('Create passkey vault'),
+      };
+    """)
+    check("the Settings card renders on Windows", shown.get("frame") is True, json.dumps(shown))
+    check("the Settings card names Windows Hello", shown.get("hello") is True, json.dumps(shown))
+    check(
+        "the Settings card is not the generic unsupported line",
+        shown.get("generic") is False and shown.get("vault") is False,
+        json.dumps(shown),
+    )
+    check(
+        "no vault file is written on Windows",
+        not os.path.exists(os.path.join(profile, "astra", "passkeys", "vault.json")),
+    )
+
+    print(f"\n{passed} passed, {failed} failed")
+    print("platform: windows (Windows Hello)")
+    print("profile:", profile)
+    proc.terminate()
+    sys.exit(0 if failed == 0 else 1)
 
 # The app publishes the vault path on load; the service creates the vault.
 status = m.script("""

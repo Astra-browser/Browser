@@ -262,7 +262,7 @@ export function behaviour(options: BehaviourOptions) {
             }
             const $start = tr.doc.resolve(range.from);
             const blockRange = $start.blockRange();
-            if (!blockRange) return null;
+            if (!blockRange) return;
             tr.wrap(blockRange, [
               { type: schema.nodes.bulletList! },
               { type: schema.nodes.listItem!, attrs: { checked } },
@@ -291,7 +291,7 @@ export function behaviour(options: BehaviourOptions) {
             const url = match[1]!;
             const end = range.to;
             const start = end - url.length;
-            if (state.doc.rangeHasMark(start, end, schema.marks.link!)) return null;
+            if (state.doc.rangeHasMark(start, end, schema.marks.link!)) return;
             state.tr
               .addMark(
                 start,

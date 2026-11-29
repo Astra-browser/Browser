@@ -127,7 +127,7 @@
       ...requests.positions,
       ...agents.positions,
     },
-    sizes: own.sizes,
+    sizes: own.sizes ?? {},
     ...(viewport ? { viewport } : {}),
   }}
   home={stages.at(-1)?.lane.box}

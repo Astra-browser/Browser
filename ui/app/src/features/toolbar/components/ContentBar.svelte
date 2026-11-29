@@ -20,7 +20,7 @@
     field,
     nav = true,
   }: {
-    field?: Snippet;
+    field?: Snippet | undefined;
     /** The page's controls. Left out where the column's head already draws them. */
     nav?: boolean;
   } = $props();

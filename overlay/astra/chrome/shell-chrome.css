@@ -10,9 +10,9 @@
  * content-slot layout (tabs as <browser> elements placed by CSS). */
 /* A page's window.open popup keeps the engine's own reduced chrome and never
    mounts the product shell (the shell marks it data-astra-popup). The engine
-   also marks a popup before that script runs, so the chromehidden check holds
-   the first paint too. */
-:root:where(:not([data-astra-popup]):not([chromehidden~="toolbar"])) :where(
+   also marks a popup before that script runs (`popup-window` on Firefox 160,
+   `chromehidden` on older engines), so the first paint holds too. */
+:root:where(:not([data-astra-popup]):not([popup-window]):not([chromehidden~="toolbar"])) :where(
     #navigator-toolbox,
     #tabbrowser-tabbox,
     #sidebar-container,
@@ -26,6 +26,7 @@
 }
 
 :root[data-astra-popup] #astra-root,
+:root[popup-window] #astra-root,
 :root[chromehidden~="toolbar"] #astra-root {
   display: none !important;
 }
@@ -37,7 +38,7 @@
    on for a tiled or maximized window (the usual Hyprland shape here); only a
    fullscreen surface is square, because there is no desktop beside it. */
 @media (-moz-platform: linux) {
-  #main-window:not([data-astra-popup]):not([chromehidden~="toolbar"]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) {
+  #main-window:not([data-astra-popup]):not([popup-window]):not([chromehidden~="toolbar"]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) {
     --astra-window-radius: 14px;
     overflow: hidden;
     border-radius: var(--astra-window-radius);

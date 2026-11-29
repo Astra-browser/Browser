@@ -97,7 +97,7 @@ body = text.split("\n---\n", 1)[1]
 bad = []
 for chunk in re.split(r"(?m)^diff --git ", body)[1:]:
     lines = chunk.splitlines()
-    match = re.search(r"^b/(\S+)", lines[0])
+    match = re.search(r" b/(\S+)$", lines[0])
     if not match:
         continue
     target = match.group(1)

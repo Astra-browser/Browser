@@ -4,8 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const harness = vi.hoisted(() => {
   let commandListener: ((event: { payload: string }) => void) | undefined;
   let preferenceListener:
-    | ((event: { payload: { key: string; value: string } }) => void)
-    | undefined;
+    ((event: { payload: { key: string; value: string } }) => void) | undefined;
 
   return {
     order: [] as string[],

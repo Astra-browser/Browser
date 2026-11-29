@@ -14,6 +14,19 @@ const STYLE_ID = "astra-blocker-style";
 const MAX_SELECTORS = 4096;
 const MAX_SHEET_CHUNK = 120_000;
 const MAX_SEEN = 512;
+// A page controls the length of a class/id token as much as the number of them,
+// so a token is dropped before it can cross into the parent. Filter-list tokens
+// are short; anything past this cannot match one.
+const MAX_TOKEN_LENGTH = 256;
+// The same switches `AstraBlockerParent` applies to ordinary replies. A
+// prefetched payload skips the parent, so the layer it carries is checked again
+// here before anything touches the page.
+const COSMETIC_PREF = "astra.blocker.cosmetic";
+const SCRIPTLETS_PREF = "astra.blocker.scriptlets";
+// A link can carry an arbitrarily long URL, and every lookup re-sends it. The
+// engine keys cosmetic rules on the host, so a URL past this is not worth a
+// round trip; the parent caps its own copy as well.
+const MAX_URL_LENGTH = 8192;
 const MAX_PROCEDURAL = 256;
 const MAX_MUTATION_NODES = 2048;
 // Minimum spacing between two parent lookups for one document. A batch that
@@ -125,6 +138,7 @@ export class AstraBlockerChild extends JSWindowActorChild {
     if (this.#started || !doc) return;
     const href = doc.location?.href ?? "";
     if (!/^https?:/iu.test(href)) return;
+    if (!urlWithinLimit(href)) return;
     this.#started = true;
     this.#url = href;
 
@@ -273,10 +287,12 @@ export class AstraBlockerChild extends JSWindowActorChild {
   }
 
   #applyProcedural(doc) {
+    if (!prefAllowed(COSMETIC_PREF)) return;
     for (const action of this.#procedural) runProcedural(doc, action);
   }
 
   async #ask(classes, ids) {
+    if (!urlWithinLimit(this.#url)) return null;
     const generation = ++this.#request;
     try {
       const reply = await this.sendQuery("astra-blocker-cosmetic", {
@@ -296,6 +312,7 @@ export class AstraBlockerChild extends JSWindowActorChild {
     // The scriptlet is the time-critical layer (an ad JSON hook must exist
     // before the page's inline scripts), so it goes in before the CSS sheet.
     if (
+      prefAllowed(SCRIPTLETS_PREF) &&
       !this.#scriptInjected &&
       typeof reply.script === "string" &&
       reply.script !== ""
@@ -309,14 +326,16 @@ export class AstraBlockerChild extends JSWindowActorChild {
         this.#scriptInjected = false;
       }
     }
-    const selectors = Array.isArray(reply.selectors)
-      ? reply.selectors.slice(0, MAX_SELECTORS)
-      : [];
+    const cosmetic = prefAllowed(COSMETIC_PREF);
+    const selectors =
+      cosmetic && Array.isArray(reply.selectors)
+        ? reply.selectors.slice(0, MAX_SELECTORS)
+        : [];
     this.#lastCss = selectors
       .map((selector) => `${selector}{display:none!important;}`)
       .join("\n");
     this.#applyCss(doc);
-    if (Array.isArray(reply.procedural) && reply.procedural.length > 0) {
+    if (cosmetic && Array.isArray(reply.procedural) && reply.procedural.length > 0) {
       this.#procedural = reply.procedural.slice(0, MAX_PROCEDURAL);
     } else {
       this.#procedural = [];
@@ -418,19 +437,17 @@ export class AstraBlockerChild extends JSWindowActorChild {
  * only the new subtrees keeps the first batch cheap enough to run on the frame
  * the node appears, unlike a full document walk.
  */
-function collectMutated(records) {
+export function collectMutated(records) {
   const classes = new Set();
   const ids = new Set();
   let budget = MAX_MUTATION_NODES;
   const addElement = (element) => {
     if (!element || element.nodeType !== 1 || budget <= 0) return;
     budget -= 1;
-    if (element.id) ids.add(element.id);
+    addToken(ids, element.id);
     const className = element.getAttribute?.("class");
     if (className) {
-      for (const name of className.split(/\s+/u)) {
-        if (name) classes.add(name);
-      }
+      for (const name of className.split(/\s+/u)) addToken(classes, name);
     }
   };
   const addSubtree = (root) => {
@@ -465,13 +482,37 @@ function now(win) {
   return Date.now();
 }
 
+/** Whether this document's URL is short enough to be worth a lookup. */
+export function urlWithinLimit(url) {
+  return (
+    typeof url === "string" &&
+    url.length > 0 &&
+    url.length <= MAX_URL_LENGTH
+  );
+}
+
+/** A blocker switch, read in the realm that is about to run the layer. */
+function prefAllowed(name) {
+  try {
+    return Services.prefs.getBoolPref(name, true);
+  } catch {
+    return true;
+  }
+}
+
+/** Add one class/id token unless the page made it too long to be a list token. */
+function addToken(set, value) {
+  if (!value || value.length > MAX_TOKEN_LENGTH || set.has(value)) return;
+  set.add(value);
+}
+
 /** Classes and ids currently present, bounded. */
-function collectObserved(doc) {
+export function collectObserved(doc) {
   const classes = new Set();
   const ids = new Set();
   let count = 0;
   const remember = (set, value) => {
-    if (!value || set.has(value)) return;
+    if (!value || value.length > MAX_TOKEN_LENGTH || set.has(value)) return;
     set.add(value);
     if (set.size > MAX_SEEN) set.delete(set.values().next().value);
   };

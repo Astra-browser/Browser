@@ -46,9 +46,9 @@
     browserBody: Snippet<[boolean]>;
     dock: Snippet<[boolean]>;
     /** The page's own controls, drawn at the column's head. */
-    nav?: Snippet;
+    nav?: Snippet | undefined;
     /** The one address field, drawn at the column's head. */
-    field?: Snippet;
+    field?: Snippet | undefined;
   } = $props();
   let settings = $derived(browserPage.currentPage() === "settings");
   const SETTINGS_PANEL = 264;

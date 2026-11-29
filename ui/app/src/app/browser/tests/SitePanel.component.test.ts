@@ -5,6 +5,7 @@ import { page, userEvent } from "vitest/browser";
 import type { BlockerStatusView, SitePermissionsView } from "$shared/ipc/bindings";
 import { emitNativeEvent } from "$shared/testing/native-events";
 import { revision, tabFixture } from "$shared/testing/fixtures";
+import { blockerSiteFixture, blockerStatusFixture } from "$shared/testing/blocker";
 import { surface } from "$domain/surface";
 import { tabs } from "$domain/tabs";
 import Shell from "../Shell.svelte";
@@ -26,7 +27,7 @@ const native = vi.hoisted(() => ({
     status: "ok" as const,
     data: { today: 42, last7Days: 0, days: [] },
   })),
-  status: null as unknown as BlockerStatusView,
+  status: null as BlockerStatusView | null,
   extensions: false,
 }));
 vi.mock("$domain/permissions", async (original) => ({
@@ -39,7 +40,7 @@ vi.mock("$domain/webext", async (original) => {
 });
 vi.mock("$domain/blocker", async (original) => ({
   ...(await original<typeof import("$domain/blocker")>()),
-  blocker: { status: () => native.status, refresh: native.refresh },
+  blocker: { status: () => native.status!, refresh: native.refresh },
   blockerSites: { setProtected: native.setProtected },
 }));
 vi.mock("$shared/ipc/bindings", async () => {
@@ -61,21 +62,11 @@ beforeEach(async () => {
   // all navigation and the panel would be a column of clipped rows.
   await page.viewport(1100, 800);
   native.extensions = false;
-  native.status = {
-    protection: "active",
-    applied_enabled: true,
-    desired_enabled: true,
-    can_enable: true,
-    preference: "authoritative",
-    site: {
+  native.status = blockerStatusFixture({
+    site: blockerSiteFixture({
       context: { profile: "p", tab: "tab-1", site: "meet.example", revision: "1" },
-      paused: false,
-      private_session: false,
-      ready: true,
-      busy: false,
-      hides: [],
-    },
-  } as unknown as BlockerStatusView;
+    }),
+  });
   native.list.mockResolvedValue({
     private: false,
     complete: true,

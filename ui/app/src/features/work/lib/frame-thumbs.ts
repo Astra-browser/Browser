@@ -30,8 +30,22 @@ let held = 0;
  */
 const SOFT: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 
+/** The part of a canvas drawing a thumbnail needs, so a test can pass a stub. */
+export type ThumbCanvas = {
+  width: number;
+  height: number;
+  readonly isConnected: boolean;
+  getContext(
+    contextId: "2d",
+    options?: CanvasRenderingContext2DSettings,
+  ): {
+    imageSmoothingQuality: ImageSmoothingQuality;
+    drawImage(image: CanvasImageSource, dx: number, dy: number, dw?: number, dh?: number): void;
+  } | null;
+};
+
 /** Lets go of a canvas's pixels now rather than whenever the collector gets to it. */
-function drop(canvas: HTMLCanvasElement) {
+function drop(canvas: ThumbCanvas) {
   canvas.width = 0;
   canvas.height = 0;
 }
@@ -158,7 +172,7 @@ type Thumb = { url: string; width: number; onmissing?: () => void };
  * picture changes; one that won't load says so. The canvas lets its pixels
  * go as it leaves the page.
  */
-export function thumbnail(canvas: HTMLCanvasElement, frame: Thumb) {
+export function thumbnail(canvas: ThumbCanvas, frame: Thumb) {
   let current = frame.url;
   let width = frame.width;
   let missing = frame.onmissing;

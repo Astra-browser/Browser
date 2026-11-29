@@ -3,7 +3,6 @@ import { afterEach, test, vi } from "vitest";
 import { render } from "vitest-browser-svelte";
 import { page, userEvent } from "vitest/browser";
 import type {
-  AccountV1,
   WorkModelProvider,
   WorkModelReasoning,
   WorkModelRole,
@@ -14,7 +13,7 @@ import { PROFILE, models } from "$shared/testing/work-models";
 import ModelPickerStage from "./ModelPickerStage.svelte";
 
 const native = vi.hoisted(() => ({
-  view: null as unknown as WorkModelsV1,
+  view: null as WorkModelsV1 | null,
   ready: true,
   hosted: false,
   settings: {} as Record<string, string>,
@@ -24,7 +23,7 @@ vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   const { accountFixture } = await import("$shared/testing/account");
   return mockBindings({
-    workModels: vi.fn(async () => native.view),
+    workModels: vi.fn(async () => native.view!),
     workModelsReady: vi.fn(async (profile: string) => ({
       version: 1,
       profile,
@@ -33,7 +32,7 @@ vi.mock("$shared/ipc/bindings", async () => {
       fault: null,
     })),
     workSetModelEffort: vi.fn(async (_profile: string, effort: WorkModelReasoning | null) => {
-      native.view = { ...native.view, effort };
+      native.view = { ...native.view!, effort };
       return native.view;
     }),
     workMoreModels: vi.fn(async (_profile: string, provider: WorkModelProvider) => ({
@@ -49,7 +48,7 @@ vi.mock("$shared/ipc/bindings", async () => {
     accountGet: vi.fn(async () => ({
       account: native.hosted
         ? accountFixture({ available: true, hosted_models: true, signed_in: false })
-        : (null as unknown as AccountV1),
+        : accountFixture({ hosted_models: false, signed_in: false }),
       fault: null,
       retry_after: null,
     })),

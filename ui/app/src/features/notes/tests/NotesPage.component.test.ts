@@ -76,10 +76,10 @@ test("the page lists notes by recency and edits one in a reading column", async 
   await expect.element(text).toBeVisible();
   await expect.element(text.getByText("Travel light, stay longer.")).toBeVisible();
   // Labelled code is coloured by the engine, with no elements added for it.
-  const highlights = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
-  await expect.poll(() => highlights.get("note-code-string")?.size ?? 0).toBe(2);
-  expect(highlights.get("note-code-keyword")?.size).toBe(1);
-  expect(highlights.get("note-code-comment")?.size).toBe(1);
+  const highlights = CSS.highlights;
+  await expect.poll(() => highlights?.get("note-code-string")?.size ?? 0).toBe(2);
+  expect(highlights?.get("note-code-keyword")?.size).toBe(1);
+  expect(highlights?.get("note-code-comment")?.size).toBe(1);
   expect(text.element().querySelector("pre code")!.children).toHaveLength(0);
   await new Promise((resolve) => setTimeout(resolve, 450));
   await shot("page-note-dark");

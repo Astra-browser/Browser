@@ -5,11 +5,11 @@
 // Host API SplitView module (native engine split views).
 //
 // The engine is the source of truth. This module never paints panes and never
-// keeps its own tab list: it calls `gBrowser.addTabSplitView` (and the
-// `TabSplitView` methods) on the real tabs the content stage already owns, and
-// projects the resulting membership as `ItemsState.split_group`. Geometry and
-// divider ratios remain native; only a named arrangement is persisted so it
-// can be re-applied after a restart.
+// keeps its own tab list: it asks `SplitAdapter.sys.mjs` — the one adapter over
+// the engine's split-view API — for the real tabs the content stage already
+// owns, and projects the resulting membership as `ItemsState.split_group`.
+// Geometry and divider ratios remain native; only a named arrangement is
+// persisted so it can be re-applied after a restart.
 //
 // Window binding: `Content.mountNative` owns the Astra-tab-id <-> native-tab
 // map and calls `__bindSplitWindow` once per window. Unbinding removes every
@@ -20,6 +20,20 @@
 
 import { HOST_API_VERSION, err, ok } from "./Envelope.sys.mjs";
 import { emit } from "./Events.sys.mjs";
+import {
+  SPLIT_EVENTS,
+  clearPanelWidth,
+  createSplitView,
+  panelList,
+  setPanelParked,
+  setPanelWidth,
+  splitViewOf,
+  splitViewsOf,
+  splitterOf,
+  storedPanelWidth,
+  tabList,
+  unsplitView,
+} from "./SplitAdapter.sys.mjs";
 import {
   __activeSpaceId,
   __setSplitGroup,
@@ -243,7 +257,7 @@ function selectedTab(binding) {
 
 /** The selected tab's split panels in tab order (the engine's flex order). */
 function activePanels(binding) {
-  return selectedTab(binding)?.splitview?.panels ?? [];
+  return panelList(splitViewOf(selectedTab(binding)));
 }
 
 /** The stage width panes share, or 0 while the stage has no geometry. */
@@ -254,7 +268,7 @@ function stageWidth(binding) {
 
 /** The shares for one split view, seeded from the panels' current widths. */
 function ratiosOf(splitview) {
-  const panels = splitview?.panels ?? [];
+  const panels = panelList(splitview);
   if (panels.length < 2) return null;
   let ratios = _paneRatios.get(splitview) ?? null;
   if (Array.isArray(ratios) && ratios.length !== panels.length) ratios = null;
@@ -266,11 +280,15 @@ function ratiosOf(splitview) {
         return 0;
       }
     });
+    // A pane that has just joined the deck has no real geometry yet: the deck
+    // reports it at, below or past the minimum for one frame, so its neighbour
+    // takes the rest. Seeding from that frame pins the pane to the minimum for
+    // the life of the split. Only a laid-out deck has shares worth adopting.
+    const measured = widths.every((width) => width > MIN_PANE_PX);
     const sum = widths.reduce((total, width) => total + width, 0);
-    ratios =
-      sum > 0
-        ? widths.map((width) => width / sum)
-        : panels.map(() => 1 / panels.length);
+    ratios = measured
+      ? widths.map((width) => width / sum)
+      : panels.map(() => 1 / panels.length);
     _paneRatios.set(splitview, ratios);
   }
   return ratios;
@@ -298,24 +316,25 @@ export function paneWidths(total, shares, min = MIN_PANE_PX) {
   return widths;
 }
 
-function setPanelWidth(panel, width) {
-  try {
-    panel.style.flex = "0 0 auto";
-    panel.style.width = `${Math.round(width)}px`;
-    panel.setAttribute("width", String(Math.round(width)));
-  } catch {
-    // Detached.
-  }
-}
-
-function clearPanelWidth(panel) {
-  try {
-    panel.removeAttribute("width");
-    panel.style.removeProperty("width");
-    panel.style.removeProperty("flex");
-  } catch {
-    // Detached.
-  }
+/** Apply remembered shares to one split at the current stage width.
+ *
+ * Takes the split explicitly so a split that is not the front tab's can still
+ * be laid out at its shares: leaving a pane rebuilds the remaining panes while
+ * the detached tab is in front, and those panes must keep real widths.
+ * Returns whether widths were written. */
+function applySplitWidths(binding, splitview) {
+  const panels = panelList(splitview);
+  if (!splitview || panels.length < 2) return false;
+  const total = stageWidth(binding);
+  if (total <= 0) return false;
+  const ratios = ratiosOf(splitview);
+  if (!ratios) return false;
+  const widths = paneWidths(total, ratios);
+  if (!widths) return false;
+  for (let index = 0; index < panels.length - 1; index += 1)
+    setPanelWidth(panels[index], widths[index]);
+  clearPanelWidth(panels[panels.length - 1]);
+  return true;
 }
 
 /** Apply the remembered shares to the current stage width.
@@ -330,25 +349,72 @@ function applyPaneWidths(binding) {
   // into shares yet. Re-applying the old shares now would snap the panes back
   // to their pre-drag split; the pending capture applies the new shares.
   if (binding.capturing) return;
-  const splitview = selectedTab(binding)?.splitview ?? null;
-  const panels = splitview?.panels ?? [];
+  const splitview = splitViewOf(selectedTab(binding));
+  const panels = panelList(splitview);
   if (!splitview || panels.length < 2) return;
   const total = stageWidth(binding);
   if (total <= 0) {
     positionResizers(binding);
     return;
   }
-  const ratios = ratiosOf(splitview);
-  if (!ratios) return;
-  const widths = paneWidths(total, ratios);
-  if (!widths) return;
-  for (let index = 0; index < panels.length - 1; index += 1)
-    setPanelWidth(panels[index], widths[index]);
-  clearPanelWidth(panels[panels.length - 1]);
+  if (!applySplitWidths(binding, splitview)) return;
   // Reading the panel rects in the same turn as the width change can still
   // see the previous flex layout. Place the handles on the next frame so a
   // sidebar change never leaves them on the old boundary.
   scheduleResizerPosition(binding);
+}
+
+/** The marker for a split laid out behind the front tab. */
+const PARKED_ATTR = "astra-parked-split";
+/** Splits this window parked behind the front tab. */
+const _parked = new WeakSet();
+
+/** Lay a split out at its shares but keep it out of paint and hit testing.
+ *
+ * The engine leaves a rebuilt split's panels in the deck's flex layout while
+ * the detached tab is in front. Left as they are, those panels paint over the
+ * front tab and take its pointer. Hiding them keeps their geometry (so a
+ * return to the split never reflows the pages) without letting them answer. */
+function parkSplit(splitview) {
+  if (!splitview) return;
+  _parked.add(splitview);
+  for (const panel of panelList(splitview)) {
+    try {
+      panel.setAttribute(PARKED_ATTR, "true");
+      setPanelParked(panel, true);
+    } catch {
+      // A panel that already left the deck.
+    }
+  }
+}
+
+/** Put a split that is the front tab's back into paint and hit testing. */
+function unparkSplit(splitview) {
+  if (!splitview) return;
+  _parked.delete(splitview);
+  for (const panel of panelList(splitview)) {
+    try {
+      if (!panel.hasAttribute(PARKED_ATTR)) continue;
+      panel.removeAttribute(PARKED_ATTR);
+      setPanelParked(panel, false);
+    } catch {
+      // A panel that already left the deck.
+    }
+  }
+}
+
+/** Re-apply the shares of every parked split, after the stage changed width.
+ *
+ * The engine clears a departing split's pane widths when its wrapper is torn
+ * down, which lands one microtask after the rebuilt pair was given its own.
+ * Re-applying here (and on a stage resize) keeps the parked panes at their
+ * shares without putting them back into paint. */
+function applyParkedWidths(binding) {
+  for (const splitview of splitViewsIn(binding)) {
+    if (!_parked.has(splitview)) continue;
+    if (splitview === splitViewOf(selectedTab(binding))) continue;
+    applySplitWidths(binding, splitview);
+  }
 }
 
 function scheduleResizerPosition(binding) {
@@ -421,17 +487,15 @@ function rememberPaneRatios(binding) {
   // A pair just wrote its exact shares; a late rect read must not replace
   // them with the animation's still-old geometry.
   if (Date.now() < (binding.captureHoldUntil ?? 0)) return;
-  const splitview = selectedTab(binding)?.splitview ?? null;
-  const panels = splitview?.panels ?? [];
+  const splitview = splitViewOf(selectedTab(binding));
+  const panels = panelList(splitview);
   if (!splitview || panels.length < 2) return;
   const widths = panels.map((panel) => {
     // The engine animates a pane's width over 50ms, so a rect read one frame
-    // after a drag can still be the old size. The inline width is the size the
+    // after a drag can still be the old size. The stored width is the size the
     // drag asked for; use it, and measure only the flexible last pane.
-    const inline = Number.parseFloat(panel.style?.width ?? "");
-    if (Number.isFinite(inline) && inline > 0) return inline;
-    const attr = Number(panel.getAttribute?.("width"));
-    if (Number.isFinite(attr) && attr > 0) return attr;
+    const stored = storedPanelWidth(panel);
+    if (stored !== null) return stored;
     try {
       return panel.getBoundingClientRect().width;
     } catch {
@@ -451,7 +515,7 @@ function syncResizers(binding, splitview) {
   const tabbox = binding?.gb?.tabbox ?? binding?.gb?.tabpanels?.parentElement;
   const doc = binding?.win?.document;
   if (!tabbox || !doc) return;
-  const panels = splitview?.panels ?? [];
+  const panels = panelList(splitview);
   const wanted = panels.length >= 2 ? panels.length - 1 : 0;
   const resizers = binding.resizers ?? [];
   while (resizers.length > wanted) {
@@ -587,8 +651,8 @@ function bindResizer(binding, entry) {
   resizer.addEventListener("keydown", nudge);
   resizer.addEventListener("dblclick", () => {
     if (!settingBool("astra.settings.split.double-click-reset", true)) return;
-    const splitview = selectedTab(binding)?.splitview ?? null;
-    const all = splitview?.panels ?? [];
+    const splitview = splitViewOf(selectedTab(binding));
+    const all = panelList(splitview);
     if (splitview && all.length >= 2) {
       _paneRatios.set(
         splitview,
@@ -603,8 +667,8 @@ function bindResizer(binding, entry) {
 /** Resize one adjacent pair, keeping the rest of the split untouched. */
 function rememberPairRatios(binding, left, right, leftWidth, rightWidth) {
   if (!binding) return;
-  const splitview = selectedTab(binding)?.splitview ?? null;
-  const panels = splitview?.panels ?? [];
+  const splitview = splitViewOf(selectedTab(binding));
+  const panels = panelList(splitview);
   const at = panels.indexOf(left);
   if (at < 0 || panels[at + 1] !== right) return;
   const widths = panels.map((panel) => {
@@ -691,15 +755,19 @@ function scheduleReflow(binding) {
 function refresh(binding) {
   try {
     const tab = selectedTab(binding);
-    const splitview = tab?.splitview ?? null;
+    const splitview = splitViewOf(tab);
+    // A split that becomes the front tab's is painted again; one that just
+    // stopped being it is left with the geometry it had.
+    if (splitview) unparkSplit(splitview);
+    applyParkedWidths(binding);
     syncResizers(binding, splitview);
     scheduleReflow(binding);
     const members = splitview
-      ? splitview.tabs.map((t) => idOf(binding, t)).filter(Boolean)
+      ? tabList(splitview).map((t) => idOf(binding, t)).filter(Boolean)
       : [];
     const allGroups = splitViewsIn(binding)
       .map((sv) => ({
-        members: sv.tabs.map((t) => idOf(binding, t)).filter(Boolean),
+        members: tabList(sv).map((t) => idOf(binding, t)).filter(Boolean),
       }))
       .filter((group) => group.members.length > 1);
     // A parked split (one that does not own the selected tab) still has to
@@ -758,11 +826,7 @@ export function __bindSplitWindow({ window_id, win, tabOf, idOf: idMap }) {
   const container = binding.gb?.tabContainer;
   const onChange = () => scheduleRefresh(binding);
   const events = [
-    "TabSplitViewActivate",
-    "TabSplitViewDeactivate",
-    "SplitViewCreated",
-    "SplitViewRemoved",
-    "SplitViewTabChange",
+    ...SPLIT_EVENTS,
     "TabSelect",
     "TabOpen",
     "TabClose",
@@ -777,6 +841,7 @@ export function __bindSplitWindow({ window_id, win, tabOf, idOf: idMap }) {
   const onResize = () => {
     if (binding.dragging) positionResizers(binding);
     else applyPaneWidths(binding);
+    applyParkedWidths(binding);
     scheduleReflow(binding);
   };
   try {
@@ -805,7 +870,7 @@ export function __bindSplitWindow({ window_id, win, tabOf, idOf: idMap }) {
     // A window without ResizeObserver keeps the window-resize path.
   }
   try {
-    const splitter = binding.gb?.tabpanels?.splitViewSplitter;
+    const splitter = splitterOf(binding.gb);
     if (splitter) {
       const onDouble = () => {
         if (settingBool("astra.settings.split.double-click-reset", true)) {
@@ -985,11 +1050,7 @@ function addNativeTab(
 }
 
 function splitViewsIn(binding) {
-  const out = [];
-  for (const tab of binding.gb?.tabs ?? []) {
-    if (tab.splitview && !out.includes(tab.splitview)) out.push(tab.splitview);
-  }
-  return out;
+  return splitViewsOf(binding.gb);
 }
 
 /** A tab that is already fetching its page: asking again would double-load. */
@@ -1092,30 +1153,22 @@ function isBlankTab(tab) {
 function expandSplit(binding, existing, outsider) {
   const gb = binding.gb;
   if (!gb || !existing || !outsider) return null;
-  const previous = [...existing.tabs];
+  const previous = [...tabList(existing)];
   if (previous.includes(outsider)) return existing;
   if (previous.length + 1 > configuredPanes()) return null;
   const members = [...previous, outsider];
   const before = ratiosOf(existing);
+  unparkSplit(existing);
   try {
-    existing.unsplitTabs("astra_add");
+    unsplitView(existing, "astra_add");
   } catch {
     return null;
   }
-  let rebuilt = null;
-  try {
-    rebuilt = gb.addTabSplitView(members, { trigger: null });
-  } catch {
-    rebuilt = null;
-  }
+  const rebuilt = createSplitView(gb, members);
   if (!rebuilt) {
     // The split was taken apart before the rebuild; put the original panes
     // back together rather than leaving them scattered.
-    try {
-      gb.addTabSplitView(previous, { trigger: null });
-    } catch {
-      // The engine is already gone with the window.
-    }
+    createSplitView(gb, previous);
     return null;
   }
   if (before && before.length === previous.length) {
@@ -1135,9 +1188,9 @@ function addToSplit(binding, tabs) {
   // A tab that already has a page is only moved into the split. A tab that
   // was blank is warmed after the split exists (see `warmPanes`), never before
   // it: reading a reparented browser's URI is not a reliable "needs a load".
-  const existing = tabs[0]?.splitview ?? null;
+  const existing = splitViewOf(tabs[0]);
   if (existing) {
-    const current = existing.tabs;
+    const current = tabList(existing);
     const added = tabs.slice(1).filter((tab) => !current.includes(tab));
     if (added.length === 0) return existing;
     if (current.length + added.length > configuredPanes()) return null;
@@ -1148,12 +1201,8 @@ function addToSplit(binding, tabs) {
     }
     return splitview;
   }
-  if (tabs.some((tab) => tab.splitview)) return null;
-  try {
-    return gb.addTabSplitView(tabs, { trigger: null });
-  } catch {
-    return null;
-  }
+  if (tabs.some((tab) => splitViewOf(tab))) return null;
+  return createSplitView(gb, tabs);
 }
 
 function sameSpace(binding, a, b) {
@@ -1169,7 +1218,7 @@ function sameSpace(binding, a, b) {
 async function warmPanes(binding, splitview, sourceId, blankIds = []) {
   if (!splitview || blankIds.length === 0) return;
   const wanted = new Set(blankIds);
-  for (const paneTab of splitview.tabs) {
+  for (const paneTab of tabList(splitview)) {
     const id = idOf(binding, paneTab);
     if (!id || id === sourceId || !wanted.has(id)) continue;
     let uri = "";
@@ -1214,9 +1263,9 @@ function applyRatio(binding, value) {
   if (ratio === null) return null;
   if (!settingBool("astra.settings.split.remember-width", true)) return ratio;
   binding.ratio = ratio;
-  const splitview = selectedTab(binding)?.splitview ?? null;
-  if (!splitview || splitview.tabs.length < 2) return ratio;
-  const panels = splitview.panels;
+  const splitview = splitViewOf(selectedTab(binding));
+  if (!splitview || tabList(splitview).length < 2) return ratio;
+  const panels = panelList(splitview);
   if (!panels[0]) return ratio;
   // The first divider's share; a third pane splits the remainder evenly.
   const rest = (1 - ratio) / (panels.length - 1);
@@ -1228,7 +1277,7 @@ function applyRatio(binding, value) {
 function resetRatio(binding) {
   binding.ratio = 0.5;
   for (const splitview of splitViewsIn(binding)) {
-    const panels = splitview.panels ?? [];
+    const panels = panelList(splitview);
     if (panels.length >= 2)
       _paneRatios.set(
         splitview,
@@ -1312,8 +1361,8 @@ export const SplitView = {
     // A tab that is already in a split is never added twice: joining that
     // split means selecting the existing view, and two different splits are
     // not merged behind the person's back.
-    const sourceSplit = sourceTab.splitview ?? null;
-    const otherSplit = otherTab.splitview ?? null;
+    const sourceSplit = splitViewOf(sourceTab);
+    const otherSplit = splitViewOf(otherTab);
     if (sourceSplit && otherSplit) {
       if (sourceSplit !== otherSplit) {
         return err(
@@ -1325,10 +1374,10 @@ export const SplitView = {
       focusTab(binding, sourceTab);
       return ok(request_id, {
         split: true,
-        members: sourceSplit.tabs
+        members: tabList(sourceSplit)
           .map((tab) => idOf(binding, tab))
           .filter(Boolean),
-        panes: sourceSplit.tabs.length,
+        panes: tabList(sourceSplit).length,
         already: true,
       });
     }
@@ -1344,10 +1393,10 @@ export const SplitView = {
     if (sourceSplit || otherSplit) {
       const existing = sourceSplit ?? otherSplit;
       const outsider = sourceSplit ? otherTab : sourceTab;
-      if (existing.tabs.includes(outsider)) {
+      if (tabList(existing).includes(outsider)) {
         splitview = existing;
         joinedExisting = true;
-      } else if (existing.tabs.length + 1 <= configuredPanes()) {
+      } else if (tabList(existing).length + 1 <= configuredPanes()) {
         const expanded = expandSplit(binding, existing, outsider);
         if (!expanded) {
           return err(
@@ -1384,8 +1433,8 @@ export const SplitView = {
     scheduleRefresh(binding);
     return ok(request_id, {
       split: true,
-      members: splitview.tabs.map((tab) => idOf(binding, tab)).filter(Boolean),
-      panes: splitview.tabs.length,
+      members: tabList(splitview).map((tab) => idOf(binding, tab)).filter(Boolean),
+      panes: tabList(splitview).length,
     });
   },
 
@@ -1438,9 +1487,10 @@ export const SplitView = {
     // Refuse before creating a tab: a rejected fourth pane must not steal the
     // front tab or add an orphan tab to the strip.
     const prospectiveSource = nativeTab(binding, pane) ?? selectedTab(binding);
+    const prospectiveSplit = splitViewOf(prospectiveSource);
     if (
-      prospectiveSource?.splitview &&
-      prospectiveSource.splitview.tabs.length >= configuredPanes()
+      prospectiveSplit &&
+      tabList(prospectiveSplit).length >= configuredPanes()
     ) {
       return err(
         request_id,
@@ -1474,7 +1524,7 @@ export const SplitView = {
       });
     }
     const ordered = placement === "left" ? [made, source] : [source, made];
-    const sourceWasSplit = !!source.splitview;
+    const sourceWasSplit = splitViewOf(source) !== null;
     const splitview = addToSplit(binding, ordered);
     if (!splitview) {
       // The tab still opened; report that honestly rather than pretending a
@@ -1495,7 +1545,7 @@ export const SplitView = {
       opened: true,
       split: true,
       astra_tab_id: idOf(binding, made),
-      members: splitview.tabs.map((tab) => idOf(binding, tab)).filter(Boolean),
+      members: tabList(splitview).map((tab) => idOf(binding, tab)).filter(Boolean),
     });
   },
 
@@ -1512,8 +1562,8 @@ export const SplitView = {
       return err(request_id, "no_window", "no chrome window is bound");
     const paneTab = nativeTab(binding, pane) ?? selectedTab(binding);
     if (!paneTab) return err(request_id, "no_such_tab", "the pane is gone");
-    const splitview = paneTab.splitview ?? null;
-    if (!splitview || splitview.tabs.length < 2) {
+    const splitview = splitViewOf(paneTab);
+    if (!splitview || tabList(splitview).length < 2) {
       return err(request_id, "not_split", "the pane is not in a split view");
     }
     let replacement = nativeTab(binding, other);
@@ -1535,15 +1585,16 @@ export const SplitView = {
         "a split view never spans spaces",
       );
     }
-    const members = splitview.tabs.map((member) =>
+    const members = tabList(splitview).map((member) =>
       member === paneTab ? replacement : member,
     );
     if (new Set(members).size !== members.length) {
       return err(request_id, "already_member", "that tab is already a pane");
     }
     const shares = ratiosOf(splitview);
+    unparkSplit(splitview);
     try {
-      splitview.unsplitTabs("astra_replace");
+      unsplitView(splitview, "astra_replace");
     } catch {
       // The wrapper may already be gone.
     }
@@ -1575,10 +1626,10 @@ export const SplitView = {
     if (!binding)
       return err(request_id, "no_window", "no chrome window is bound");
     const tab = nativeTab(binding, id);
-    const splitview = tab?.splitview ?? null;
+    const splitview = splitViewOf(tab);
     if (!tab || !splitview)
       return err(request_id, "not_split", "that tab is not in a split view");
-    const remaining = splitview.tabs.filter((member) => member !== tab);
+    const remaining = tabList(splitview).filter((member) => member !== tab);
     // Read the shares before the split is taken apart. Rebuilding the
     // remaining panes must not resize them; a pane that stays where it was is
     // the difference between leaving a split and the whole layout jumping.
@@ -1586,14 +1637,15 @@ export const SplitView = {
     const keptShares = before
       ? sharesForRemaining(
           before,
-          remaining.map((member) => splitview.tabs.indexOf(member)),
+          remaining.map((member) => tabList(splitview).indexOf(member)),
         )
       : null;
     // The leaving tab becomes the ordinary tab in front, so "remove from
     // split" ends on the page the person took out, not on a sibling.
+    unparkSplit(splitview);
     focusTab(binding, tab);
     try {
-      splitview.unsplitTabs("astra_leave");
+      unsplitView(splitview, "astra_leave");
     } catch {
       return err(request_id, "split_refused", "the engine refused to unsplit");
     }
@@ -1606,10 +1658,12 @@ export const SplitView = {
           "the remaining panes could not stay split",
         );
       }
-      if (keptShares) {
-        _paneRatios.set(rebuilt, keptShares);
-        applyPaneWidths(binding);
-      }
+      if (keptShares) _paneRatios.set(rebuilt, keptShares);
+      // The rebuilt pair is laid out while the detached tab is in front, so
+      // it keeps the shares it had and re-entering it never reflows its
+      // pages; it is hidden until one of its panes is the front tab.
+      applySplitWidths(binding, rebuilt);
+      parkSplit(rebuilt);
     }
     scheduleRefresh(binding);
     return ok(request_id, {
@@ -1624,10 +1678,11 @@ export const SplitView = {
     if (!binding)
       return err(request_id, "no_window", "no chrome window is bound");
     const anchor = id ? nativeTab(binding, id) : selectedTab(binding);
-    const splitview = anchor?.splitview ?? null;
+    const splitview = splitViewOf(anchor);
     if (!splitview) return ok(request_id, { unsplit: false, members: [] });
-    const members = splitview.tabs.map((tab) => idOf(binding, tab));
-    splitview.unsplitTabs("astra_unsplit");
+    const members = tabList(splitview).map((tab) => idOf(binding, tab));
+    unparkSplit(splitview);
+    unsplitView(splitview, "astra_unsplit");
     resetRatio(binding);
     scheduleRefresh(binding);
     return ok(request_id, { unsplit: true, members });
@@ -1746,10 +1801,10 @@ export const SplitView = {
       .filter((member) => isBlankTab(member))
       .map((member) => idOf(binding, member))
       .filter(Boolean);
-    const existing = source.splitview ?? tab.splitview ?? null;
+    const existing = splitViewOf(source) ?? splitViewOf(tab);
     let splitview = null;
     if (existing) {
-      const already = existing.tabs;
+      const already = tabList(existing);
       const adding = already.includes(source) ? tab : source;
       if (already.includes(adding)) {
         return ok(request_id, { accepted: false, reason: "already_member" });
@@ -1770,7 +1825,7 @@ export const SplitView = {
     return ok(request_id, {
       accepted: true,
       placement,
-      members: splitview.tabs.map((member) => idOf(binding, member)),
+      members: tabList(splitview).map((member) => idOf(binding, member)),
     });
   },
 
@@ -1786,18 +1841,18 @@ export const SplitView = {
         "a private window keeps no arrangement",
       );
     }
-    const splitview = selectedTab(binding)?.splitview ?? null;
-    if (!splitview || splitview.tabs.length < 2) {
+    const splitview = splitViewOf(selectedTab(binding));
+    if (!splitview || tabList(splitview).length < 2) {
       return err(request_id, "not_split", "there is no split view to save");
     }
-    const panes = paneSnapshot(binding, splitview.tabs);
+    const panes = paneSnapshot(binding, tabList(splitview));
     if (panes.some((pane) => !pane.url || !/^https?:/u.test(pane.url))) {
       return err(request_id, "empty_pane", "a pane has no web address yet");
     }
     // Read the divider that is actually on screen; a native drag is not
     // routed through this module, so a stored `binding.ratio` can be stale.
     try {
-      const panels = splitview.panels;
+      const panels = panelList(splitview);
       const total = panels.reduce(
         (sum, panel) => sum + panel.getBoundingClientRect().width,
         0,
@@ -1933,9 +1988,9 @@ export const SplitView = {
     for (const splitview of splitViewsIn(binding)) {
       // Only a split that owns one of the panes we are about to place is
       // replaced; an unrelated split elsewhere keeps its arrangement.
-      if (!splitview.tabs.some((tab) => chosen.includes(tab))) continue;
+      if (!tabList(splitview).some((tab) => chosen.includes(tab))) continue;
       try {
-        splitview.unsplitTabs("astra_restore");
+        unsplitView(splitview, "astra_restore");
       } catch {
         // Already gone.
       }
@@ -1953,7 +2008,7 @@ export const SplitView = {
     scheduleRefresh(binding);
     return ok(request_id, {
       restored: true,
-      members: splitview.tabs.map((tab) => idOf(binding, tab)).filter(Boolean),
+      members: tabList(splitview).map((tab) => idOf(binding, tab)).filter(Boolean),
     });
   },
 
@@ -1962,14 +2017,14 @@ export const SplitView = {
     const binding = bindingFor(window_id);
     if (!binding)
       return err(request_id, "no_window", "no chrome window is bound");
-    const splitview = selectedTab(binding)?.splitview ?? null;
+    const splitview = splitViewOf(selectedTab(binding));
     const members = splitview
-      ? splitview.tabs.map((tab) => idOf(binding, tab)).filter(Boolean)
+      ? tabList(splitview).map((tab) => idOf(binding, tab)).filter(Boolean)
       : [];
     return ok(request_id, {
       members,
       ratio: binding.ratio,
-      panes: splitview ? splitview.tabs.length : 0,
+      panes: splitview ? tabList(splitview).length : 0,
       private: isPrivateWindow(binding.win),
     });
   },

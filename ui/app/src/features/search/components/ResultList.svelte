@@ -27,7 +27,7 @@
     /** `background` is set for a Command/Ctrl-click, as on a link. */
     onrun: (row: SurfaceRow, background: boolean) => void;
     variant?: "compact" | "launcher";
-    ref?: HTMLElement;
+    ref?: HTMLElement | undefined;
   } = $props();
 
   const sectionLabels: Record<ResultSection, () => string> = {

@@ -5,7 +5,7 @@ Upstream-Files: mozglue/misc/PreXULSkeletonUI.cpp
 Intent: Astra's first frame is its own dark ground; the Windows pre-XUL skeleton's Firefox toolbar/tab silhouettes are a false frame and its light theme flashes white before XUL. Flatten the skeleton to the product background while keeping the early window.
 Risk: low (Windows-only pre-XUL paint, no Linux/macOS code path)
 Test: forge lint, forge import --check; startup capture shows a solid Astra ground with no Firefox toolbar silhouette or white frame
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: none anticipated; replace with an Astra-owned native splash if one is built
 ---
 diff --git a/mozglue/misc/PreXULSkeletonUI.cpp b/mozglue/misc/PreXULSkeletonUI.cpp

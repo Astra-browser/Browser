@@ -176,6 +176,9 @@
             <span class="limits" title={securityNotice}>{m.webext_security_mark()}</span>{/if}</span
         >
       {/if}
+      {#if extension.sidebar_only === true && extension.enabled}
+        <span class="status" data-extension-refusal="sidebar">{m.webext_sidebar_only()}</span>
+      {/if}
     </span>
     {#if extension.site_scoped && extension.enabled}
       <span class="access">{access}</span>

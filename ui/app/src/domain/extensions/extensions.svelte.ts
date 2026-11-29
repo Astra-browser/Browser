@@ -8,6 +8,7 @@ import type {
 import { SvelteSet } from "svelte/reactivity";
 import { commands } from "$shared/ipc/bindings";
 import { events } from "$shared/ipc/native-events";
+import { isPageTabId } from "$domain/surface";
 import {
   ExtensionActionShortcutProjectionModel,
   ExtensionProjectionModel,
@@ -24,7 +25,7 @@ const shortcutModel = new ExtensionActionShortcutProjectionModel();
 let state = $state.raw<ExtensionActionsView>(model.actions);
 let shortcutState = $state.raw<ExtensionActionShortcutView | null>(shortcutModel.view);
 type VisibleFailure = Omit<ExtensionActionFailedView, "projection_revision"> & {
-  projectionRevision?: string;
+  projectionRevision?: string | undefined;
 };
 let failure = $state.raw<VisibleFailure | null>(null);
 const invoking = new SvelteSet<string>();
@@ -52,12 +53,23 @@ export const consumeActionShortcut = (revision: string) => {
 };
 
 export function activeActions(profileId: string | null, tabId: string | null) {
-  return profileId !== null &&
-    tabId !== null &&
-    state.profile_id === profileId &&
-    state.tab_id === tabId
-    ? state.actions
-    : [];
+  return pickActions(state, profileId, tabId, tabId !== null && isPageTabId(tabId));
+}
+
+/**
+ * The actions a click would invoke in this window. An Astra page (settings,
+ * extensions) is drawn over the native tab the engine still has selected, so
+ * that tab's actions are the live ones while the page is in front.
+ */
+export function pickActions(
+  view: ExtensionActionsView,
+  profileId: string | null,
+  tabId: string | null,
+  pageTab: boolean,
+) {
+  if (profileId === null || tabId === null || view.profile_id !== profileId) return [];
+  if (view.tab_id === tabId) return view.actions;
+  return pageTab ? view.actions : [];
 }
 
 function clearVisibleFailure() {

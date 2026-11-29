@@ -4,8 +4,7 @@ import functools, http.server, json, os, shutil, signal, subprocess, sys, tempfi
 import astra_env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-ENGINE = astra_env.ENGINE
-BIN = os.path.join(ENGINE, "dist", "bin", "firefox")
+BIN = astra_env.BINARY
 MPORT = 2912
 ADDON_ID = "prompt-probe@astra.test"
 sys.path.insert(0, os.path.join(ROOT, "tests", "contract"))
@@ -18,6 +17,16 @@ MANIFEST = json.dumps({
     "browser_specific_settings": {"gecko": {"id": ADDON_ID}},
     "permissions": ["https://example.com/*", "notifications"]
 }, indent=2)
+
+# The fixture is built here and is unsigned. A release build (MOZ_REQUIRE_SIGNING
+# and no automation) refuses it before any install prompt exists, so the probe
+# reports the refusal as an environment SKIP instead of waiting out the script
+# timeout for a prompt the build will never raise (#46).
+SIGNING_JS = """return JSON.stringify((() => {
+  const { AddonSettings } = ChromeUtils.importESModule(
+    "resource://gre/modules/addons/AddonSettings.sys.mjs");
+  return { requireSigning: AddonSettings.REQUIRE_SIGNING === true };
+})())"""
 
 RUN = r"""
 const done = arguments[arguments.length - 1];
@@ -114,6 +123,7 @@ def main():
         start_new_session=True,
     )
     out = {}
+    unsigned_refusal = None
     try:
         m = L.Marionette(MPORT, timeout=120)
         m.sock.settimeout(300)
@@ -121,7 +131,15 @@ def main():
         m.cmd("WebDriver:SetTimeouts", {"script": 240000, "implicit": 0, "pageLoad": 120000})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(4)
-        out = json.loads(m.execute_async(RUN.replace("__XPI__", xpi).replace("__ID__", ADDON_ID).replace("__PORT__", str(port))))
+        signing = json.loads(m.cmd("WebDriver:ExecuteScript", {"script": SIGNING_JS, "args": []})["value"])
+        if signing.get("requireSigning"):
+            unsigned_refusal = (
+                "SKIP unsigned XPI refused: this build enforces add-on signatures "
+                "(AddonSettings.REQUIRE_SIGNING), the fixture is unsigned, and signing it "
+                "needs an AMO key this machine does not hold"
+            )
+        else:
+            out = json.loads(m.execute_async(RUN.replace("__XPI__", xpi).replace("__ID__", ADDON_ID).replace("__PORT__", str(port))))
     finally:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -135,6 +153,9 @@ def main():
             shutil.rmtree(profile, ignore_errors=True)
         else:
             print(f"profile kept: {profile}", file=sys.stderr)
+    if unsigned_refusal:
+        print(unsigned_refusal, file=sys.stderr)
+        return 2
     print(json.dumps(out, indent=2))
     return 0 if out.get("steps") and all(s["ok"] for s in out["steps"]) else 1
 

@@ -6,7 +6,8 @@
 
   let prompt = $derived(permissions.prompt());
   $effect(() => {
-    if (prompt?.in_sidebar) return attention.hold();
+    if (!prompt?.in_sidebar) return;
+    return attention.hold();
   });
 
   onMount(() => permissions.hostInSidebar());

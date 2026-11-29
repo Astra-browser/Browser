@@ -156,6 +156,21 @@ test("dragging a tab onto the middle of another tab opens both in a split", asyn
   expect(native.setEssential).not.toHaveBeenCalled();
 });
 
+test("a tab held over another splits with the row it was pointed at, not the lifted one", async () => {
+  const { row } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const target = row("d").getBoundingClientRect();
+  const to = { x: target.left + target.width / 2, y: target.top + target.height / 2 };
+  const { init } = drag(handle, to);
+  // Once the slide has finished the lifted row waits in the target's slot and
+  // the rows it passed have moved: a hit test of the point names the dragged
+  // row itself.
+  await expect.poll(() => row("a").getBoundingClientRect().top).toBeGreaterThan(target.top - 1);
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
+  await expect.poll(() => surfaces.splitOpen.mock.calls).toEqual([["a", "d"]]);
+  expect(native.setEssential).not.toHaveBeenCalled();
+});
+
 test("letting go where it started moves nothing and puts every row back", async () => {
   const { row } = await list();
   const handle = row("b").querySelector<HTMLElement>(".tab-open")!;
@@ -183,6 +198,120 @@ test("letting go in the room below the last row drops the tab at the end", async
   handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
   await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
   expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
+});
+
+test("a first move that jumps to the room below the last row still drops at the end", async () => {
+  const { row, screen } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const start = handle.getBoundingClientRect();
+  const room = screen.container.getBoundingClientRect();
+  const to = { x: start.left + 20, y: room.bottom - 8 };
+  const init = { bubbles: true, pointerId: 1, button: 0, buttons: 1, isPrimary: true };
+  handle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      ...init,
+      clientX: start.left + 20,
+      clientY: start.top + start.height / 2,
+    }),
+  );
+  // One move carries the pointer all the way past the last row. The row keeps
+  // the grip it was pressed at, so it lands on the last slot rather than
+  // staying where the drag crossed its threshold.
+  handle.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: to.x, clientY: to.y }));
+  await frame();
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
+  await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
+  expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
+});
+
+test("a move the row never sees still steers the drag past the last row", async () => {
+  const { row, screen } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const start = handle.getBoundingClientRect();
+  const room = screen.container.getBoundingClientRect();
+  const to = { x: start.left + 20, y: room.bottom - 8 };
+  const init = { bubbles: true, pointerId: 1, button: 0, buttons: 1, isPrimary: true };
+  handle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      ...init,
+      clientX: start.left + 20,
+      clientY: start.top + start.height / 2,
+    }),
+  );
+  handle.dispatchEvent(
+    new PointerEvent("pointermove", {
+      ...init,
+      clientX: start.left + 20,
+      clientY: start.top + start.height / 2 + 12,
+    }),
+  );
+  // Past the last row the pointer is off the row; the window still follows it.
+  window.dispatchEvent(new PointerEvent("pointermove", { ...init, clientX: to.x, clientY: to.y }));
+  await frame();
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { ...init, buttons: 0, clientX: to.x, clientY: to.y }),
+  );
+  await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
+  expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
+});
+
+test("another pointer neither steers the drag nor ends it", async () => {
+  const { row } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const target = row("c").getBoundingClientRect();
+  const to = { x: target.left + 20, y: target.bottom - 4 };
+  const { init } = drag(handle, to);
+  await frame();
+  const held = {
+    dragged: row("a").style.transform,
+    passed: row("b").style.transform,
+  };
+  expect(held.dragged).toContain("translateY(");
+
+  // A second finger holds the button while moving elsewhere, a pen hovers
+  // with no button at all, and the second finger lifts.
+  const foreignMove = {
+    bubbles: true,
+    button: 0,
+    clientX: 8,
+    clientY: 380,
+    isPrimary: false,
+  };
+  window.dispatchEvent(
+    new PointerEvent("pointermove", {
+      ...foreignMove,
+      pointerId: 2,
+      pointerType: "touch",
+      buttons: 1,
+    }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointermove", {
+      ...foreignMove,
+      pointerId: 3,
+      pointerType: "pen",
+      buttons: 0,
+    }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", {
+      ...foreignMove,
+      pointerId: 2,
+      pointerType: "touch",
+      buttons: 0,
+    }),
+  );
+  await frame();
+
+  expect(row("a").style.transform).toBe(held.dragged);
+  expect(row("b").style.transform).toBe(held.passed);
+  expect(document.querySelector(".drag-card")).not.toBeNull();
+  expect(native.setEssential).not.toHaveBeenCalled();
+
+  // The pointer that pressed still lands the drop where it was held.
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
+  await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
+  expect(native.setEssential).toHaveBeenCalledWith("a", false, "d");
 });
 
 test("a tab carried out of its list shows a card with its title, and the far half of the last row means after it", async () => {

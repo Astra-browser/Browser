@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { passkeys, passkeyErrorMessage, passkeyStateLabel } from "$domain/passkeys";
+  import {
+    passkeys,
+    passkeyErrorMessage,
+    passkeyStateLabel,
+    passkeyUnavailableMessage,
+  } from "$domain/passkeys";
   import type { PasskeyCall } from "$shared/ipc/bindings";
   import Button from "$shared/ui/Button";
   import Field from "$shared/ui/Field";
@@ -20,6 +25,7 @@
   const credentials = $derived(passkeys.list());
   const busy = $derived(passkeys.isBusy());
   const error = $derived(passkeys.error());
+  const unavailable = $derived(passkeyUnavailableMessage(status));
 
   onMount(() => {
     void passkeys.refresh();
@@ -51,10 +57,10 @@
 
 <SettingsGroup
   title={m.passkey_title()}
-  description={status?.error === "platform_unsupported" ? undefined : m.passkey_intro()}
+  description={unavailable !== "" ? undefined : m.passkey_intro()}
 >
-  {#if status !== null && status.error === "platform_unsupported"}
-    <p class="unavailable">{m.passkey_unavailable_build()}</p>
+  {#if unavailable !== ""}
+    <p class="unavailable">{unavailable}</p>
   {:else if status !== null}
     <SettingsRow
       title={m.passkey_device()}
@@ -247,7 +253,7 @@
       {/if}
     {/if}
 
-    {#if error !== null && error !== "" && error !== "platform_unsupported"}
+    {#if error !== null && error !== "" && error !== "platform_unsupported" && error !== "windows_hello"}
       <p class="error" role="alert">{passkeyErrorMessage(error)}</p>
     {/if}
   {/if}

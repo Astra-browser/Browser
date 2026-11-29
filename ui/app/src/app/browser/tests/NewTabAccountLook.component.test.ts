@@ -12,13 +12,13 @@ import { flags } from "$shared/flags";
 const withAccount = test.skipIf(!flags.account);
 
 const native = vi.hoisted(() => ({
-  account: null as unknown as AccountV1,
+  account: null as AccountV1 | null,
   kind: "default" as "default" | "incognito",
 }));
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
-    accountGet: async () => ({ account: native.account, fault: null, retry_after: null }),
+    accountGet: async () => ({ account: native.account!, fault: null, retry_after: null }),
     settingGet: async () => null,
     newtabSearchContext: async () => ({
       window_id: "window",

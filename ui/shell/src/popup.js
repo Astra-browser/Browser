@@ -5,12 +5,10 @@
  * page calls `window.close()`.
  *
  * The shell must not mount in such a window: the product chrome (column, tab
- * row, address field) belongs to a browser window. The engine marks the
- * removed parts on the root's `chromehidden` attribute, and a popup always
- * hides its toolbar.
- *
- * A normal Astra window has `chromehidden` present but empty, and its toolbar
- * is visible, so both signals stay false there.
+ * row, address field) belongs to a browser window. The engine hides the
+ * toolbar's visibility from the window's chrome flags, and marks the reduced
+ * window on the root's `popup-window` attribute; a normal Astra window has
+ * neither.
  */
 export function isPopupWindow(win) {
   try {
@@ -21,7 +19,13 @@ export function isPopupWindow(win) {
       return true;
     }
     const root = win.document?.documentElement;
-    const hidden = String(root?.getAttribute("chromehidden") ?? "");
+    if (!root) {
+      return false;
+    }
+    if (root.hasAttribute?.("popup-window") === true) {
+      return true;
+    }
+    const hidden = String(root.getAttribute?.("chromehidden") ?? "");
     return /(^|\s)(toolbar|location)(\s|$)/u.test(hidden);
   } catch {
     return false;

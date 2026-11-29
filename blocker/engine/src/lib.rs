@@ -4,7 +4,6 @@
 
 //! `astra_blocker_engine`: the native heart of Astra's ad/tracker blocker.
 //!
-//!
 //! `Engine` is not `Sync` under the unified gkrust `single-thread` feature, so
 //! it lives in a main-thread-guarded `Mutex<Slot>`; every entry point checks
 //! `NS_IsMainThread()` and fails open otherwise. Fail-open is a hard rule: no

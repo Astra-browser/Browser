@@ -54,7 +54,8 @@
     }
   });
   $effect(() => {
-    if (active.some((entry) => entry.state === "held")) return attention.hold();
+    if (!active.some((entry) => entry.state === "held")) return;
+    return attention.hold();
   });
   let problem = $derived(
     current?.deleted ||

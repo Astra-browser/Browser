@@ -3,7 +3,7 @@ import { relationLinks, restLink, type CanvasItem, type CanvasLink } from "../li
 import { environmentLinks } from "../lib/project-environment";
 import { snapshot } from "./environment-fixtures";
 
-const card = (id: string, type: CanvasItem["type"]): CanvasItem => ({
+const card = (id: string, type: NonNullable<CanvasItem["type"]>): CanvasItem => ({
   id,
   type,
   title: id,

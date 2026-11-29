@@ -5,7 +5,7 @@ Upstream-Files: netwerk/url-classifier/AsyncUrlChannelClassifier.cpp, netwerk/ur
 Intent: cancel channels whose Astra blocker verdict is Block before the fetch is issued, at the same pipeline point as classifier blocking; gated on aPerformBlocking so annotation-only passes never cancel; an upstream-file edit is required because only CheckChannelHelper sees every channel pre-connect
 Risk: medium (10 added lines at one call site; wrong verdicts fail open, and the pref defaults off so unconfigured builds are unaffected; needs the p95 latency measurement in the follow-up build)
 Test: tools/blocker-wiring-check.sh; live block/unblock contract test in follow-up build (docs/astra/BLOCKER_WIRING.md section 5)
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: delete the 10-line block + include + LOCAL_INCLUDES line if the blocker moves out of tree (fallback proxy)
 ---
 diff --git a/netwerk/url-classifier/AsyncUrlChannelClassifier.cpp b/netwerk/url-classifier/AsyncUrlChannelClassifier.cpp
@@ -34,7 +34,7 @@ index 654ecffedd..320c664d8a 100644
 +    AstraBlocker::ApplyChannelAction(aChannel);
 +  }
 +
-   if (!task && !(contentClassifier && contentClassifier->IsInitialized())) {
+   if (!task && !contentClassifier) {
      return NS_ERROR_FAILURE;
    }
 diff --git a/netwerk/url-classifier/moz.build b/netwerk/url-classifier/moz.build

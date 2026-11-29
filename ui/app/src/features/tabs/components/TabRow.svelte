@@ -54,7 +54,7 @@
     onSelect: (id: string, event?: MouseEvent) => void;
     onClose: (id: string) => void;
     /** Takes a split pane out of its split and leaves it as an ordinary tab. */
-    onDetach?: (id: string) => void;
+    onDetach?: ((id: string) => void) | undefined;
     onContextMenu: (event: MouseEvent, tab: TabView) => void;
     onPointerDown: (event: PointerEvent, tab: TabView) => void;
     onPointerMove: (event: PointerEvent) => void;

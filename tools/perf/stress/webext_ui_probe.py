@@ -4,8 +4,7 @@ import json, os, shutil, signal, subprocess, sys, tempfile, time, zipfile
 import astra_env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-ENGINE = astra_env.ENGINE
-BIN = os.path.join(ENGINE, "dist", "bin", "firefox")
+BIN = astra_env.BINARY
 MPORT = 2913
 ADDON_ID = "ui-probe@astra.test"
 sys.path.insert(0, os.path.join(ROOT, "tests", "contract"))
@@ -41,7 +40,21 @@ const done = arguments[arguments.length - 1];
     const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
     const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
     await AddonManager.readyPromise;
-    const review = await host.WebExtensions.prepareFile({ path: "__XPI__" });
+    // A release-mode build (`--enable-release`) ignores
+    // `xpinstall.signatures.required` and refuses an unsigned XPI with
+    // ERROR_SIGNEDSTATE_REQUIRED. That is the build's posture, not a defect in
+    // the manager, so say SKIP instead of reporting a product failure.
+    try {
+      const probeFile = new FileUtils.File(__XPI_JSON__);
+      const probeInstall = await AddonManager.getInstallForFile(probeFile, null);
+      if (probeInstall && probeInstall.error === AddonManager.ERROR_SIGNEDSTATE_REQUIRED) {
+        done(JSON.stringify({ skip: "unsigned XPI refused by a release-mode build (signatures required)" }));
+        return;
+      }
+    } catch (e) {
+      // Fall through: a file that cannot be read at all is a real failure.
+    }
+    const review = await host.WebExtensions.prepareFile({ path: __XPI_JSON__ });
     await host.WebExtensions.confirm({ id: review.id, reviewId: review.review_id });
     let addon = null;
     for (let i = 0; i < 80; i += 1) {
@@ -178,7 +191,11 @@ def main():
         m.cmd("WebDriver:SetTimeouts", {"script": 240000, "implicit": 0, "pageLoad": 120000})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(5)
-        out = json.loads(m.execute_async(RUN.replace("__XPI__", xpi).replace("__ID__", ADDON_ID)))
+        # A Windows temp path carries backslashes: interpolating it into a JS
+        # string literal mints an invalid escape (``\\Users`` -> ``\U``) and the
+        # whole script dies before it runs. json.dumps quotes the path once.
+        script = RUN.replace("__XPI_JSON__", json.dumps(xpi)).replace("__ID__", ADDON_ID)
+        out = json.loads(m.execute_async(script))
     finally:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -192,6 +209,9 @@ def main():
         else:
             print(f"profile kept: {profile}", file=sys.stderr)
     print(json.dumps(out, indent=2))
+    if out.get("skip"):
+        print(f"SKIP {out['skip']}", file=sys.stderr)
+        return 2
     return 0 if out.get("steps") and all(s["ok"] for s in out["steps"]) else 1
 
 if __name__ == "__main__":

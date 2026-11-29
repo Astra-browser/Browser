@@ -252,9 +252,10 @@ function inlineReadsBack(text: string, node: Node): boolean {
   if (reread.length !== 1 || reread[0]!.type !== "paragraph") return false;
   try {
     const content = node.type.schema.nodeFromJSON(reread[0]).toJSON() as JSONContent;
+    const inline = (node.toJSON() as JSONContent).content;
     return sameContent(content, {
       type: "paragraph",
-      content: (node.toJSON() as JSONContent).content,
+      ...(inline ? { content: inline } : {}),
     });
   } catch {
     return false;
@@ -466,7 +467,9 @@ function canonicalInline(content: JSONContent[]): JSONContent[] {
   const result: JSONContent[] = [];
   for (const unit of settled) {
     const last = result.at(-1);
-    const marks = unit.marks.length ? { marks: unit.marks as JSONContent["marks"] } : {};
+    const marks: { marks?: NonNullable<JSONContent["marks"]> } = unit.marks.length
+      ? { marks: unit.marks as NonNullable<JSONContent["marks"]> }
+      : {};
     if (unit.node) result.push({ ...unit.node, ...marks });
     else if (
       last?.type === "text" &&

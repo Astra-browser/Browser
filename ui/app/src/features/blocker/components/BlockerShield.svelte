@@ -9,7 +9,10 @@
    *  row, whose mark is the page's own: given what the switch is called, and
    *  the switch once there is one. It is drawn without a name when blocking is
    *  absent, so the row is there whatever blocking is. */
-  let { open, head }: { open: boolean; head?: Snippet<[name: string | null, control?: Snippet]> } =
+  let {
+    open,
+    head,
+  }: { open: boolean; head?: Snippet<[name: string | null, control?: Snippet]> | undefined } =
     $props();
   let Menu = $state<typeof import("./ProtectionMenu.svelte").default | null>(null);
   let failed = $state(false);

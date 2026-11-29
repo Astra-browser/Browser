@@ -7,6 +7,7 @@ import { webext } from "$domain/webext";
 import { browserImport, nativeImportAdapter } from "$domain/browser-import";
 import { surface as browserPage } from "$domain/surface";
 import { findInPage } from "$features/address";
+import { reader } from "$features/toolbar";
 import { peek } from "$features/peek";
 import { updateNotices } from "$features/updates";
 import { IS_MAC } from "$shared/platform";
@@ -24,7 +25,7 @@ export type BrowserLifecycleEntry = {
   /** Include this start in the gate awaited before the native reveal. */
   awaitStartup?: boolean;
   /** Evaluated once per mount; an inactive entry is absent from both lists. */
-  when?: () => boolean;
+  when?: (() => boolean) | undefined;
   /** Teardown rank: lower runs first. */
   teardown: number;
 };
@@ -129,5 +130,11 @@ export function createBrowserLifecycle(
     },
     { id: "motion", stop: () => motion.dispose(), teardown: 40 },
     { id: "find-in-page", stop: () => findInPage.dispose(), teardown: 260 },
+    {
+      id: "reader",
+      start: () => reader.initReader(),
+      stop: () => reader.disposeReader(),
+      teardown: 265,
+    },
   ];
 }

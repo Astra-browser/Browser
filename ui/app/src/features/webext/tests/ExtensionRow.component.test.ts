@@ -43,6 +43,15 @@ function extension(overrides: Partial<WebExtensionView> = {}): WebExtensionView 
   };
 }
 
+test("a sidebar-only extension names the refusal and offers no action", async () => {
+  render(ExtensionRow, { extension: extension({ sidebar_only: true, has_options: false }) });
+  const note = page.getByText("Sidebar panels are not shown in Astra");
+  await expect.element(note).toBeVisible();
+  await expect.element(note).toHaveAttribute("data-extension-refusal", "sidebar");
+  expect(document.querySelector('[data-row-action="extension"]')).toBeNull();
+  expect(document.querySelector('[data-row-action="settings"]')).toBeNull();
+});
+
 test("a running extension shows its version and site access", async () => {
   render(ExtensionRow, { extension: extension({ access: "sites", sites: ["github.com"] }) });
   await expect.element(page.getByText("Version 4.9.130")).toBeVisible();

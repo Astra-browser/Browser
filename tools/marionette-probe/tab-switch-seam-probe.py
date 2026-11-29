@@ -117,8 +117,30 @@ class M:
         return self.cmd("WebDriver:ExecuteScript", {"script": script, "args": []})["value"]
 
 
+TARGET_HOST = "example.com"
+
+
+def target_unreachable():
+    """Why the probe's one live page cannot load here, or None when it can.
+
+    The seam it measures is the switch between a New Tab and a page, and it
+    needs a page that actually commits. A host that does not resolve is the
+    environment, not the product, so it is reported as a SKIP with that reason
+    instead of failing the row.
+    """
+    try:
+        socket.getaddrinfo(TARGET_HOST, 443)
+    except OSError as error:
+        return "%s does not resolve here (%s)" % (TARGET_HOST, error)
+    return None
+
+
 def main():
     profile, outdir = sys.argv[1], sys.argv[2]
+    unreachable = target_unreachable()
+    if unreachable:
+        print("SKIP: %s; the probe needs one live page" % unreachable, file=sys.stderr)
+        return 2
     os.makedirs(outdir, exist_ok=True)
     os.makedirs(profile, exist_ok=True)
     log = open(os.path.join(outdir, "stderr.log"), "wb")
@@ -159,11 +181,11 @@ def main():
         return stage()
 
     print("stage at start:", json.dumps(stage()))
-    print("address:", m.js(SET_ADDRESS("example.com")))
+    print("address:", m.js(SET_ADDRESS(TARGET_HOST)))
     loaded = wait_for(lambda s: s.get("hasPage") == "true" and s.get("loading") is None, 40)
     print("page:", json.dumps(loaded))
     if loaded.get("hasPage") != "true":
-        failures.append("example.com never took the stage")
+        failures.append("%s never took the stage" % TARGET_HOST)
     props = [p.strip() for p in (loaded.get("transition") or "").split(",")]
     durations = [d.strip() for d in (loaded.get("duration") or "").split(",")]
     if ("all" in props or "inset-block-start" in props) and any(

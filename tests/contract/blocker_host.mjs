@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
-const { Blocker, __setBlockerBackend, __resetBlockerForTests } = await import(pathToFileURL(path.join(HOST, "Blocker.sys.mjs")).href);
+const { Blocker, __setBlockerBackend, __resetBlockerForTests, filterPrefetchPayload } = await import(pathToFileURL(path.join(HOST, "Blocker.sys.mjs")).href);
 const { Operations, __resetOperationsForTests } = await import(pathToFileURL(path.join(HOST, "Operations.sys.mjs")).href);
 const Events = await import(pathToFileURL(path.join(HOST, "Events.sys.mjs")).href);
 
@@ -470,6 +470,60 @@ function validStatus(view) {
   check("the picker answers null while unwired", (await Blocker.picker()) === null);
   Blocker.uninstall();
   check("uninstall is safe without a chrome pref service", true);
+}
+
+// --- Prefetch payload honours the switches ----------------------------------
+// The prefetch skips AstraBlockerParent, which is where ordinary replies are
+// filtered. Each layer must still obey its own switch or a prefetch would run
+// what the person turned off.
+{
+  const payload = {
+    url: "http://127.0.0.1/",
+    selectors: [".astra-test-ad"],
+    procedural: ['{"selector":".x","actions":[{"type":"remove"}]}'],
+    script: "setConstant('a','b')",
+  };
+  const onlyCosmetic = filterPrefetchPayload(payload, true, false);
+  check(
+    "scriptlets off: the prefetch carries no script",
+    onlyCosmetic.script === "" &&
+      onlyCosmetic.selectors.length === 1 &&
+      onlyCosmetic.procedural.length === 1,
+    JSON.stringify(onlyCosmetic).slice(0, 160),
+  );
+  const onlyScriptlets = filterPrefetchPayload(payload, false, true);
+  check(
+    "cosmetic off: the prefetch carries no selectors or procedural actions",
+    onlyScriptlets.script !== "" &&
+      onlyScriptlets.selectors.length === 0 &&
+      onlyScriptlets.procedural.length === 0,
+    JSON.stringify(onlyScriptlets).slice(0, 160),
+  );
+  const both = filterPrefetchPayload(payload, true, true);
+  check(
+    "both switches on: the prefetch is unchanged",
+    both.script === payload.script &&
+      both.selectors.length === 1 &&
+      both.procedural.length === 1,
+  );
+  const neither = filterPrefetchPayload(payload, false, false);
+  check(
+    "both switches off: the prefetch is empty",
+    neither.script === "" &&
+      neither.selectors.length === 0 &&
+      neither.procedural.length === 0,
+  );
+  check(
+    "a malformed payload still answers the three layers",
+    (() => {
+      const empty = filterPrefetchPayload(null, true, true);
+      return (
+        empty.script === "" &&
+        empty.selectors.length === 0 &&
+        empty.procedural.length === 0
+      );
+    })(),
+  );
 }
 
 off();

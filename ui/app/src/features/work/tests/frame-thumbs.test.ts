@@ -15,7 +15,10 @@ const canvas = () => {
     width: 0,
     height: 0,
     isConnected: false,
-    getContext: vi.fn(() => ({ drawImage, imageSmoothingQuality: "low" })),
+    getContext: vi.fn(() => ({
+      drawImage,
+      imageSmoothingQuality: "low" as ImageSmoothingQuality,
+    })),
     drawImage,
   };
 };
@@ -80,8 +83,8 @@ test("a native generation decodes once across display widths, without scratch or
   const { thumbnail, thumbSrc } = await import("../lib/frame-thumbs");
   const small = canvas();
   const large = canvas();
-  thumbnail(small as unknown as HTMLCanvasElement, { url: frame(1), width: 288 });
-  thumbnail(large as unknown as HTMLCanvasElement, { url: frame(1), width: 360 });
+  thumbnail(small, { url: frame(1), width: 288 });
+  thumbnail(large, { url: frame(1), width: 360 });
   await settle();
   expect(images).toEqual([frame(1)]);
   expect(scratch).not.toHaveBeenCalled();
@@ -93,7 +96,7 @@ test("a native generation decodes once across display widths, without scratch or
   vi.stubGlobal("devicePixelRatio", 2);
   expect(thumbSrc(frame(1), 360)).toBe(frame(1));
   const sharp = canvas();
-  thumbnail(sharp as unknown as HTMLCanvasElement, { url: frame(1), width: 360 });
+  thumbnail(sharp, { url: frame(1), width: 360 });
   await settle();
   expect(sharp.width).toBe(640);
   expect(bitmaps).toHaveLength(1);
@@ -105,7 +108,7 @@ test("a late older generation cannot draw over the newest page pixels", async ()
   pending.set(frame(1), new Promise<void>((resolve) => (release = resolve)));
   const { thumbnail } = await import("../lib/frame-thumbs");
   const shown = canvas();
-  const action = thumbnail(shown as unknown as HTMLCanvasElement, { url: frame(1), width: 360 });
+  const action = thumbnail(shown, { url: frame(1), width: 360 });
   action.update({ url: frame(2), width: 288 });
   await settle();
   const newest = bitmaps[0];
@@ -120,17 +123,17 @@ test("a late older generation cannot draw over the newest page pixels", async ()
 test("bitmap eviction closes the least recently used generation within 16 MiB", async () => {
   const { thumbnail } = await import("../lib/frame-thumbs");
   for (let generation = 0; generation < 13; generation += 1) {
-    thumbnail(canvas() as unknown as HTMLCanvasElement, { url: frame(generation), width: 360 });
+    thumbnail(canvas(), { url: frame(generation), width: 360 });
     await settle();
   }
   expect(bitmaps).toHaveLength(13);
   // Twelve 640 x 512 RGBA bitmaps fit; the thirteenth exceeds the byte bound.
   expect(bitmaps[0]?.close).toHaveBeenCalledOnce();
   expect(bitmaps[12]?.close).not.toHaveBeenCalled();
-  thumbnail(canvas() as unknown as HTMLCanvasElement, { url: frame(12), width: 288 });
+  thumbnail(canvas(), { url: frame(12), width: 288 });
   await settle();
   expect(bitmaps).toHaveLength(13);
-  thumbnail(canvas() as unknown as HTMLCanvasElement, { url: frame(0), width: 360 });
+  thumbnail(canvas(), { url: frame(0), width: 360 });
   await settle();
   expect(bitmaps).toHaveLength(14);
   expect(bitmaps[1]?.close).toHaveBeenCalledOnce();
@@ -141,7 +144,7 @@ test("an updated width wins while the same generation is still decoding", async 
   pending.set(frame(1), new Promise<void>((resolve) => (release = resolve)));
   const { thumbnail } = await import("../lib/frame-thumbs");
   const shown = canvas();
-  const action = thumbnail(shown as unknown as HTMLCanvasElement, { url: frame(1), width: 360 });
+  const action = thumbnail(shown, { url: frame(1), width: 360 });
   action.update({ url: frame(1), width: 288 });
   release();
   await settle();

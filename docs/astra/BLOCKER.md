@@ -47,6 +47,14 @@ The per-site shield persists under `astra.blocker.site-policies`; the
 fingerprint and cookie overrides persist under `astra.privacy.*`. Every switch
 has a Host route and a Settings control; no setting is a dead toggle.
 
+The element-hiding and scriptlet switches are enforced on every path, including
+the request-time prefetch that skips the parent: `filterPrefetchPayload` strips
+the selectors and procedural actions when cosmetic filtering is off and the
+script when scriptlets are off, and both actors read the switch they are about
+to use (`AstraBlockerProcess` before injecting, `AstraBlockerChild` before
+applying CSS or procedural actions). A prefetched payload therefore cannot run a
+layer the person turned off.
+
 ## Wiring (route → host → engine)
 
 | Surface | Route | Host module | Native |
@@ -190,6 +198,37 @@ once in a three-reload run), the window actor's asynchronous lookup still
 installs the scriptlet at `DOMContentLoaded`, which catches later player fetches
 but not the document's first inline response. Closing that last case needs a
 content-script-style preload hook in the engine, not a JS actor.
+
+## Firefox 160: the page actors must be admitted to a web content process
+
+Firefox 160 added `dom.jsipc.check_safeForUntrustedWebProcess` (on by default)
+and `safeForUntrustedWebProcess` on `JSActorOptions`. A dynamic actor that does
+not set it is refused for every `web*`/`file` remote type, and the refusal is
+silent at the call site:
+
+```
+Window protocol 'AstraBlocker' doesn't match remote type 'webIsolated=http://...'
+```
+
+`ChromeUtils.registerWindowActor` / `registerProcessActor` still succeed, so the
+network channel hook keeps blocking while the whole page layer - cosmetic CSS,
+scriptlet prefetch and procedural actions - never runs. Both registrations in
+`overlay/astra/host/Blocker.sys.mjs` therefore set
+`safeForUntrustedWebProcess: true`: the child half only does page work, and the
+parent half reads the page's URL plus class/id tokens bounded in both count and
+length, and answers with the compiled payload. `blocker_coverage` pins the flag on
+both registrations so a later edit cannot drop it silently.
+
+Admitting the actor also re-opens a channel that was idle before: the page
+controls the length of a class/id token, so `AstraBlockerChild` drops any token
+past `MAX_TOKEN_LENGTH` (256) while it collects, and `AstraBlockerParent` applies
+the same cap plus a 512-token limit again before the JSON reaches the engine. The
+page also picks the size of its own URL, and every lookup re-sends it: the child
+skips a document past `MAX_URL_LENGTH` (8192) before asking, and the parent caps
+its own copy the same way. A page that puts a 100 KB string in one `class`
+attribute, or a 100 KB URL in the address, can no longer make the parent copy and
+re-serialize it on every lookup. `tests/contract/blocker_actor.mjs` pins both
+halves with real fixtures.
 
 ## Deferred / limits (honest)
 

@@ -168,7 +168,7 @@ test("a detail read outranks the catalogue row for the same criterion", () => {
       status: "succeeded",
       artifacts: ["detail"],
     },
-  ] as WorkExecutionFact["steps"];
+  ] as NonNullable<WorkExecutionFact["steps"]>;
   expect(subjectFacts(execution, { name: "New York City" })).toEqual([
     { label: "Displayed price", value: "$349.99" },
     { label: "Piece count", value: "3745" },
@@ -218,7 +218,7 @@ test("pictures a browser step recorded outrank the ones a table claims", () => {
       status: "succeeded",
       artifacts: ["catalog"],
     },
-  ] as WorkExecutionFact["steps"];
+  ] as NonNullable<WorkExecutionFact["steps"]>;
   expect(subjectImageCandidates(execution, { name: "Paris" })).toEqual([
     "https://img.example/paris.jpg",
     "https://img.example/tower-bridge.jpg",

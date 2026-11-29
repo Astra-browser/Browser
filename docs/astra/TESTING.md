@@ -39,6 +39,8 @@ repaired, never to make the run look complete.
 |---|---|
 | `./setup.sh --dry-run` + `tests/contract/setup_model.mjs` | The public one-command install path still parses and plans on Linux/Windows (CI `setup-dry-run`) |
 | `tests/contract/*.mjs` | Wire shapes, fences, state machines (Node, no browser) |
+| `node tools/comment-rules.mjs` | ADR-0002: unreferenced fix comments and commented-out code fail tree-wide, and every added file must not be more than 20% comment by non-blank lines (ordinary comments only; doc, licence and trailing comments on code lines do not count). A missing base ref fails, it does not skip. Run by CI (`comment-rules`) and `bun run check`; `--density all --report` prints the pre-existing debt |
+| `node tests/contract/comment_rules.mjs` | The gate above: 30 fixtures proving each rule fires, with references, and does not fire on prose, strings, template literals, doc comments or generated bindings |
 | `node --test ui/shell/src` | Shell pure logic (slot state, stage rect, host model) |
 | `bun run --filter @astra/frame check` | Svelte/TS types, lint, 1200+ unit/component tests |
 | `tests/contract/shell_app_chrome.py` | The packaged chrome window boots, app frame host mode, no legacy paths |
@@ -63,6 +65,16 @@ audio device, `chrome_ext` needs `python cryptography`, the PiP probes need
 
 `run_matrix.py --scenario ui-tour --browser astra` writes
 `shots/*.png` next to its report. The tour also records per-action latency.
+
+## Idle memory
+
+`tools/perf/idle-baseline.ps1` is the manual idle measurement, not a pass/fail
+gate: fresh profile, the product's home surface, untouched, one sample per
+second, summed over the process tree. It reports private WS as the headline
+(matching `PLAN-160-PERF.md`'s recorded figure) and working set and commit
+charge separately. Record every number with its BuildID and definition, as in
+`docs/astra/IDLE-BASELINE-U1.md`; session-to-session spread on this machine is
+tens of MB, so a single pair is not a comparison.
 
 
 ## Extension platform probes

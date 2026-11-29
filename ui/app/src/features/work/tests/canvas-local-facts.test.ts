@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type {
-  WorkCommandPolicyV1,
-  WorkCommandRecordV1,
-  WorkExecutionFact,
-  WorkStepFact,
-} from "$shared/ipc/bindings";
+import type { WorkCommandPolicyV1, WorkCommandRecordV1, WorkStepFact } from "$shared/ipc/bindings";
 import { projection, snapshot } from "./environment-fixtures";
 import { environmentItems } from "../lib/project-environment";
 import { commandRecord } from "../lib/project-environment-stage";
 import { runTrail } from "../lib/board/trail";
+import { executionFact } from "./work-fixtures";
 
 const policy = (
   cls: WorkCommandPolicyV1["class"],
@@ -17,7 +13,7 @@ const policy = (
 const command = (
   id: string,
   status: WorkStepFact["status"],
-  local: WorkStepFact["local"],
+  local: NonNullable<WorkStepFact["local"]>,
   decision: boolean | null = null,
   evidence: string | null = null,
 ): WorkStepFact => ({
@@ -51,13 +47,13 @@ const record = (id: string, exit: number): WorkCommandRecordV1 => ({
   },
 });
 const run = (steps: WorkStepFact[], records: WorkCommandRecordV1[] = []) =>
-  ({
+  executionFact({
     id: "run",
     steps,
     command_evidence: records,
     artifacts: [],
     status: "completed",
-  }) as unknown as WorkExecutionFact;
+  });
 
 describe("commands on the trail", () => {
   it("runs with its last line of output while it goes", () => {

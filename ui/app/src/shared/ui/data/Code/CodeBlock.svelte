@@ -15,7 +15,7 @@
     text: string;
     label: string;
     notes?: readonly CodeNoteView[];
-    limit?: number;
+    limit?: number | undefined;
     variant?: "card" | "lift";
     /** The first line's number in its file. */
     start?: number;
