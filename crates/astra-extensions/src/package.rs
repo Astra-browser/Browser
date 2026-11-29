@@ -337,10 +337,17 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
     Ok(())
 }
 
-/// Copy an unpacked directory into `dest`, validating every relative path.
-pub fn copy_directory(source: &Path, dest: &Path) -> Result<PackageSummary, PackageError> {
+/// Every regular file in a directory package, relative and sorted.
+pub(crate) fn list_files(source: &Path) -> Result<Vec<PathBuf>, PackageError> {
     let mut files = Vec::new();
     collect_files(source, source, &mut files)?;
+    files.sort();
+    Ok(files)
+}
+
+/// Copy an unpacked directory into `dest`, validating every relative path.
+pub fn copy_directory(source: &Path, dest: &Path) -> Result<PackageSummary, PackageError> {
+    let files = list_files(source)?;
     if files.len() > MAX_ENTRIES {
         return Err(PackageError::TooManyEntries(files.len()));
     }

@@ -33,6 +33,9 @@ export function __setCoreCallForTests(fn) {
   _coreCall = typeof fn === "function" ? fn : null;
 }
 
+const BLOCKED_MESSAGE =
+  "Astra refused this package: it combines a known mining service with remote code or data exfiltration";
+const ARCHIVE_ONLY = "Astra installs Chrome packages from .crx or .zip archives, not folders";
 const RECORD_VERSION = 1;
 const MAX_PACKAGE_BYTES = 96 * 1024 * 1024;
 const STORE_UPDATE_URL =
@@ -132,6 +135,27 @@ const PERMISSION_TEXT = {
   webNavigation: "Read the address of pages as you browse",
 };
 
+const WEBSITE_SCHEME = /^(?:\*|[a-z][a-z0-9+.-]*):\/\//iu;
+
+function isWebsiteGrant(value) {
+  return typeof value === "string" && (value === "<all_urls>" || WEBSITE_SCHEME.test(value));
+}
+
+function websiteGrants(manifest) {
+  const grants = new Set();
+  const add = (list) => {
+    for (const value of Array.isArray(list) ? list : []) {
+      if (isWebsiteGrant(value)) grants.add(value);
+    }
+  };
+  add(manifest?.host_permissions);
+  add(manifest?.permissions);
+  for (const group of Array.isArray(manifest?.content_scripts) ? manifest.content_scripts : []) {
+    add(group?.matches);
+  }
+  return [...grants];
+}
+
 function permissionWarnings(manifest) {
   const warnings = [];
   const seen = new Set();
@@ -139,13 +163,11 @@ function permissionWarnings(manifest) {
     ...(Array.isArray(manifest?.permissions) ? manifest.permissions : []),
     ...(Array.isArray(manifest?.optional_permissions) ? manifest.optional_permissions : []),
   ];
-  const hosts = [
-    ...(Array.isArray(manifest?.host_permissions) ? manifest.host_permissions : []),
-    ...(Array.isArray(manifest?.permissions)
-      ? manifest.permissions.filter((value) => typeof value === "string" && /^[a-z*]+:\/\//u.test(value))
-      : []),
-  ];
-  if (hosts.some((host) => host === "<all_urls>" || host === "*://*/*")) {
+  const hosts = websiteGrants(manifest);
+  const allSites =
+    hosts.some((host) => host === "<all_urls>" || host === "*://*/*") ||
+    (hosts.includes("http://*/*") && hosts.includes("https://*/*"));
+  if (allSites) {
     warnings.push("Read and change all your data on all websites");
   } else if (hosts.length > 0) {
     warnings.push(
@@ -159,7 +181,7 @@ function permissionWarnings(manifest) {
     seen.add(permission);
     const text = PERMISSION_TEXT[permission];
     if (text) warnings.push(text);
-    else if (permission !== "<all_urls>" && !/^[a-z*]+:\/\//u.test(permission)) {
+    else if (!isWebsiteGrant(permission)) {
       warnings.push(`Ask the browser for the \`${permission}\` permission`);
     }
   }
@@ -538,6 +560,22 @@ async function moveStaged(staged, installId, version) {
   }
 }
 
+async function refuseReview(code, message, ...dirs) {
+  await discardStaging(...dirs);
+  throw fail(code, message);
+}
+
+async function discardStaging(...dirs) {
+  const ioUtils = io();
+  for (const dir of dirs) {
+    try {
+      await ioUtils?.remove(dir, { recursive: true, ignoreAbsent: true });
+    } catch {
+      // Nothing to clean.
+    }
+  }
+}
+
 async function removePackageDir(installId) {
   const ioUtils = io();
   if (!ioUtils) return;
@@ -558,6 +596,7 @@ export const ChromeExtensions = {
   async prepareFile({ path = "", source = "chrome" } = {}) {
     if (typeof path !== "string" || path === "") throw fail("invalid_path", "no package selected");
     const report = await inspectPath(path, source);
+    if (report.format === "directory") throw fail("not_an_archive", ARCHIVE_ONLY);
     return rememberReview(report, { path, source, fromFile: true });
   },
 
@@ -597,29 +636,43 @@ export const ChromeExtensions = {
     const key = review_id || reviewId;
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("no_review", "this review is no longer available");
-    const report = entry.report;
-    if (report.security?.blocked === true) {
-      REVIEWS.delete(key);
-      throw fail(
-        "blocked",
-        "Astra refused this package: it combines a known mining service with remote code or data exfiltration",
-      );
+    // One confirm owns a review: claim it before the first await so a second
+    // caller cannot stage or install the same review concurrently.
+    REVIEWS.delete(key);
+    if (entry.report.security?.blocked === true) {
+      await refuseReview("blocked", BLOCKED_MESSAGE);
     }
     const destination = `${root()}/staging/${key}`;
-    let staged = null;
-    try {
-      const payload = await coreCall("extensions.stage", {
-        path: entry.path,
-        source: entry.source,
-        dest: destination,
-      });
-      staged = payload?.staged;
-      if (!staged || typeof staged.xpi_path !== "string") {
-        throw fail("stage_failed", "the adapter produced no package");
-      }
-    } catch (error) {
-      REVIEWS.delete(key);
-      throw error;
+    const payload = await coreCall("extensions.stage", {
+      path: entry.path,
+      source: entry.source,
+      dest: destination,
+    });
+    const staged = payload?.staged;
+    if (!staged || typeof staged.xpi_path !== "string") {
+      await refuseReview("stage_failed", "the adapter produced no package", destination);
+    }
+
+    const report = staged.report;
+    if (!report || typeof report !== "object" || !report.identity) {
+      await refuseReview("stage_failed", "the adapter produced no report for the package", destination);
+    }
+    if (report.format === "directory") {
+      await refuseReview("not_an_archive", ARCHIVE_ONLY, destination);
+    }
+    if (report.security?.blocked === true) {
+      await refuseReview("blocked", BLOCKED_MESSAGE, destination);
+    }
+    const stagedHash = String(report.package_sha256 ?? "");
+    if (stagedHash === "") {
+      await refuseReview("stage_failed", "the adapter produced no package hash", destination);
+    }
+    if (stagedHash !== String(entry.report.package_sha256 ?? "")) {
+      await refuseReview(
+        "review_mismatch",
+        "the package changed after review; review it again before installing",
+        destination,
+      );
     }
 
     // Move the staged package into its stable home *before* installing: a
@@ -633,14 +686,7 @@ export const ChromeExtensions = {
     try {
       installed = await installStaged(staged, report);
     } catch (error) {
-      try {
-        const ioUtils = io();
-        await ioUtils?.remove(destination, { recursive: true, ignoreAbsent: true });
-        await ioUtils?.remove(placed.work_dir, { recursive: true, ignoreAbsent: true });
-      } catch {
-        // Nothing to clean.
-      }
-      REVIEWS.delete(key);
+      await discardStaging(destination, placed.work_dir);
       throw error;
     }
 
@@ -684,10 +730,8 @@ export const ChromeExtensions = {
     } catch (error) {
       // The extension is installed. Report the record failure instead of
       // pretending the install is durable across restart.
-      REVIEWS.delete(key);
       throw fail("record_failed", `the extension installed but its restore record could not be written: ${String(error?.message ?? error)}`);
     }
-    REVIEWS.delete(key);
     return installed.persistence;
   },
 

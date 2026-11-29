@@ -88,6 +88,28 @@ has CRLF; 1675 files in the main worktree, 93 in the slice worktree);
 in gzip is LF; it passes on an LF checkout); and `sidecar_spike` (no
 `out/sidecar-stub`; exits 1, not SKIP). No fourth gate failed in this run.
 
+## Security fix: F-002 extension consent (2026-11-30, branch `security/f-002-extension-consent`)
+
+Finding F-002: the Chrome package review read website access only from
+`host_permissions`, so `permissions: ["<all_urls>"]` and
+`content_scripts[].matches` installed with the native prompt auto-accepted and
+no website warning. `permissionWarnings` now enumerates every grant field (MV2
+`permissions`, MV3 `host_permissions`, `content_scripts[].matches`), counts an
+`http://*/*` plus `https://*/*` pair as all-sites, and refuses a folder as a
+non-archive. Confirm installs only when the staged `package_sha256` equals the reviewed package's
+hash, so a file swapped after review is refused. A directory package now hashes
+every file in full (not the bounded scan) and `stage` re-hashes the copy, so a
+tree that changes between review and install is refused; a failed stage also
+removes its temp directory.
+
+**Verification:** `node tests/contract/chrome_extensions.mjs` **62 checks**
+(10 disclosure checks, 13 confirm checks; the suite was 39 before). `cargo test -p
+astra-extensions` 42 passed, including a directory-package stage. CI contract run 74 passed /
+1 failed / 2 skipped, the failure being the frozen `preference_event` row; the
+local worktree also fails `upstream_pin` because its `engine/` is 153.6.0
+(CI skips it without an engine tree). `state-check` and `brand-lint` clean. No
+engine build in this worktree, so `chrome_ext_probe.py` was not run.
+
 ## Dead code: the superseded bridge tab model is gone (2026-11-22, branch `chore/delete-bridge-tab-model`)
 
 Found by an architecture review, not by a claimed task row: the work started
