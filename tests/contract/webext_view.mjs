@@ -325,7 +325,7 @@ check(
 );
 
 // --- a restart keeps a preinstalled extension ------------------------------
-// #18 finding: a module-realm AddonManager can list only builtins, so an
+// review finding: a module-realm AddonManager can list only builtins, so an
 // extension installed before the shell started never gets an event. The watch
 // is seeded from the window's active policies instead.
 __resetWebExtensionsForTests();
@@ -364,7 +364,7 @@ check(
 );
 
 // --- teardown during a pending setup registers no listener -----------------
-// #18 finding: detaching while watchAddons() awaits AddonManager must cancel
+// review finding: detaching while watchAddons() awaits AddonManager must cancel
 // that setup instead of attaching after the last window is gone.
 __resetWebExtensionsForTests();
 const slowListeners = new Set();
@@ -404,7 +404,7 @@ check(
 globalThis.ChromeUtils = realChromeUtils;
 
 // --- a nearby change gets its own settling period --------------------------
-// #18 finding: scheduleActionSettle() kept the first change's deadlines, so a
+// review finding: scheduleActionSettle() kept the first change's deadlines, so a
 // second install 1.1 s later never refreshed after its action became ready.
 __resetWebExtensionsForTests();
 installedAddons.length = 0;
