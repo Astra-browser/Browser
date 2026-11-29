@@ -286,6 +286,28 @@ check(
   JSON.stringify(splitAdapterCallers) === JSON.stringify(["SplitAdapter.sys.mjs"]),
   splitAdapterCallers.join(" "),
 );
+
+const splitEngineReferences = (pattern) =>
+  fs
+    .readdirSync(HOST)
+    .filter((name) => name.endsWith(".sys.mjs"))
+    .filter((name) =>
+      pattern.test(fs.readFileSync(path.join(HOST, name), "utf8")),
+    );
+
+const unsplitCallers = splitEngineReferences(/\bunsplitTabs\b/u);
+check(
+  "only the split adapter references the engine's unsplit method",
+  JSON.stringify(unsplitCallers) === JSON.stringify(["SplitAdapter.sys.mjs"]),
+  unsplitCallers.join(" "),
+);
+
+const splitPropertyReaders = splitEngineReferences(/\.splitview\b/u);
+check(
+  "only the split adapter reads the engine's tab split property",
+  JSON.stringify(splitPropertyReaders) === JSON.stringify(["SplitAdapter.sys.mjs"]),
+  splitPropertyReaders.join(" "),
+);
 check(
   "the split adapter is packaged in jar.mn",
   jar.includes("host/SplitAdapter.sys.mjs"),
