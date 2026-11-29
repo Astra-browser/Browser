@@ -315,6 +315,50 @@ const spaceNames = () => __spacesState().spaces.map((space) => space.name);
   check("the deleted profile is gone", !view.profiles.some((profile) => profile.id === WORK));
 }
 
+// === Delete refuses when a container cannot be erased =====================
+{
+  reset();
+  const { backend } = fakeRoster();
+  __setProfilesBackend(backend);
+  const created = await Profiles.create({
+    name: "Garden",
+    avatar: { style: "initials", color: 0, symbol: 0, photo: null },
+  });
+  check("fixture profile created", created.accepted === true);
+  const garden = (await Profiles.get()).profiles.find(
+    (profile) => profile.name === "Garden",
+  );
+  const space = __spacesState().spaces.find(
+    (entry) => entry.profile_id === garden.id,
+  );
+  check("fixture profile owns a space", !!space);
+  const previousServices = globalThis.Services;
+  globalThis.Services = {
+    clearData: {
+      deleteDataFromOriginAttributesPattern: (_pattern, callback) =>
+        callback.onDataDeleted(1),
+    },
+  };
+  let refused;
+  try {
+    refused = await Profiles.remove({ profile: garden.id });
+  } finally {
+    globalThis.Services = previousServices;
+  }
+  check(
+    "a failed container erase refuses the profile removal",
+    refused.accepted === false,
+  );
+  check(
+    "the refused profile is still listed",
+    (await Profiles.get()).profiles.some((profile) => profile.id === garden.id),
+  );
+  check(
+    "the refused profile keeps its space",
+    __spacesState().spaces.some((entry) => entry.id === space.id),
+  );
+}
+
 // === Avatar ================================================================
 {
   reset();

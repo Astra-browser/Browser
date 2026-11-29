@@ -42,6 +42,7 @@
 
 import { addEventListener, emit } from "./Events.sys.mjs";
 import { refuse } from "./Operations.sys.mjs";
+import { releaseSpaceContext } from "./Containers.sys.mjs";
 import {
   Tabs,
   __adoptSpace,
@@ -902,6 +903,13 @@ export const Profiles = {
     if (typeof profile !== "string" || profile === "") return no();
     const native = await nativeForUse();
     if (!native) return no();
+    // Every space's container store is erased before the profile record is
+    // removed. A failed erase keeps the profile and its spaces so the deletion
+    // can be retried instead of reporting success over retained data.
+    const owned = spacesForProfile(profile).map((space) => space.id);
+    for (const space of owned) {
+      if (!(await releaseSpaceContext(space))) return no();
+    }
     let removed = false;
     try {
       removed = (await native.remove(profile)) === true;
@@ -912,7 +920,6 @@ export const Profiles = {
     // Every space of the profile leaves with it: its tabs close and
     // `deleteSpace` releases each container and its site data before it
     // reports success. Spaces are never handed to another profile.
-    const owned = spacesForProfile(profile).map((space) => space.id);
     unbindProfileSpace(profile);
     for (const space of owned) {
       await Tabs.deleteSpace({

@@ -32,7 +32,7 @@ import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
 const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).href);
 const { Containers, __userContextIdFor, __resetContainersForTests, releaseSpaceContext, userContextForSpace } = await import(pathToFileURL(path.join(HOST, "Containers.sys.mjs")).href);
-const { Tabs, __spacesState } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
+const { Tabs, __spacesState, __tabsState } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
 
 function checkEnv(name, res, rid) {
   check(`${name} echoes request_id`, res.request_id === rid);
@@ -427,6 +427,12 @@ reset();
     check(
       "refused deletion keeps the space",
       __spacesState().spaces.some((entry) => entry.id === gateSpace.id),
+    );
+    check(
+      "refused deletion closes the space's tabs before the erase",
+      [...__tabsState().tabs.values()].every(
+        (tab) => tab.space_id !== gateSpace.id,
+      ),
     );
     servicesFailFlags = 0;
     const allowed = await Tabs.deleteSpace({ request_id: "gate-allowed", space: gateSpace.id });

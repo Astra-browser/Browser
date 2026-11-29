@@ -1188,14 +1188,9 @@ export const Tabs = {
       }
       if (owned <= 1) return { operation_id: null, accepted: false };
     }
-    // The space's container store must be gone before the model reports the
-    // deletion. A profile removal takes the whole profile directory with it,
-    // so only a space deletion refuses on a failed erase.
-    const released = await releaseSpaceContext(space);
-    if (!removingProfile && !released) {
-      return { operation_id: null, accepted: false };
-    }
     // Its tabs close with it: a tab cannot outlive the space that held it.
+    // Close them before the erase — a live page in the container could write
+    // storage during the awaited cleaner and survive the confirmation.
     for (const id of [..._order].filter((id) => _tabs.get(id)?.space_id === space)) {
       const closedWindowId = _tabs.get(id)?.window_id ?? DEFAULT_WINDOW_ID;
       _tabs.delete(id);
@@ -1203,6 +1198,17 @@ export const Tabs = {
       const i = _order.indexOf(id);
       if (i >= 0) _order.splice(i, 1);
       emit("tab.closed", { astra_tab_id: id, window_id: closedWindowId });
+    }
+    // Only the running profile's directory holds this process's containers.
+    // A space of another profile belongs to that profile's own spaces, which
+    // `Profiles.remove` has already released before it removed the record.
+    if (target.profile_id === _activeProfileId) {
+      const released = await releaseSpaceContext(space);
+      // `Profiles.remove` releases every owned space first, so its repeat here
+      // is idempotent; only a direct space deletion refuses on a failed erase.
+      if (!removingProfile && !released) {
+        return { operation_id: null, accepted: false };
+      }
     }
     _spaces.splice(at, 1);
     emit("space.deleted", { space });
