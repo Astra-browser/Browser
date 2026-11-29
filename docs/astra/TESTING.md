@@ -39,6 +39,8 @@ repaired, never to make the run look complete.
 |---|---|
 | `./setup.sh --dry-run` + `tests/contract/setup_model.mjs` | The public one-command install path still parses and plans on Linux/Windows (CI `setup-dry-run`) |
 | `tests/contract/*.mjs` | Wire shapes, fences, state machines (Node, no browser) |
+| `node tools/comment-rules.mjs` | ADR-0002: unreferenced fix comments and commented-out code fail tree-wide, and every added file must not be more than 20% comment by non-blank lines (licence and doc comments excluded). Run by CI (`comment-rules`) and `bun run check`; `--density all --report` prints the pre-existing debt |
+| `node tests/contract/comment_rules.mjs` | The gate above: 19 fixtures proving each rule fires, with references, and does not fire on prose, strings, doc comments or generated bindings |
 | `node --test ui/shell/src` | Shell pure logic (slot state, stage rect, host model) |
 | `bun run --filter @astra/frame check` | Svelte/TS types, lint, 1200+ unit/component tests |
 | `tests/contract/shell_app_chrome.py` | The packaged chrome window boots, app frame host mode, no legacy paths |
