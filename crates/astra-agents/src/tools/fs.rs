@@ -115,6 +115,21 @@ impl ScopedFs {
         Ok(path)
     }
 
+    /// Canonicalize `path` and require the result to stay inside the jail.
+    /// A directory entry swapped after resolution fails here, because the
+    /// canonical target is recomputed from the pathname as it is now.
+    fn canonical_inside_root(&self, path: &Path) -> Result<PathBuf, ToolError> {
+        let canonical = path
+            .canonicalize()
+            .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
+        if !canonical.starts_with(&self.root) {
+            return Err(ToolError::Denied(format!(
+                "path escapes the workspace root: {path:?}"
+            )));
+        }
+        Ok(canonical)
+    }
+
     /// Open one validated file and bind the checks to the object held.
     fn open_file(&self, path: &Path) -> Result<File, ToolError> {
         let file = File::open(path).map_err(|e| ToolError::Failed(e.to_string()))?;
@@ -126,12 +141,10 @@ impl ScopedFs {
                 "fs_read needs a file, not a directory".to_owned(),
             ));
         }
-        // The handle is what gets read, so a directory entry swapped after
-        // resolution is caught here rather than trusted.
-        let landed = path
-            .canonicalize()
-            .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
-        if landed != path {
+        // The handle is what gets read. If the entry was swapped for a link
+        // after resolution, the pathname no longer canonicalizes to itself and
+        // the read is refused instead of trusting the name.
+        if self.canonical_inside_root(path)? != path {
             return Err(ToolError::Denied(format!(
                 "refusing {path:?}: the path changed while it was being opened"
             )));
@@ -157,11 +170,17 @@ impl ScopedFs {
     }
 
     /// Write `content` at `path` by publishing a new file, never by modifying
-    /// an existing object in place.
+    /// an existing object in place. The directory and the temporary object are
+    /// re-validated before content is written and again before the rename.
     fn publish(&self, path: &Path, content: &str) -> Result<(), ToolError> {
         let parent = path
             .parent()
             .ok_or_else(|| ToolError::Invalid("fs path names no file".to_owned()))?;
+        if self.canonical_inside_root(parent)? != parent {
+            return Err(ToolError::Denied(format!(
+                "refusing {path:?}: the directory changed while the file was being written"
+            )));
+        }
         let mut permissions = None;
         match fs::symlink_metadata(path) {
             Ok(meta) => {
@@ -181,16 +200,17 @@ impl ScopedFs {
             Err(e) => return Err(ToolError::Failed(e.to_string())),
         }
         let mut temp = TempFile::create(parent)?;
-        let landed = temp
-            .path
-            .canonicalize()
-            .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
-        if !landed.starts_with(&self.root) {
+        if self.canonical_inside_root(&temp.path)? != temp.path {
             return Err(ToolError::Denied(format!(
-                "path escapes the workspace root: {path:?}"
+                "refusing {path:?}: the temporary file left the workspace root"
             )));
         }
-        temp.write(content.as_bytes(), permissions)?;
+        temp.write_and_close(content.as_bytes(), permissions)?;
+        if self.canonical_inside_root(&temp.path)? != temp.path {
+            return Err(ToolError::Denied(format!(
+                "refusing {path:?}: the temporary file left the workspace root"
+            )));
+        }
         fs::rename(&temp.path, path).map_err(|e| ToolError::Failed(e.to_string()))?;
         Ok(())
     }
@@ -238,20 +258,18 @@ impl TempFile {
         )))
     }
 
-    fn write(
+    fn write_and_close(
         &mut self,
         content: &[u8],
         permissions: Option<fs::Permissions>,
     ) -> Result<(), ToolError> {
-        let mut file = self
-            .file
-            .take()
-            .ok_or_else(|| ToolError::Failed("temporary file is already closed".to_owned()))?;
-        file.write_all(content)
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)
+        if let Some(mut file) = self.file.take() {
+            file.write_all(content)
                 .map_err(|e| ToolError::Failed(e.to_string()))?;
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)
+                    .map_err(|e| ToolError::Failed(e.to_string()))?;
+            }
         }
         Ok(())
     }
