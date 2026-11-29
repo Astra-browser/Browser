@@ -28,6 +28,14 @@ directory first:
 """
 import os
 
+# Firefox 160 hardened Marionette: entering the chrome context now requires
+# MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1. The 153-era harness passed
+# `-remote-allow-system-access` on the command line instead, which 160 no longer
+# honours. Every probe that sets context to chrome fails without this, and the
+# failure reads as "the browser is broken" rather than "the harness is stale"
+# (D-62).
+os.environ.setdefault("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1")
+
 ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 )
