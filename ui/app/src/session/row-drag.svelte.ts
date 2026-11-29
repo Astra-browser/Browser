@@ -61,6 +61,8 @@ export class RowDrag {
 
   #options: Options;
   #down: { x: number; y: number } | null = null;
+  /** The pointer that pressed: only its moves, release and cancel act. */
+  #pointerId: number | null = null;
   #id = "";
   #dragging = false;
   #capture: { element: HTMLElement; pointerId: number } | null = null;
@@ -86,6 +88,7 @@ export class RowDrag {
     // follow the next move: a stray icon with no drag behind it.
     if (this.#down !== null || this.#dragging) this.#reset();
     this.#down = { x: event.clientX, y: event.clientY };
+    this.#pointerId = event.pointerId;
     this.#id = id;
     this.#dragging = false;
   }
@@ -93,6 +96,10 @@ export class RowDrag {
   move(event: PointerEvent) {
     const start = this.#down;
     if (start === null) return;
+    // The gesture belongs to the pointer that pressed. Another finger, a pen
+    // hover or the mouse moving elsewhere must neither steer the card nor
+    // clear the press with its own button state.
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     // A release that the frame never saw (another surface took the pointer)
     // must not leave a press armed; the next hover would otherwise begin a
     // drag from a button that is no longer held.
@@ -205,6 +212,7 @@ export class RowDrag {
 
   cancel(event: PointerEvent) {
     if (this.#down === null && !this.#dragging) return;
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     this.#unlisten();
     this.#release(event);
     this.#reorder?.release();
@@ -260,12 +268,14 @@ export class RowDrag {
   #onPointerUp = (event: PointerEvent) => {
     // Only the press that owns the gesture releases it.
     if (event.button !== 0) return;
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     this.up(event);
   };
   #onPointerCancel = (event: PointerEvent) => this.cancel(event);
   #onPointerMove = (event: PointerEvent) => this.move(event);
   #onLostCapture = (event: PointerEvent) => {
     if (!this.#dragging || this.#down === null) return;
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     // Capture is lost only while the gesture is still live when the row is
     // gone; its release will never arrive here. Drop the card with the row.
     if (this.#capture === null || this.#capture.pointerId === event.pointerId) this.abandon();
@@ -312,6 +322,7 @@ export class RowDrag {
       this.#frame = 0;
     }
     this.#down = null;
+    this.#pointerId = null;
     this.#id = "";
     this.#dragging = false;
     this.#capture = null;

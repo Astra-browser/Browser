@@ -240,6 +240,50 @@ test("a move the row never sees still steers the drag past the last row", async 
   expect(native.setEssential).toHaveBeenCalledWith("a", false, null);
 });
 
+test("another pointer neither steers the drag nor ends it", async () => {
+  const { row } = await list();
+  const handle = row("a").querySelector<HTMLElement>(".tab-open")!;
+  const target = row("c").getBoundingClientRect();
+  const to = { x: target.left + 20, y: target.bottom - 4 };
+  const { init } = drag(handle, to);
+  await frame();
+  const held = {
+    dragged: row("a").style.transform,
+    passed: row("b").style.transform,
+  };
+  expect(held.dragged).toContain("translateY(");
+
+  // A second finger holds the button while moving elsewhere, a pen hovers
+  // with no button at all, and the second finger lifts.
+  const foreignMove = {
+    bubbles: true,
+    button: 0,
+    clientX: 8,
+    clientY: 380,
+    isPrimary: false,
+  };
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { ...foreignMove, pointerId: 2, pointerType: "touch", buttons: 1 }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { ...foreignMove, pointerId: 3, pointerType: "pen", buttons: 0 }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { ...foreignMove, pointerId: 2, pointerType: "touch", buttons: 0 }),
+  );
+  await frame();
+
+  expect(row("a").style.transform).toBe(held.dragged);
+  expect(row("b").style.transform).toBe(held.passed);
+  expect(document.querySelector(".drag-card")).not.toBeNull();
+  expect(native.setEssential).not.toHaveBeenCalled();
+
+  // The pointer that pressed still lands the drop where it was held.
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: to.x, clientY: to.y }));
+  await expect.poll(() => native.setEssential.mock.calls.length).toBe(1);
+  expect(native.setEssential).toHaveBeenCalledWith("a", false, "d");
+});
+
 test("a tab carried out of its list shows a card with its title, and the far half of the last row means after it", async () => {
   const { row } = await list("pinned");
   const handle = row("a").querySelector<HTMLElement>(".tab-open")!;

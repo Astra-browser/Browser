@@ -218,13 +218,16 @@ def main():
         # focus and the column owns the one address field. (On a page the
         # address is edited in the launcher, which Ctrl+L also opens.)
         home = next((tab.get("astra_tab_id") for tab in model() if not tab.get("url")), None)
+        check("the window has a New Tab to focus from", home is not None)
         if home is not None:
             session.js("return Services.astraHost.Tabs.select({request_id:'home',"
                        " astra_tab_id: arguments[0]}).then(r => JSON.stringify(r));",
                        [home])
-            wait(lambda: session.js("(()=>{" + APP +
-                 "return !!d.querySelector('main#astra-stage[data-astra-new-tab]');"
-                 "})()"), 10)
+            home_ready = wait(lambda: session.js(
+                "return (()=>{" + APP +
+                "return !!d.querySelector('main#astra-stage[data-astra-new-tab]');"
+                "})()"), 10)
+            check("the New Tab came to the front", bool(home_ready))
         session.js("return (()=>{" + APP +
                    "const stage = d.querySelector('main') || d.body;"
                    "stage.setAttribute('tabindex', '-1'); stage.focus();"
