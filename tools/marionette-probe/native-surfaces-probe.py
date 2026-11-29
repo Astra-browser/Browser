@@ -1027,6 +1027,18 @@ const done = arguments[arguments.length - 1];
         },
       };
 
+      // A real feature id and engine id: the old code would have asked
+      // Remote Settings for inference options, started an "inference" child
+      // process and requested the model from the hub. The row is red if any of
+      // those appear, not only if the refusal string is missing.
+      const engineOptions = {
+        engineId: "smart-tab-topic-engine",
+        featureId: "smart-tab-topic",
+        taskName: "text2text-generation",
+        dtype: "q8",
+        backend: "best-onnx",
+        timeoutMS: 120000,
+      };
       err = null;
       try {
         await createEngine(engineOptions, null, AbortSignal.timeout(3000));
@@ -1786,7 +1798,6 @@ def main():
             json.dumps(ai_window)[:900]))
         ai_effects = entry.get("ai.sideEffects") or {}
         ai_glean = ai_effects.get("glean") or {}
-        ai_values = (ai_glean.get("after") or {}).get("values") or {}
         ai_inference = ai_effects.get("inference") or {}
         ai_stores = ai_effects.get("stores") or {}
         checks.append(check(
@@ -1799,21 +1810,40 @@ def main():
             json.dumps({"observer": ai_effects.get("observerRegistered"),
                         "inference": ai_inference,
                         "requests": ai_effects.get("requests")})[:700]))
+        def glean_clean(snapshot):
+            snapshot = snapshot or {}
+            values = snapshot.get("values") or {}
+            supported = snapshot.get("supported") or {}
+            return (
+                bool(values)
+                and len(values) == len(supported)
+                and all(supported.values())
+                and all(value is None for value in values.values())
+            )
+
         checks.append(check(
             results,
             "no AI path records Glean telemetry",
-            bool(ai_values)
-            and not ai_glean.get("changed")
-            and all(value != "unsupported" for value in ai_values.values()),
+            glean_clean(ai_glean.get("before"))
+            and glean_clean(ai_glean.get("after"))
+            and not ai_glean.get("changed"),
             json.dumps(ai_glean)[:900]))
+        ai_inventory = entry.get("ai.inventory") or {}
+        ai_entries = ai_inventory.get("entries") or []
+        chat_store_state = next(
+            (row.get("state") or {}
+             for row in ai_entries if row.get("name") == "ChatStore"),
+            {},
+        )
         checks.append(check(
             results,
             "no AI path opens a store file",
             ai_stores.get("readable") is True
-            and (ai_stores.get("before") or []) == (ai_stores.get("after") or []),
-            json.dumps(ai_stores)[:700]))
-        ai_inventory = entry.get("ai.inventory") or {}
-        ai_entries = ai_inventory.get("entries") or []
+            and (ai_stores.get("before") or []) == []
+            and (ai_stores.get("after") or []) == []
+            and chat_store_state.get("fileExists") is False,
+            json.dumps({"stores": ai_stores,
+                        "chatStore": chat_store_state})[:700]))
         required_inventory = {
             "AIWindow",
             "GenAI",
