@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
-const { WebExtensions, viewForAddon, addonSidebarOnly } = await import(pathToFileURL(path.join(HOST, "WebExtensions.sys.mjs")).href);
+const { WebExtensions, viewForAddon, addonSidebarOnly, __resetWebExtensionsForTests } = await import(pathToFileURL(path.join(HOST, "WebExtensions.sys.mjs")).href);
 const { addEventListener } = await import(pathToFileURL(path.join(HOST, "Events.sys.mjs")).href);
 
 const running = viewForAddon({
@@ -210,10 +210,13 @@ const manifests = new Map([
 ]);
 const installedAddons = [];
 const addonListeners = new Set();
+// Models the module-realm AddonManager that can list only builtins while
+// still resolving an addon by id and delivering its events.
+let moduleListsBuiltinsOnly = false;
 const fakeManager = {
   readyPromise: Promise.resolve(),
   async getAddonsByTypes() {
-    return installedAddons.slice();
+    return moduleListsBuiltinsOnly ? [] : installedAddons.slice();
   },
   async getAddonByID(id) {
     return installedAddons.find((addon) => addon.id === id) ?? null;
@@ -316,11 +319,139 @@ check(
 );
 
 WebExtensions.detach({ window: actionWindow });
-stopProjections();
 check(
   "teardown removes the AddonManager listener",
   addonListeners.size === 0,
 );
+
+// --- a restart keeps a preinstalled extension ------------------------------
+// #18 finding: a module-realm AddonManager can list only builtins, so an
+// extension installed before the shell started never gets an event. The watch
+// is seeded from the window's active policies instead.
+__resetWebExtensionsForTests();
+moduleListsBuiltinsOnly = true;
+installedAddons.length = 0;
+const preinstalled = {
+  ...actionAddon,
+  id: "preinstalled@astra.test",
+  name: "Preinstalled",
+};
+installedAddons.push(preinstalled);
+manifests.set(preinstalled.id, {
+  browser_action: { default_title: "Preinstalled" },
+});
+const preinstalledPolicy = {
+  id: preinstalled.id,
+  manifest: manifests.get(preinstalled.id),
+};
+globalThis.WebExtensionPolicy.getActiveExtensions = () => [preinstalledPolicy];
+actionWindow.gUnifiedExtensions.getActivePolicies = () => [preinstalledPolicy];
+
+WebExtensions.install({ window: actionWindow });
+await new Promise((resolve) => setTimeout(resolve, 200));
+check(
+  "a preinstalled extension is seeded from the window's active policies",
+  latestActions().includes(preinstalled.id),
+);
+check(
+  "the seeded extension is listed without waiting for an addon event",
+  (await WebExtensions.list()).some((view) => view.id === preinstalled.id),
+);
+WebExtensions.detach({ window: actionWindow });
+check(
+  "the restart teardown removes the listener too",
+  addonListeners.size === 0,
+);
+
+// --- teardown during a pending setup registers no listener -----------------
+// #18 finding: detaching while watchAddons() awaits AddonManager must cancel
+// that setup instead of attaching after the last window is gone.
+__resetWebExtensionsForTests();
+const slowListeners = new Set();
+let releaseManager = null;
+const slowManager = {
+  readyPromise: new Promise((resolve) => {
+    releaseManager = resolve;
+  }),
+  async getAddonsByTypes() {
+    return [];
+  },
+  async getAddonByID() {
+    return null;
+  },
+  addAddonListener(listener) {
+    slowListeners.add(listener);
+  },
+  removeAddonListener(listener) {
+    slowListeners.delete(listener);
+  },
+};
+const realChromeUtils = globalThis.ChromeUtils;
+globalThis.ChromeUtils = {
+  importESModule(url) {
+    if (url.includes("AddonManager")) return { AddonManager: slowManager };
+    return realChromeUtils.importESModule(url);
+  },
+};
+WebExtensions.install({ window: actionWindow });
+WebExtensions.detach({ window: actionWindow });
+releaseManager();
+await new Promise((resolve) => setTimeout(resolve, 100));
+check(
+  "a detach during a pending setup leaves no listener",
+  slowListeners.size === 0,
+);
+globalThis.ChromeUtils = realChromeUtils;
+
+// --- a nearby change gets its own settling period --------------------------
+// #18 finding: scheduleActionSettle() kept the first change's deadlines, so a
+// second install 1.1 s later never refreshed after its action became ready.
+__resetWebExtensionsForTests();
+installedAddons.length = 0;
+globalThis.WebExtensionPolicy.getActiveExtensions = () => [];
+actionWindow.gUnifiedExtensions.getActivePolicies = () => [];
+globalThis.ChromeUtils = {
+  importESModule(url) {
+    if (url.includes("AddonManager")) return { AddonManager: fakeManager };
+    throw new Error(`not available in this contract test: ${url}`);
+  },
+};
+const firstAddon = { ...actionAddon, id: "first@astra.test", name: "First" };
+const lateAddon = { ...actionAddon, id: "late@astra.test", name: "Late" };
+manifests.set(firstAddon.id, {
+  browser_action: { default_title: "First" },
+});
+manifests.set(lateAddon.id, { browser_action: { default_title: "Late" } });
+let lateReadyAt = Infinity;
+const baseBrowserActionFor =
+  actionWindow.gUnifiedExtensions.browserActionFor.bind(
+    actionWindow.gUnifiedExtensions,
+  );
+actionWindow.gUnifiedExtensions.browserActionFor = (policy) => {
+  if (
+    policy?.manifest?.browser_action?.default_title === "Late" &&
+    Date.now() < lateReadyAt
+  ) {
+    return null;
+  }
+  return baseBrowserActionFor(policy);
+};
+
+installedAddons.push(firstAddon);
+WebExtensions.install({ window: actionWindow });
+await new Promise((resolve) => setTimeout(resolve, 150));
+for (const listener of addonListeners) listener.onInstalled(firstAddon);
+await new Promise((resolve) => setTimeout(resolve, 1100));
+lateReadyAt = Date.now() + 400;
+installedAddons.push(lateAddon);
+for (const listener of addonListeners) listener.onInstalled(lateAddon);
+await new Promise((resolve) => setTimeout(resolve, 1500));
+check(
+  "a second change restarts the settling deadlines",
+  latestActions().includes(lateAddon.id),
+);
+WebExtensions.detach({ window: actionWindow });
+stopProjections();
 
 console.log(
   `\nwebext view contract: ${failed === 0 ? "PASS" : "FAIL"} (${passed} checks, ${failed} failed)`,

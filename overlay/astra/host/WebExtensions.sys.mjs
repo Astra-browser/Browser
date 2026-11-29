@@ -69,9 +69,15 @@ let _actionTimer = null;
 let _actionsOff = null;
 let _addonWatchManager = null;
 let _addonWatch = null;
+let _addonWatchPending = null;
+// Bumped by teardown so a setup that is still awaiting AddonManager cannot
+// attach its listener after the last window detached.
+let _addonWatchEpoch = 0;
 // Extensions AddonManager reported. A module-realm AddonManager can enumerate
 // only the builtins while still delivering the extension in its events, so the
-// projection merges what it lists with what it was told about.
+// projection merges what it lists with what it was told about, seeded once
+// from the window's active policies so an extension installed before the
+// shell started is present without waiting for an event that already happened.
 const _knownAddons = new Map();
 const _settleTimers = new Set();
 
@@ -344,6 +350,7 @@ function emptyActions(revision, profileId = "default", tabId = null) {
 }
 
 async function actionsForWindow(win, revision) {
+  if (_addonWatchPending !== null) await _addonWatchPending;
   const manager = await addonManager();
   const selected = win?.gBrowser?.selectedTab ?? null;
   const state = __tabsState();
@@ -504,7 +511,8 @@ function scheduleActions() {
  */
 function scheduleActionSettle() {
   scheduleActions();
-  if (_settleTimers.size > 0) return;
+  for (const timer of _settleTimers) clearTimeout(timer);
+  _settleTimers.clear();
   for (const delay of [300, 1_200]) {
     const timer = setTimeout(() => {
       _settleTimers.delete(timer);
@@ -555,23 +563,90 @@ function policyFor(win, id) {
   }
 }
 
-async function watchAddons() {
-  if (_addonWatch !== null) return;
-  const manager = await addonManager();
-  if (!manager?.addAddonListener) return;
-  const listener = addonChangeListener();
+/** Active extension policies this window can see, with or without AddonManager
+ *  enumeration: `getActivePolicies` filters by the window's private-browsing
+ *  access, `getActiveExtensions` covers the rest of the process. */
+function activePolicies(win) {
+  const policies = new Map();
+  const add = (policy) => {
+    const id = policy?.id ?? policy?.extension?.id;
+    if (typeof id === "string" && id !== "" && !policies.has(id)) {
+      policies.set(id, policy);
+    }
+  };
   try {
-    manager.addAddonListener(listener);
+    for (const policy of win?.gUnifiedExtensions?.getActivePolicies?.() ?? []) {
+      add(policy);
+    }
   } catch {
-    return;
+    // The window has no unified extensions (or is already gone).
   }
-  _addonWatchManager = manager;
-  _addonWatch = listener;
+  try {
+    for (const policy of
+      globalThis.WebExtensionPolicy?.getActiveExtensions?.() ?? []) {
+      add(policy);
+    }
+  } catch {
+    // No policy registry in this realm (Node tests).
+  }
+  return [...policies.values()];
+}
+
+/** Recover the extensions that already existed before the watch attached. */
+async function seedKnownAddons(manager, win) {
+  let seeded = 0;
+  for (const policy of activePolicies(win)) {
+    const id = policy?.id ?? policy?.extension?.id;
+    if (typeof id !== "string" || id === "" || _knownAddons.has(id)) continue;
+    try {
+      const addon = await manager.getAddonByID(id);
+      if (addon && typeof addon.id === "string") {
+        _knownAddons.set(addon.id, addon);
+        seeded += 1;
+      }
+    } catch {
+      // An addon that cannot be resolved yet is left to its events.
+    }
+  }
+  return seeded;
+}
+
+function watchAddons(win = null) {
+  if (_addonWatch !== null) return Promise.resolve(0);
+  if (_addonWatchPending !== null) return _addonWatchPending;
+  const epoch = _addonWatchEpoch;
+  const setup = (async () => {
+    const manager = await addonManager();
+    if (epoch !== _addonWatchEpoch) return 0;
+    if (!manager?.addAddonListener) return 0;
+    const listener = addonChangeListener();
+    try {
+      manager.addAddonListener(listener);
+    } catch {
+      return 0;
+    }
+    _addonWatchManager = manager;
+    _addonWatch = listener;
+    return seedKnownAddons(manager, win);
+  })();
+  _addonWatchPending = setup;
+  setup.then(
+    (seeded) => {
+      if (_addonWatchPending === setup) _addonWatchPending = null;
+      if (seeded > 0 && epoch === _addonWatchEpoch) scheduleActions();
+    },
+    () => {
+      if (_addonWatchPending === setup) _addonWatchPending = null;
+    },
+  );
+  return setup;
 }
 
 function unwatchAddons() {
   for (const timer of _settleTimers) clearTimeout(timer);
   _settleTimers.clear();
+  _addonWatchEpoch += 1;
+  _addonWatchPending = null;
   if (_addonWatch === null) return;
   const manager = _addonWatchManager;
   const listener = _addonWatch;
@@ -770,7 +845,7 @@ export const WebExtensions = {
     if (!win) return false;
     hookPromptWindow(win);
     ACTION_WINDOWS.add(win);
-    void watchAddons();
+    void watchAddons(win);
     if (!_actionsOff) {
       _actionsOff = addEventListener((event) => {
         if (
@@ -903,6 +978,7 @@ export const WebExtensions = {
   },
 
   async list() {
+    if (_addonWatchPending !== null) await _addonWatchPending;
     const manager = await addonManager();
     if (!manager) return [];
     try {
@@ -1315,6 +1391,8 @@ export const WebExtensions = {
 // calls this.
 export function __resetWebExtensionsForTests() {
   __resetChromeExtensionsForTests();
+  unwatchAddons();
+  _knownAddons.clear();
   PROMPTS.clear();
   _activePrompt = null;
   _autoAnswer = null;
