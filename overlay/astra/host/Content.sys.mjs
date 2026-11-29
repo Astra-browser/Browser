@@ -42,7 +42,7 @@ import { Blocker } from "./Blocker.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
 import { __flushSpaceHistory, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
-import { releaseSpaceContext, userContextForSpace } from "./Containers.sys.mjs";
+import { userContextForSpace } from "./Containers.sys.mjs";
 import {
   ContentHide,
   createBlockerCosmeticProvider,
@@ -1774,14 +1774,6 @@ export const Content = {
           if (url) {
             loadIn(id, url, true);
           }
-        }
-        return;
-      }
-      if (event.type === "space.deleted" && event.data?.space) {
-        if (!releaseSpaceContext(event.data.space)) {
-          // The identity store could not be read or the space's container
-          // survived: never report a clean deletion when site data remains.
-          emit("container.release_failed", { space: event.data.space });
         }
         return;
       }

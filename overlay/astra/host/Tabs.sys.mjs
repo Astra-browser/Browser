@@ -16,6 +16,7 @@
 import { emit } from "./Events.sys.mjs";
 import { HOST_API_VERSION, admitted, err, ok } from "./Envelope.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
+import { releaseSpaceContext } from "./Containers.sys.mjs";
 
 export { HOST_API_VERSION };
 
@@ -1186,6 +1187,13 @@ export const Tabs = {
         return { operation_id: null, accepted: false };
       }
       if (owned <= 1) return { operation_id: null, accepted: false };
+    }
+    // The space's container store must be gone before the model reports the
+    // deletion. A profile removal takes the whole profile directory with it,
+    // so only a space deletion refuses on a failed erase.
+    const released = await releaseSpaceContext(space);
+    if (!removingProfile && !released) {
+      return { operation_id: null, accepted: false };
     }
     // Its tabs close with it: a tab cannot outlive the space that held it.
     for (const id of [..._order].filter((id) => _tabs.get(id)?.space_id === space)) {

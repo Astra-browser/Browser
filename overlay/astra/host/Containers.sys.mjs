@@ -114,16 +114,31 @@ function contextOfIdentity(identity) {
   return Number.isSafeInteger(context) && context > 0 ? context : 0;
 }
 
-/** Erase one `userContextId`'s site data, even when its identity row is gone. */
+/** Erase one `userContextId`'s site data, even when its identity row is gone.
+ *  Resolves false when the engine reports any cleaner failed. */
 function eraseContextSiteData(userContextId) {
-  if (!userContextId) return;
-  try {
-    globalThis.Services?.clearData?.deleteDataFromOriginAttributesPattern?.({
-      userContextId,
-    });
-  } catch {
-    // `remove` already ran the same eraser; the caller verifies the result.
+  if (!userContextId) return Promise.resolve(true);
+  const services = globalThis.Services;
+  if (!services) return Promise.resolve(true); // Node model: no site data.
+  const clearData = services.clearData;
+  if (!clearData?.deleteDataFromOriginAttributesPattern) {
+    return Promise.resolve(false);
   }
+  return new Promise((resolve) => {
+    try {
+      clearData.deleteDataFromOriginAttributesPattern(
+        { userContextId },
+        { onDataDeleted: (failedFlags) => resolve(failedFlags === 0) },
+      );
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function eraseSpaceContext(userContextId) {
+  _jars.delete(userContextId);
+  return eraseContextSiteData(userContextId);
 }
 
 /**
@@ -156,9 +171,12 @@ export function userContextForSpace(space) {
   }
 }
 
-/** Delete a space's identity and site data, resolving the owner from the
- *  profile when this process's cache is cold. Success means both are erased. */
-export function releaseSpaceContext(space) {
+/**
+ * Delete a space's identity and site data, resolving the owner from the
+ * profile when this process's cache is cold. Resolves true only once the data
+ * is erased and no identity for the space survives.
+ */
+export async function releaseSpaceContext(space) {
   if (typeof space !== "string" || !SPACE_ID_RE.test(space)) return false;
   const cached = _spaceContexts.get(space);
   _spaceContexts.delete(space);
@@ -166,10 +184,7 @@ export function releaseSpaceContext(space) {
   if (!svc) {
     // Numeric fallback: `spaceNumber(space)` is the space's durable context.
     const context = cached || spaceNumber(space);
-    if (!context) return true;
-    eraseContextSiteData(context);
-    _jars.delete(context);
-    return true;
+    return context ? eraseSpaceContext(context) : true;
   }
   const listed = liveIdentityList(svc);
   if (listed.error) return false;
@@ -180,27 +195,27 @@ export function releaseSpaceContext(space) {
   // The durable identity beats the cache: a re-minted number can be another
   // space's, so a cache-only match is never erased.
   const claimed = contextOfIdentity(identity);
-  const fallback = spaceNumber(space);
-  const fallbackClaimed =
-    fallback > 0 &&
-    listed.identities.some((entry) => contextOfIdentity(entry) === fallback);
   let removed = false;
+  let erased = true;
   if (claimed) {
     try {
       removed = svc.remove(claimed) === true;
     } catch {
       removed = false;
     }
-    eraseContextSiteData(claimed);
-    _jars.delete(claimed);
+    erased = await eraseSpaceContext(claimed);
   }
+  const fallback = spaceNumber(space);
   // A pre-identity numeric container leaves data no live identity owns.
-  if (fallback > 0 && fallback !== claimed && !fallbackClaimed) {
-    eraseContextSiteData(fallback);
-    _jars.delete(fallback);
+  if (
+    fallback > 0 &&
+    fallback !== claimed &&
+    !listed.identities.some((entry) => contextOfIdentity(entry) === fallback)
+  ) {
+    erased = (await eraseSpaceContext(fallback)) && erased;
   }
-  if (!claimed) return true;
-  if (removed) return true;
+  if (!erased) return false;
+  if (removed || !claimed) return true;
   // Only report success when the profile shows the identity gone.
   const after = liveIdentityList(svc);
   return (

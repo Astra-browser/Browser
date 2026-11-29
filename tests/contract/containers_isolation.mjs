@@ -32,6 +32,7 @@ import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
 const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).href);
 const { Containers, __userContextIdFor, __resetContainersForTests, releaseSpaceContext, userContextForSpace } = await import(pathToFileURL(path.join(HOST, "Containers.sys.mjs")).href);
+const { Tabs, __spacesState } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
 
 function checkEnv(name, res, rid) {
   check(`${name} echoes request_id`, res.request_id === rid);
@@ -276,6 +277,7 @@ reset();
 {
   reset();
   const cleared = [];
+  let servicesFailFlags = 0;
   const identities = new Map();
   let nextId = 1;
   const service = {
@@ -328,7 +330,10 @@ reset();
   };
   globalThis.Services = {
     clearData: {
-      deleteDataFromOriginAttributesPattern: (pattern) => cleared.push(pattern),
+      deleteDataFromOriginAttributesPattern: (pattern, callback) => {
+        cleared.push(pattern);
+        callback?.onDataDeleted(servicesFailFlags);
+      },
     },
   };
 
@@ -344,7 +349,7 @@ reset();
     reset();
     check(
       "cold-cache delete erases the persisted identity",
-      releaseSpaceContext("space-7") === true,
+      (await releaseSpaceContext("space-7")) === true,
     );
     check("cold-cache delete removed the identity row", !identities.has(3));
     check(
@@ -364,7 +369,7 @@ reset();
     reset();
     check(
       "delete of a space that never held a container succeeds",
-      releaseSpaceContext("space-9") === true,
+      (await releaseSpaceContext("space-9")) === true,
     );
 
     // A store that cannot be read is never reported as a clean deletion.
@@ -372,7 +377,7 @@ reset();
     service._failLookup = true;
     check(
       "delete fails when the identity store cannot be read",
-      releaseSpaceContext("space-9") === false,
+      (await releaseSpaceContext("space-9")) === false,
     );
     service._failLookup = false;
 
@@ -383,11 +388,39 @@ reset();
     service._failRemove = true;
     check(
       "delete fails when the identity survives removal",
-      releaseSpaceContext("space-11") === false,
+      (await releaseSpaceContext("space-11")) === false,
     );
     check("a failed removal still erases site data", cleared.some((pattern) => pattern.userContextId === 11));
     check("a failed removal leaves the identity for a retry", identities.has(11));
     service._failRemove = false;
+
+    // Erasure is confirmed through the engine callback: a failed cleaner is a
+    // failed deletion even when the identity row was removed.
+    reset();
+    service.seed(30, "Astra space-30");
+    servicesFailFlags = 1;
+    check(
+      "delete fails when the engine reports a failed cleaner",
+      (await releaseSpaceContext("space-30")) === false,
+    );
+    servicesFailFlags = 0;
+
+    // The space deletion itself must refuse when the erase cannot be
+    // confirmed, rather than reporting success to the caller.
+    reset();
+    await Tabs.createSpace({ request_id: "gate-create", name: "Gate" });
+    const gateSpace = __spacesState().spaces.find((entry) => entry.name === "Gate");
+    check("gate fixture space exists", !!gateSpace);
+    servicesFailFlags = 1;
+    const refused = await Tabs.deleteSpace({ request_id: "gate-refused", space: gateSpace.id });
+    check("space deletion refuses a failed erase", refused.accepted === false);
+    check(
+      "refused deletion keeps the space",
+      __spacesState().spaces.some((entry) => entry.id === gateSpace.id),
+    );
+    servicesFailFlags = 0;
+    const allowed = await Tabs.deleteSpace({ request_id: "gate-allowed", space: gateSpace.id });
+    check("space deletion succeeds once the erase is confirmed", allowed.accepted === true);
 
     // A stale cache entry whose identity was re-minted to another space must
     // not erase that space's data: the durable identity wins over the cache.
@@ -400,7 +433,7 @@ reset();
     identities.delete(20);
     service.seed(20, "Astra space-21");
     const beforeStale = cleared.length;
-    releaseSpaceContext("space-20");
+    await releaseSpaceContext("space-20");
     check(
       "stale cache never erases another space's context",
       identities.has(20) &&
@@ -417,7 +450,7 @@ reset();
     const beforeFallback = cleared.length;
     check(
       "numeric-fallback delete succeeds with a cold cache",
-      releaseSpaceContext("space-4") === true,
+      (await releaseSpaceContext("space-4")) === true,
     );
     check(
       "numeric-fallback delete erases the space's context",
@@ -430,7 +463,7 @@ reset();
     check(
       "numeric-fallback delete with a warm cache succeeds",
       userContextForSpace("space-4") === 3 &&
-        releaseSpaceContext("space-4") === true,
+        (await releaseSpaceContext("space-4")) === true,
     );
     check(
       "numeric-fallback delete erased the warm context",
