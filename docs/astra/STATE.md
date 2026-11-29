@@ -308,6 +308,9 @@ to the generated `bindings.ts`. The event name and payload already exist in
 **Footprint:** ASTRA-0024 adds five counted P2 body lines. The series sat exactly
 on the 4100 ceiling, so `forge/astra-forge/src/main.rs` records a reviewed
 4105 default with that reason; no other patch's counted lines were changed.
+ASTRA-0022's structural AIWindow silence (D-71, #28/#31) adds a further 13
+counted P2/P3 body lines, so D-72 records a reviewed **4118** default; again no
+other patch's counted lines changed.
 
 **Live probe:** `tools/marionette-probe/reader-mode-probe.py` serves a real
 article over HTTP, drives the Astra control, switches tabs mid-state and reads
