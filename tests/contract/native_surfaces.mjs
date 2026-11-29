@@ -343,14 +343,18 @@ check(
 );
 check(
   "the popup keeps the native chrome visible",
-  /:root:where\(:not\(\[data-astra-popup\]\):not\(\[chromehidden~="toolbar"\]\)\)/u.test(
+  /:root:where\(:not\(\[data-astra-popup\]\):not\(\[popup-window\]\):not\(\[chromehidden~="toolbar"\]\)\)/u.test(
     chromeCss,
   ),
 );
 check(
+  "the Firefox 160 popup marker hides the Astra root",
+  /:root\[popup-window\] #astra-root/u.test(chromeCss),
+);
+check(
   "the popup hide rule cannot outrank the native deck dock",
   chromeCss.includes(":root:where(") &&
-    !/:root:not\(\[data-astra-popup\]\):not\(\[chromehidden~="toolbar"\]\)/u.test(
+    !/:root:not\(\[data-astra-popup\]\):not\(\[popup-window\]\):not\(\[chromehidden~="toolbar"\]\)/u.test(
       chromeCss,
     ),
 );

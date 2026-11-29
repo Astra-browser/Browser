@@ -112,6 +112,7 @@ function Get-AstraProbeRegistry {
         "tab_switch_seam"        = @{ path = "tools/marionette-probe/tab-switch-seam-probe.py"; args = "dirs" }
         "tab_reassert"           = @{ path = "tools/marionette-probe/tab-reassert-probe.py"; args = "outdir" }
         "popup_window"           = @{ path = "tools/marionette-probe/popup-window-probe.py"; args = "outdir" }
+        "extension_entry"        = @{ path = "tools/marionette-probe/extension-entry-probe.py"; args = "outdir" }
         "sidebar_strip"          = @{ path = "tools/marionette-probe/sidebar-strip-probe.py"; args = "outdir" }
         "fullscreen"             = @{ path = "tools/marionette-probe/fullscreen-probe.py"; args = "none" }
         "chrome_ext"             = @{ path = "tools/perf/stress/chrome_ext_probe.py"; args = "outdir" }
