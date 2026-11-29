@@ -136,6 +136,7 @@ else
     "downloads_history:tools/marionette-probe/downloads-history-probe.py:outdir"
     "gallery:tools/marionette-probe/gallery-probe.py:outdir"
     "tab_order:tools/marionette-probe/tab-order-probe.py:outdir"
+    "keyboard:tools/marionette-probe/keyboard-probe.py:outdir"
     "tabs_churn:tools/marionette-probe/tabs-churn-probe.py:outdir"
     "split_view:tools/marionette-probe/split-view-probe.py:dirs"
     "edge_matrix:tools/marionette-probe/edge-matrix.py:dirs"

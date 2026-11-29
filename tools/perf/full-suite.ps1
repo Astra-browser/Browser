@@ -60,6 +60,7 @@ function Get-AstraProbeRegistry {
         "downloads_history"      = @{ path = "tools/marionette-probe/downloads-history-probe.py"; args = "outdir" }
         "gallery"                = @{ path = "tools/marionette-probe/gallery-probe.py"; args = "outdir" }
         "tab_order"              = @{ path = "tools/marionette-probe/tab-order-probe.py"; args = "outdir" }
+        "keyboard"               = @{ path = "tools/marionette-probe/keyboard-probe.py"; args = "outdir" }
         "tabs_churn"             = @{ path = "tools/marionette-probe/tabs-churn-probe.py"; args = "outdir" }
         "split_view"             = @{ path = "tools/marionette-probe/split-view-probe.py"; args = "dirs" }
         "sessionstore"           = @{ path = "tools/perf/stress/sessionstore_probe.py"; args = "none" }

@@ -125,6 +125,14 @@ const REGISTRY = [
   // macOS has its own full screen key, and F11 there shows the desktop.
   command("window.fullscreen", "Full Screen", otherOnly("F11"), "keys"),
   command("url.focus", "Open Location", same("CmdOrCtrl+L"), "view"),
+  // F6 is the keyboard's own way to the address field. Windows and Linux own
+  // it here; macOS keeps its own full-keyboard-access keys.
+  alternate(
+    "url.focus.alt",
+    "Open Location (Alternate)",
+    otherOnly("F6"),
+    "url.focus",
+  ),
   command("zoom.in", "Zoom In", same("CmdOrCtrl+="), "view"),
   command("zoom.out", "Zoom Out", same("CmdOrCtrl+-"), "view"),
   command("zoom.reset", "Actual Size", same("CmdOrCtrl+0"), "view"),

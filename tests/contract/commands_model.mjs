@@ -13,10 +13,11 @@
 // Usage: node tests/contract/commands_model.mjs
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
 import { strict as assert } from "node:assert";
+import { readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { loadSurfaces } from "./lib/surfaces.mjs";
-import { HOST, UI, check, passed, failed } from "./lib/harness.mjs";
+import { HOST, ROOT, UI, check, passed, failed } from "./lib/harness.mjs";
 
 const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).href);
 const { Commands, addEventListener, __resetForTests } = HostAPI;
@@ -164,6 +165,46 @@ for (const id of [
     "tab.next leaves the other window's selection alone",
     inB.selected_tab_id === b1,
     JSON.stringify({ selected: inB.selected_tab_id, b1 }),
+  );
+}
+
+// === The closed-tab stack is the module this engine ships =================
+// 160 moved SessionStore out of `resource:///modules/`. A stale URI throws
+// inside the lazy read, the stack silently reads as empty, and the command
+// looks admitted while restoring nothing.
+{
+  const src = readFileSync(path.join(HOST, "Commands.sys.mjs"), "utf8");
+  const uri =
+    /"((?:moz-src|resource):\/\/\/[^"]*SessionStore\.sys\.mjs)"/u.exec(src)?.[1] ?? "";
+  check(
+    "the closed-tab stack names the engine's SessionStore module",
+    uri === "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
+    uri,
+  );
+  const engine = path.join(ROOT, "engine");
+  if (existsSync(path.join(engine, "browser"))) {
+    check(
+      "the engine ships that module at the URI's path",
+      existsSync(
+        path.join(engine, "browser", "components", "sessionstore", "SessionStore.sys.mjs"),
+      ),
+    );
+  }
+}
+
+// === F6 opens the address field ==========================================
+// The keymap row is the command row: F6 is the `url.focus` alternate, and its
+// id runs the same surface command as Ctrl+L.
+{
+  const entries = await HostAPI.Keymap.entries({ platform: "other" });
+  const f6 = entries.find((entry) => entry.accelerator === "F6");
+  check("F6 is bound to a command", f6?.id === "url.focus.alt", JSON.stringify(f6));
+  const { seen, result } = await capture(() => Commands.run({ id: "url.focus.alt" }));
+  check("the F6 row is admitted", result.accepted === true);
+  check(
+    "the F6 row announces the address field",
+    seen.length === 1 && seen[0] === "url.focus",
+    JSON.stringify(seen),
   );
 }
 

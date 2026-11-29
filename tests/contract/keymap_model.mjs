@@ -35,7 +35,7 @@ const off = addEventListener((event) => {
   const mac = await Keymap.entries({ platform: "mac" });
 
   check("entries returns an array", Array.isArray(other) && Array.isArray(mac));
-  check("the registry is complete (88 commands)", other.length === 88);
+  check("the registry is complete (89 commands)", other.length === 89);
   check("both platforms list the same commands", mac.length === other.length);
 
   const ids = other.map((entry) => entry.id);
@@ -100,6 +100,24 @@ const off = addEventListener((event) => {
   check(
     "the same alternate has F5 elsewhere",
     byId(other, "nav.reload.alt").default_accelerator === "F5",
+  );
+  // F6 is the keyboard's own way to the address field on Windows and Linux.
+  const f6Other = byId(other, "url.focus.alt");
+  const f6Mac = byId(mac, "url.focus.alt");
+  check(
+    "F6 focuses the address field elsewhere",
+    f6Other?.default_accelerator === "F6",
+    JSON.stringify(f6Other),
+  );
+  check(
+    "F6 is the address field's alternate",
+    f6Other?.group === "keys" &&
+      byId(other, "url.focus").default_accelerator === "Ctrl+L",
+  );
+  check(
+    "F6 has no macOS default",
+    f6Mac !== undefined && f6Mac.default_accelerator === null,
+    JSON.stringify(f6Mac),
   );
   check(
     "Option is spelled for macOS",
