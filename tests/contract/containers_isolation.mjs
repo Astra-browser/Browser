@@ -460,11 +460,24 @@ reset();
     const allowed = await Tabs.deleteSpace({ request_id: "gate-allowed", space: gateSpace.id });
     check("space deletion succeeds once the erase is confirmed", allowed.accepted === true);
 
-    // Two deletions racing past the initial guard must not empty a profile
-    // whose last two spaces are both being deleted.
-    await Tabs.createSpace({ request_id: "race-a", name: "Race A", activate: false });
-    const race = __spacesState().spaces;
+    // Two deletions racing over the profile's last two spaces must not empty
+    // it, and the refused space must keep its own tab: the guard runs under the
+    // same lock as the tab close and the erase.
+    await Tabs.createSpace({ request_id: "race-a", name: "Race A" });
+    await Tabs.createSpace({ request_id: "race-b", name: "Race B" });
+    const race = __spacesState().spaces.filter((entry) =>
+      entry.name.startsWith("Race "),
+    );
     check("race fixture has two spaces", race.length === 2);
+    check(
+      "race fixture tabs exist",
+      race.every((space) =>
+        [...__tabsState().tabs.values()].some(
+          (tab) => tab.space_id === space.id,
+        ),
+      ),
+    );
+    await Tabs.deleteSpace({ request_id: "race-default", space: "space-1" });
     const raceResults = await Promise.all([
       Tabs.deleteSpace({ request_id: "race-1", space: race[0].id }),
       Tabs.deleteSpace({ request_id: "race-2", space: race[1].id }),
@@ -472,6 +485,16 @@ reset();
     check(
       "one racing deletion is accepted",
       raceResults.filter((result) => result.accepted === true).length === 1,
+    );
+    const keptIndex = raceResults.findIndex(
+      (result) => result.accepted !== true,
+    );
+    check(
+      "the refused space keeps its tab",
+      keptIndex >= 0 &&
+        [...__tabsState().tabs.values()].some(
+          (tab) => tab.space_id === race[keptIndex].id,
+        ),
     );
     check(
       "the profile still owns a space after the race",
