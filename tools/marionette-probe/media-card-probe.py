@@ -28,7 +28,9 @@ MPORT = 2948
 sys.path.insert(0, os.path.join(ROOT, "tests/contract"))
 import load_state as L
 
-def tone(seconds=30, rate=8000, hz=440):
+TONE_SECONDS = 30
+
+def tone(seconds=TONE_SECONDS, rate=8000, hz=440):
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(1)
@@ -38,6 +40,20 @@ def tone(seconds=30, rate=8000, hz=440):
             struct.pack("<h", int(12000 * math.sin(2 * math.pi * hz * i / rate)))
             for i in range(rate * seconds)))
     return out.getvalue()
+
+def advanced(first, second, minimum=0.2):
+    """True when the fixture's clock moved forward by at least `minimum`.
+
+    The tone loops at `TONE_SECONDS`, so a pair of samples that straddles the
+    boundary reads ~29.9 s then ~0.1 s and a plain difference is negative. A
+    wrap still proves the element played, so add the loop length back.
+    """
+    if first is None or second is None:
+        return False
+    delta = second["time"] - first["time"]
+    if delta < 0:
+        delta += TONE_SECONDS
+    return delta >= minimum
 
 def cover(red, green, blue, side=96):
     raw = b"".join(b"\x00" + bytes((red, green, blue)) * side for _ in range(side))
@@ -221,8 +237,7 @@ try:
     first, second = element(handle_a)
     step("the page is playing before the card is used",
          first is not None and first["paused"] is False, first)
-    step("its clock advances while playing",
-         first is not None and second is not None and second["time"] - first["time"] >= 0.2,
+    step("its clock advances while playing", advanced(first, second),
          [first, second])
 
     # --- transport through the real card ------------------------------
@@ -299,9 +314,7 @@ try:
     first, second = element(handle_a)
     step("the card's play resumes the page's element",
          first is not None and first["paused"] is False, first)
-    step("its clock moves again",
-         first is not None and second is not None and second["time"] - first["time"] >= 0.2,
-         [first, second])
+    step("its clock moves again", advanced(first, second), [first, second])
 
     # --- mute, a second site, both listed, and the rail ----------------
     rest = chrome(r"""
