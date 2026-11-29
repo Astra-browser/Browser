@@ -31,7 +31,7 @@
 // imgITools decode above still runs first so a corrupt or unsupported blob is
 // rejected before an element is built for it.
 //
-// Pure module with injectable seams, like History.sys.mjs: it imports nothing,
+// Pure module with injectable seams: it imports nothing,
 // touches Firefox internals only inside the lazily-resolved live backend, and
 // stays loadable by path in Node. Event emission goes through an injectable
 // sink (HostAPI/Content wiring connects it to the Events pump); unconnected it

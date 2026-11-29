@@ -136,7 +136,7 @@ model beside a second prototype.
 | `Dialogs.sys.mjs` | **Merge** into a native prompt service | Permissions/auth/cert/downloads must reach the engine, not a JS map. |
 | `Containers.sys.mjs` | **Merge** into `ContextualIdentityService` | The current in-memory jars are not isolated storage. |
 | `Downloads.sys.mjs` | **Bind the native download manager** | The current module is always empty. |
-| `History.sys.mjs` / `HistoryCall.sys.mjs` / `Favicons.sys.mjs` / `Bookmarks.sys.mjs` | **Keep Places-backed** | These already use the real engine store. |
+| `HistoryCall.sys.mjs` / `Favicons.sys.mjs` / `Bookmarks.sys.mjs` | **Keep Places-backed** | These already use the real engine store. |
 | `Media.sys.mjs` | **Bind `browser.mediaController` or retire** | The sidebar player is always empty today. |
 | `WebExtensions.sys.mjs` | **Bind `AddonManager` or retire** | The current list is always empty. |
 | `System.sys.mjs` | **Keep clock only** | Everything else is Astra's or explicitly unavailable. |

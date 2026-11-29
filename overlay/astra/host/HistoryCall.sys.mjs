@@ -10,14 +10,10 @@
 // engine's own Places history, which is the store the content browsers write
 // (see the `useGlobalHistory` note in Content.sys.mjs).
 //
-// Why this is not `History.sys.mjs`: that module owns the P2-T07 Places
-// mirror, a write-through cache of core-owned visits so `:visited` link
-// styling works. It is keyed by normalized URL, has no row ids, no cursor,
-// no range and no search, and it only holds what the sidecar pushed — reading
-// it back would present a partial styling cache as the person's history.
 // This module reads Places directly and imports nothing at module scope, so it
 // stays loadable by path in Node contract tests and in chrome without pulling
-// another lane in.
+// another lane in. It is the only history read path: `SpaceHistory` scopes it
+// to a space and delegates every non-space kind back here.
 //
 // What this module will and will not say:
 // - `page` — the paged list and the search — answers newest-first visits with
