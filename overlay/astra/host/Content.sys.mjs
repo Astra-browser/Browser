@@ -1778,7 +1778,11 @@ export const Content = {
         return;
       }
       if (event.type === "space.deleted" && event.data?.space) {
-        releaseSpaceContext(event.data.space);
+        if (!releaseSpaceContext(event.data.space)) {
+          // The identity store could not be read or the space's container
+          // survived: never report a clean deletion when site data remains.
+          emit("container.release_failed", { space: event.data.space });
+        }
         return;
       }
       if (event.type === "tab.space-changed" && id) {

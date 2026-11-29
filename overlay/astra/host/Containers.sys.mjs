@@ -94,6 +94,38 @@ function spaceNumber(space) {
   return Number.isSafeInteger(n) && n > 1 ? n - 1 : 0;
 }
 
+const SPACE_ID_RE = /^space-\d+$/u;
+
+function identityNameForSpace(space) {
+  return `Astra ${space}`;
+}
+
+/** The identity list this profile persisted, read without trusting the cache. */
+function liveIdentityList(svc) {
+  try {
+    return { identities: svc.getPublicIdentities(), error: null };
+  } catch (error) {
+    return { identities: [], error };
+  }
+}
+
+function contextOfIdentity(identity) {
+  const context = Number(identity?.userContextId);
+  return Number.isSafeInteger(context) && context > 0 ? context : 0;
+}
+
+/** Erase one `userContextId`'s site data, even when its identity row is gone. */
+function eraseContextSiteData(userContextId) {
+  if (!userContextId) return;
+  try {
+    globalThis.Services?.clearData?.deleteDataFromOriginAttributesPattern?.({
+      userContextId,
+    });
+  } catch {
+    // `remove` already ran the same eraser; the caller verifies the result.
+  }
+}
+
 /**
  * The native container for one Astra space. Space 1 is the default (no
  * container). Live identities are created once and remembered; Node tests
@@ -109,7 +141,7 @@ export function userContextForSpace(space) {
     return fallback;
   }
   try {
-    const name = `Astra ${space}`;
+    const name = identityNameForSpace(space);
     const existing = svc
       .getPublicIdentities()
       .find((identity) => identity.name === name);
@@ -124,21 +156,60 @@ export function userContextForSpace(space) {
   }
 }
 
-/** Remove a space's identity and its site data when the space is deleted. */
+/**
+ * Delete a space's identity and site data, resolving the owner from the
+ * profile when this process's cache is cold. Success means the data is erased
+ * and no identity for the space survives.
+ */
 export function releaseSpaceContext(space) {
-  const context = _spaceContexts.get(space);
+  if (typeof space !== "string" || !SPACE_ID_RE.test(space)) return false;
+  const cached = _spaceContexts.get(space);
   _spaceContexts.delete(space);
-  if (!context) return false;
   const svc = liveIdentityService();
-  if (svc) {
-    try {
-      return svc.remove(context) === true;
-    } catch {
-      return false;
-    }
+  if (!svc) {
+    // Numeric fallback: `spaceNumber(space)` is the space's durable context.
+    const context = cached || spaceNumber(space);
+    if (!context) return true;
+    eraseContextSiteData(context);
+    _jars.delete(context);
+    return true;
   }
-  _jars.delete(context);
-  return true;
+  const listed = liveIdentityList(svc);
+  if (listed.error) return false;
+  const identity =
+    listed.identities.find(
+      (entry) => entry.name === identityNameForSpace(space),
+    ) ?? null;
+  const claimed = cached || contextOfIdentity(identity);
+  const fallback = spaceNumber(space);
+  const fallbackClaimed =
+    fallback > 0 &&
+    listed.identities.some((entry) => contextOfIdentity(entry) === fallback);
+  let removed = false;
+  if (claimed) {
+    try {
+      removed = svc.remove(claimed) === true;
+    } catch {
+      removed = false;
+    }
+    eraseContextSiteData(claimed);
+    _jars.delete(claimed);
+  }
+  // A pre-identity numeric container leaves data no live identity owns.
+  if (fallback > 0 && fallback !== claimed && !fallbackClaimed) {
+    eraseContextSiteData(fallback);
+    _jars.delete(fallback);
+  }
+  if (!claimed) return true;
+  if (removed) return true;
+  // Only report success when the profile shows the identity gone.
+  const after = liveIdentityList(svc);
+  return (
+    after.error === null &&
+    !after.identities.some(
+      (entry) => entry.name === identityNameForSpace(space),
+    )
+  );
 }
 
 function userContextIdOf(cookieStoreId) {
@@ -400,6 +471,7 @@ export function __resetContainersForTests() {
   _identities.clear();
   _tabBindings.clear();
   _jars.clear();
+  _spaceContexts.clear();
   _nextUserContextId = 1;
 }
 

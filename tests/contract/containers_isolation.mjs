@@ -31,7 +31,7 @@ import path from "node:path";
 import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
 const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).href);
-const { Containers, __userContextIdFor, __resetContainersForTests } = await import(pathToFileURL(path.join(HOST, "Containers.sys.mjs")).href);
+const { Containers, __userContextIdFor, __resetContainersForTests, releaseSpaceContext, userContextForSpace } = await import(pathToFileURL(path.join(HOST, "Containers.sys.mjs")).href);
 
 function checkEnv(name, res, rid) {
   check(`${name} echoes request_id`, res.request_id === rid);
@@ -266,6 +266,163 @@ reset();
   check("container.created emitted", seen.some(([t, id]) => t === "container.created" && id === c.container.cookieStoreId));
   check("container.removed emitted", seen.some(([t, id]) => t === "container.removed" && id === c.container.cookieStoreId));
   void assert;
+}
+
+// === Cold-cache deletion erases the persisted identity (F-028) ===
+// The live identity store outlives the process while `_spaceContexts` is
+// per-process. A space deleted before its container is opened in the new
+// process must still have its identity and site data erased, and a space that
+// reuses the id must never inherit the old store.
+{
+  reset();
+  const cleared = [];
+  const identities = new Map();
+  let nextId = 1;
+  const service = {
+    _failLookup: false,
+    _failRemove: false,
+    seed(userContextId, name) {
+      identities.set(userContextId, {
+        userContextId,
+        name,
+        color: "blue",
+        icon: "circle",
+        public: true,
+      });
+      nextId = Math.max(nextId, userContextId + 1);
+      return userContextId;
+    },
+    getPublicIdentities() {
+      if (service._failLookup) throw new Error("identity store unreadable");
+      return [...identities.values()].map((identity) => ({ ...identity }));
+    },
+    getPublicIdentityFromId(userContextId) {
+      const identity = identities.get(userContextId);
+      return identity ? { ...identity } : null;
+    },
+    create(name, icon, color) {
+      const userContextId = nextId++;
+      identities.set(userContextId, {
+        userContextId,
+        name,
+        icon,
+        color,
+        public: true,
+      });
+      return { ...identities.get(userContextId) };
+    },
+    remove(userContextId) {
+      if (service._failRemove) throw new Error("remove failed");
+      if (!identities.has(userContextId)) return false;
+      globalThis.Services.clearData.deleteDataFromOriginAttributesPattern({
+        userContextId,
+      });
+      identities.delete(userContextId);
+      return true;
+    },
+  };
+  const previousChromeUtils = globalThis.ChromeUtils;
+  const previousServices = globalThis.Services;
+  globalThis.ChromeUtils = {
+    importESModule: () => ({ ContextualIdentityService: service }),
+  };
+  globalThis.Services = {
+    clearData: {
+      deleteDataFromOriginAttributesPattern: (pattern) => cleared.push(pattern),
+    },
+  };
+
+  try {
+    // A restored space still adopts the identity the last process persisted.
+    service.seed(3, "Astra space-7");
+    check(
+      "restored space adopts its persisted identity",
+      userContextForSpace("space-7") === 3,
+    );
+
+    // Restart: the model cache is empty, the identity store is not.
+    reset();
+    check(
+      "cold-cache delete erases the persisted identity",
+      releaseSpaceContext("space-7") === true,
+    );
+    check("cold-cache delete removed the identity row", !identities.has(3));
+    check(
+      "cold-cache delete erased the identity's site data",
+      cleared.some((pattern) => pattern.userContextId === 3),
+    );
+
+    // Reusing the space id mints a fresh store, never the retained one.
+    const reused = userContextForSpace("space-7");
+    check("reused space id gets a new userContextId", reused === 4);
+    check(
+      "reused space id no longer resolves to the deleted identity",
+      identities.has(reused) && identities.get(reused).name === "Astra space-7",
+    );
+
+    // Nothing persisted for this space: nothing to erase, and no false alarm.
+    reset();
+    check(
+      "delete of a space that never held a container succeeds",
+      releaseSpaceContext("space-9") === true,
+    );
+
+    // A store that cannot be read is never reported as a clean deletion.
+    reset();
+    service._failLookup = true;
+    check(
+      "delete fails when the identity store cannot be read",
+      releaseSpaceContext("space-9") === false,
+    );
+    service._failLookup = false;
+
+    // `remove` failing must not fake success while the identity survives, and
+    // the site data is erased regardless.
+    reset();
+    service.seed(11, "Astra space-11");
+    service._failRemove = true;
+    check(
+      "delete fails when the identity survives removal",
+      releaseSpaceContext("space-11") === false,
+    );
+    check("a failed removal still erases site data", cleared.some((pattern) => pattern.userContextId === 11));
+    check("a failed removal leaves the identity for a retry", identities.has(11));
+    service._failRemove = false;
+
+    // Without the engine's identity service the space's durable container is
+    // the deterministic numeric context its tabs use; a cold cache must erase
+    // that too, or the number's cookie store survives the deletion.
+    globalThis.ChromeUtils = undefined;
+    reset();
+    const beforeFallback = cleared.length;
+    check(
+      "numeric-fallback delete succeeds with a cold cache",
+      releaseSpaceContext("space-4") === true,
+    );
+    check(
+      "numeric-fallback delete erases the space's context",
+      cleared
+        .slice(beforeFallback)
+        .some((pattern) => pattern.userContextId === 3),
+    );
+    reset();
+    const beforeFallbackCached = cleared.length;
+    check(
+      "numeric-fallback delete with a warm cache succeeds",
+      userContextForSpace("space-4") === 3 &&
+        releaseSpaceContext("space-4") === true,
+    );
+    check(
+      "numeric-fallback delete erased the warm context",
+      cleared
+        .slice(beforeFallbackCached)
+        .some((pattern) => pattern.userContextId === 3),
+    );
+  } finally {
+    globalThis.ChromeUtils = previousChromeUtils;
+    globalThis.Services = previousServices;
+    reset();
+  }
 }
 
 // === Schema file parses and matches the module surface ===
