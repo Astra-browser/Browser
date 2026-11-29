@@ -203,6 +203,24 @@ const workflows = run(
 );
 check("workflow YAML under .github is scanned", workflows.status === 1, report(workflows));
 
+const svelteComment = run(
+  fixture({ "src/a.svelte": "<!-- TODO: unreferenced -->\n<div></div>\n" }),
+  ["--density", "off"],
+);
+check("a Svelte markup comment is scanned", svelteComment.status === 1, report(svelteComment));
+
+const shellTrailing = run(
+  fixture({ "src/a.sh": 'echo "a # b" # TODO: unreferenced\n' }),
+  ["--density", "off"],
+);
+check("a hash starts a comment only outside a shell string", shellTrailing.status === 1, report(shellTrailing));
+
+const shellString = run(
+  fixture({ "src/a.sh": 'echo "a # b" # note\n' }),
+  ["--density", "off"],
+);
+check("a harmless trailing shell note passes", shellString.status === 0, report(shellString));
+
 const unknown = spawnSync(process.execPath, [TOOL, "--nope"], { encoding: "utf8" });
 check("an unknown flag is a usage error", unknown.status !== 0, report(unknown));
 

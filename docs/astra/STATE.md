@@ -51,9 +51,9 @@ AIWindow path ASTRA-0022 gates, and the module registers no startup observer or
 timer. A second gate would be dead code, so ASTRA-0022 is unchanged and the
 refusal is recorded in D-65 and on the issue.
 
-**Verification:** `node tests/contract/comment_rules.mjs` **27/27**; full
+**Verification:** `node tests/contract/comment_rules.mjs` **30/30**; full
 contracts **79 suites: 77 passed, 2 skipped** (`sidecar_spike` fixture absent,
-`upstream_pin` engine source absent), 4 874 checks, 0 failed; `no-any` clean;
+`upstream_pin` engine source absent), 4 877 checks, 0 failed; `no-any` clean;
 `state-check` clean (93 rows); `brand-lint` clean; `node tools/comment-rules.mjs`
 clean over 2 205 files. No build or browser was run: this lane changes no
 product code.
