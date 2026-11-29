@@ -45,7 +45,6 @@ doc below stays reachable.
 | [`astra/NATIVE_BINDING.md`](astra/NATIVE_BINDING.md) | native binding and generated bindings |
 | [`astra/CORE_STORE.md`](astra/CORE_STORE.md) | `astra-core` store schema and migrations |
 | [`astra/ENDPOINTS.md`](astra/ENDPOINTS.md) | network endpoints and the audit allow-list |
-| [`astra/HISTORY_MIRROR.md`](astra/HISTORY_MIRROR.md) | history mirror into Places |
 | [`astra/SESSION.md`](astra/SESSION.md) | session restore and handoff state |
 
 ## Browser surfaces

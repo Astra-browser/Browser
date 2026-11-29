@@ -748,9 +748,6 @@
         if (moduleName === "HistoryCall" && methodName === "clearContainer") {
           return { payload: { kind: "error", error: "private_context", profile: "incognito" } };
         }
-        if (moduleName === "History" && methodName === "visit") {
-          return { payload: { mirrored: false, private: true } };
-        }
         // Durable stores the app can reach from a browser page. A private
         // window reads and writes none of them.
         if (moduleName === "Notes" && methodName === "call") {
