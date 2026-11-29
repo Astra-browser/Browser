@@ -308,6 +308,9 @@ to the generated `bindings.ts`. The event name and payload already exist in
 **Footprint:** ASTRA-0024 adds five counted P2 body lines. The series sat exactly
 on the 4100 ceiling, so `forge/astra-forge/src/main.rs` records a reviewed
 4105 default with that reason; no other patch's counted lines were changed.
+ASTRA-0022's structural AIWindow silence (D-71, #28/#31) adds a further 13
+counted P2/P3 body lines, so D-72 records a reviewed **4118** default; again no
+other patch's counted lines changed.
 
 **Live probe:** `tools/marionette-probe/reader-mode-probe.py` serves a real
 article over HTTP, drives the Astra control, switches tabs mid-state and reads
@@ -2359,6 +2362,46 @@ run if the actor registers an observer or touches state. Those rows stay as
 they are. Reopening translation needs a new decision that lifts the AI gate for
 translation alone, keeps the native selector and panel suppressed, and brings a
 probe amendment plus target-language and per-tab restore design.
+
+### AI silence: observed side effects, not refusal strings (2026-11-29, #28/#31)
+
+Lane 4 (`fix/wave5-ai`) closed the ASTRA-0022 proof gaps, recorded as **D-71**
+(which supersedes the AIWindow half of D-64 and D-65's pref-only gate). Every
+claim below is a live probe row and the Python checker fails when a row is
+missing or no longer discriminates. **Live run deferred:** the release gate held the build and
+browser locks, so no packaged build was launched or rebuilt in this lane. The
+engine change is patch-only until `forge overlay` and a rebuild; the existing
+binary carries the old AIWindow gate, so its AIWindow rows are expected **red**
+before the rebuild and green after, which is the red-before evidence.
+
+| #28 gap | Why the old row could not discriminate | Now |
+|---|---|---|
+| `AutoTabGroupingSuggestions.preloadModels` | `isAvailable` was false, so old code also returned early | The row forces `browser.ml.enable`, the feature and preload prefs and the memory gate, records `isAvailable`, and fails if it is not true; `_preloadPromise` and `_manager` must both stay unset, so the guard — not availability — is what stops the hub |
+| `TranslationsParent.onLocationChange` | no row called it | The row forces `browser.translations.enable`, passes a `webProgress` whose `browsingContext` accessor counts and throws, and fails on any touch or error |
+| `AIWindow.init` | the old patch carried the same `isAvailable` guard, so nothing distinguished it | AIWindow is now structurally suppressed (`isAvailable` false; `launchWindow`, `toggleAIWindow`, `onFirstWindowReady` return first); the row forces `browser.smartwindow.enabled` and `browser.smartwindow.isDefaultWindow` on and fails on any window state, root `ai-window`/`hide-ai-sidebar` attribute, chatStore getter or observer |
+| GenAI "no Glean" | inferred from `_initialized === false` | The probe reads `Glean.genaiChatbot.*`, `Glean.selectionMenu.*` and `Glean.smartWindow.*` with `testGetValue()` and fails if any value changes across the whole AI section |
+| Engine process/model fetch | refusal message only | `createEngine` is called with a real `smart-tab-topic-engine` / `smart-tab-topic` pipeline; the probe counts `ChromeUtils.getAllDOMProcesses()` entries with `remoteType == "inference"` and records `http-on-modify-request` for model-hub, huggingface, inference-options and ml-onnx URLs; either appearing fails. `MLEngineParent.getEngine` has no instance without that process, so the row pins the refusal and records that `createEngine` (its only production caller) carries the observed effects |
+| Translations `intl:app-locales-changed` count | absolute count 50 includes other observers | Observer **identity** is checked for both topics (`wrappedJSObject === TranslationsParent`) plus a zero `translations:pref-changed` absolute count; the intl count is recorded, not asserted |
+
+**#31 inventory and side effects.** The probe publishes `ai.inventory`: every AI
+module in the 160 build is classified `suppressed`, `gated` at the
+`createEngine`/`getEngine` choke point, or `not-reachable` without an AI window
+(AIWindow, GenAI, LinkPreview, AutoTabGroupingSuggestions,
+SmartTabGroupingManager, MonitorAgent, TranslationsParent, ChatStore,
+MemoryStore/MemoriesSchedulers/JourneyManager,
+AITabStore/AITabSql/ConversationSuggestions, SmartFormFill/FormAutofillML). A
+row classified `reachable`, or a module missing from the table, fails. The same
+section snapshots the profile for AI-named store files and fails if one appears.
+
+**Tests on this branch (no browser):** `node tests/contract/ai_silence.mjs`
+**61/61** — every guard is the first statement in its entry point, the sidebar
+startup categories stay removed, and every probe row and observation token is
+still present. Full contract suite **78 passed / 1 skipped (pre-existing
+`sidecar_spike`), 4,910 checks**. `python -m py_compile` on the probe and
+`node --check` on its extracted script are clean. Probe and engine build are the
+deferred live gate; run `node tests/contract/ai_silence.mjs`,
+`python tools/marionette-probe/native-surfaces-probe.py <profile> <out>` and the
+full suite after the release gate releases its locks.
 
 ### Wire record: Back/Forward history menu (2026-11-10)
 

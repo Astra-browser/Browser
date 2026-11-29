@@ -1820,11 +1820,12 @@ fn compute_footprint(root: &Path) -> Result<Footprint, String> {
     })
 }
 
-// `forge footprint`: enforce the §6.7 budget (defaults ≤4105 lines P2/P3,
+// `forge footprint`: enforce the §6.7 budget (defaults ≤4118 lines P2/P3,
 // ≤60 patches, ≤8 P3). The 4105 ceiling was reviewed with ASTRA-0024
-// (2026-11-29): suppressing the native reader toolbar costs its five body
-// lines and the series had no headroom, so the five lines are a recorded
-// increase rather than hidden inside another patch. Always writes
+// (2026-11-29). D-72 raises it to 4118 for ASTRA-0022's structural AIWindow
+// silence (D-71, #28/#31): the guards cost 13 body lines and the series had
+// no headroom, so the lines are a recorded increase rather than hidden in
+// another patch or dropped from the gate. Always writes
 // out/footprint.json; exits 1 over budget with the offending dimensions named.
 fn cmd_footprint(
     root: &Path,
@@ -2301,7 +2302,7 @@ fn main() {
             cmd_import(&root, check_only, os)
         }
         Some("footprint") => {
-            let mut max_lines = 4105usize;
+            let mut max_lines = 4118usize;
             let mut max_patches = 60usize;
             let mut max_p3 = 8usize;
             let mut it = args.iter().skip(1);
