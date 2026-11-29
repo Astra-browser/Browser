@@ -921,6 +921,82 @@ export function emitItemsChanged() {
   }
 }
 
+const _deletionQueues = new Map(); // profile_id -> tail promise
+
+/** Run one deletion at a time per profile, so the last-space guard and the
+ *  destructive erase cannot interleave with another deletion of the same
+ *  profile. */
+function serializedDeletion(profileId, task) {
+  const tail = _deletionQueues.get(profileId) ?? Promise.resolve();
+  const run = tail.then(task, task);
+  const settled = run.then(
+    () => {},
+    () => {},
+  );
+  _deletionQueues.set(profileId, settled);
+  settled.then(() => {
+    if (_deletionQueues.get(profileId) === settled) {
+      _deletionQueues.delete(profileId);
+    }
+  });
+  return run;
+}
+
+async function deleteSpaceLocked({ request_id = "", space = "", owner = "" } = {}) {
+  if (_spaces.length <= 1) return { operation_id: null, accepted: false };
+  const at = _spaces.findIndex((entry) => entry.id === space);
+  if (at < 0) return { operation_id: null, accepted: false };
+  const target = _spaces[at];
+  const removingProfile = typeof owner === "string" && owner === target.profile_id;
+  const owned = _spaces.filter(
+    (entry) => entry.profile_id === target.profile_id,
+  ).length;
+  if (!removingProfile) {
+    if (target.profile_id !== _activeProfileId) {
+      return { operation_id: null, accepted: false };
+    }
+    if (owned <= 1) return { operation_id: null, accepted: false };
+  }
+  // Its tabs close with it: a tab cannot outlive the space that held it.
+  // Close them before the erase — a live page in the container could write
+  // storage during the awaited cleaner and survive the confirmation.
+  for (const id of [..._order].filter((id) => _tabs.get(id)?.space_id === space)) {
+    const closedWindowId = _tabs.get(id)?.window_id ?? DEFAULT_WINDOW_ID;
+    _tabs.delete(id);
+    _history.delete(id);
+    const i = _order.indexOf(id);
+    if (i >= 0) _order.splice(i, 1);
+    emit("tab.closed", { astra_tab_id: id, window_id: closedWindowId });
+  }
+  // Every Astra profile's spaces live in the running directory's container
+  // store, so the release applies to any deletion. `removingProfile` only
+  // relaxes the last-space guard.
+  const released = await releaseSpaceContext(space);
+  if (!released) {
+    return { operation_id: null, accepted: false };
+  }
+  // A reorder can run while the erase awaits, so the index is re-resolved.
+  const index = _spaces.findIndex((entry) => entry.id === space);
+  if (index < 0) return { operation_id: null, accepted: false };
+  _spaces.splice(index, 1);
+  emit("space.deleted", { space });
+  if (_activeSpaceId === space) {
+    const next = _spaces[Math.min(index, _spaces.length - 1)];
+    _activeSpaceId = next.id;
+    _activeProfileId = next.profile_id;
+    _selectedId = "";
+    const first = activeOrder()[0];
+    if (first !== undefined) {
+      selectInternal(first);
+    } else {
+      // The space that takes over may hold none of the closed space's tabs.
+      await ensureTabInActiveSpace(request_id);
+    }
+  }
+  emitItemsChanged();
+  return { operation_id: null, accepted: true };
+}
+
 export const Tabs = {
   // The app calls this on boot (and retries) to receive its first snapshot.
   // A window always has one tab, so an empty model gets a fresh New Tab.
@@ -1174,65 +1250,13 @@ export const Tabs = {
    * profile itself is being deleted; a UI caller never passes it.
    */
   async deleteSpace({ request_id = "", space = "", owner = "" } = {}) {
-    if (_spaces.length <= 1) return { operation_id: null, accepted: false };
-    const at = _spaces.findIndex((entry) => entry.id === space);
-    if (at < 0) return { operation_id: null, accepted: false };
-    const target = _spaces[at];
-    const removingProfile = typeof owner === "string" && owner === target.profile_id;
-    const owned = _spaces.filter(
-      (entry) => entry.profile_id === target.profile_id,
-    ).length;
-    if (!removingProfile) {
-      if (target.profile_id !== _activeProfileId) {
-        return { operation_id: null, accepted: false };
-      }
-      if (owned <= 1) return { operation_id: null, accepted: false };
-    }
-    // Its tabs close with it: a tab cannot outlive the space that held it.
-    // Close them before the erase — a live page in the container could write
-    // storage during the awaited cleaner and survive the confirmation.
-    for (const id of [..._order].filter((id) => _tabs.get(id)?.space_id === space)) {
-      const closedWindowId = _tabs.get(id)?.window_id ?? DEFAULT_WINDOW_ID;
-      _tabs.delete(id);
-      _history.delete(id);
-      const i = _order.indexOf(id);
-      if (i >= 0) _order.splice(i, 1);
-      emit("tab.closed", { astra_tab_id: id, window_id: closedWindowId });
-    }
-    // Only the running profile's directory holds this process's containers,
-    // and every Astra profile's spaces live in it, so the release applies to
-    // any deletion. `removingProfile` only relaxes the last-space guard.
-    const released = await releaseSpaceContext(space);
-    if (!released) {
-      return { operation_id: null, accepted: false };
-    }
-    // A reorder or a concurrent deletion can run while the erase awaits, so the
-    // captured index and the last-space guard are re-checked here.
-    const index = _spaces.findIndex((entry) => entry.id === space);
-    if (index < 0) return { operation_id: null, accepted: false };
-    if (!removingProfile) {
-      const remaining = _spaces.filter(
-        (entry) => entry.profile_id === target.profile_id,
-      ).length;
-      if (remaining <= 1) return { operation_id: null, accepted: false };
-    }
-    _spaces.splice(index, 1);
-    emit("space.deleted", { space });
-    if (_activeSpaceId === space) {
-      const next = _spaces[Math.min(index, _spaces.length - 1)];
-      _activeSpaceId = next.id;
-      _activeProfileId = next.profile_id;
-      _selectedId = "";
-      const first = activeOrder()[0];
-      if (first !== undefined) {
-        selectInternal(first);
-      } else {
-        // The space that takes over may hold none of the closed space's tabs.
-        await ensureTabInActiveSpace(request_id);
-      }
-    }
-    emitItemsChanged();
-    return { operation_id: null, accepted: true };
+    const target = spaceOf(space);
+    if (!target) return { operation_id: null, accepted: false };
+    // Deletions of one profile are serialized so the last-space guard is
+    // checked under the same lock that performs the destructive erase.
+    return serializedDeletion(target.profile_id, () =>
+      deleteSpaceLocked({ request_id, space, owner }),
+    );
   },
 
   async reorderSpace({ request_id = "", space = "", before = null } = {}) {
@@ -1883,6 +1907,7 @@ export function __resetTabsForTests() {
   _selectedId = "";
   _selectedBySpace.clear();
   _selectedByWindow.clear();
+  _deletionQueues.clear();
   // Spaces are part of the same model: leaving them behind made a suite's
   // spaces visible to the next one in the same process.
   _spaces = [
