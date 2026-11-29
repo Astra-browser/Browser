@@ -2289,7 +2289,8 @@ names `SmartTabGrouping`, `AutoTabGroupingSuggestions`,
 `browser.tabs.groups.smart`, `browser.ml.enable` or `browser.smartwindow`; if
 `mozilla.cfg` sets one of those prefs; if ASTRA-0022 stops carrying
 `ML_ENGINE_SUPPRESSED` / `AUTO_TAB_GROUPING_PRELOAD_SUPPRESSED`; if the live
-probe loses its suggestion-refusal row; if a command,
+probe loses its suggestion-refusal row or any one of its assertions (including
+the guard-only error classification); if a command,
 event or binding suggests or clusters; if a Space gains a third creator; or if
 the group module starts touching `space_id`. Its bite was proven by adding a
 file that names the manager and watching the suite fail, then removing it.
@@ -2300,7 +2301,10 @@ names. It collects the window's real `http(s)` tabs and calls
 `AutoTabGroupingSuggestions.buildProposals` on them (the product's suggestion
 request, not just the preload), then fails if it proposes anything, if any tab
 gains a group, if a `tabgroup-menu` is open, if a window was added, or if an AI
-root attribute appeared. That row is **unrun on this branch**: the release gate
+root attribute appeared. The error is classified: only the ML guard's refusal
+(`ML engines are not available in Astra.`, thrown directly or carried as the
+wrapped engine's `cause`) is a refusal, so a missing method or any other error
+fails the row rather than passing it. That row is **unrun on this branch**: the release gate
 holds the build locks, so the live pass belongs to the gate run and the ticket
 is not proven live until it is green. The suite's existing 68 rows were green on
 the amended 160 build (#27), including `preloadModels` not reaching the model
