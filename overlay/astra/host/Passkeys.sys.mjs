@@ -48,7 +48,23 @@ let lockTimer = null;
 // once, memoised, and answer every verb with one structured "not on this
 // build" instead of throwing on each call.
 const PLATFORM_UNSUPPORTED = "platform_unsupported";
+const WINDOWS_HELLO = "windows_hello";
 let availability = null;
+
+function platformOS() {
+  try {
+    return String(Services?.appinfo?.OS ?? "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+// ASTRA-0014 and the vault crate are Linux-only. On Windows the platform
+// authenticator is Gecko's own Windows Hello service, so this module must not
+// look for the vault class at all (W1.2 in docs/astra/WINDOWS_MASTER_PLAN.md).
+function isWindows() {
+  return platformOS() === "winnt";
+}
 
 function vaultContract() {
   try {
@@ -61,10 +77,23 @@ function vaultContract() {
 
 function available() {
   if (availability === null) {
+    if (isWindows()) {
+      availability = false;
+      return availability;
+    }
     const contract = vaultContract();
     availability = typeof contract?.getService === "function";
   }
   return availability;
+}
+
+/** Whether Windows Hello can answer a platform WebAuthn request right now. */
+function windowsHelloAvailable() {
+  try {
+    return webauthnService().isUVPAA === true;
+  } catch {
+    return false;
+  }
 }
 
 function unsupportedStatus() {
@@ -73,6 +102,22 @@ function unsupportedStatus() {
     enabled = Services.prefs.getBoolPref(ENABLED_PREF, true);
   } catch {
     // A build without the preference is a build without the vault.
+  }
+  if (isWindows()) {
+    return {
+      enabled: false,
+      exists: false,
+      has_pin: false,
+      unlocked: false,
+      system_unlock: false,
+      system_auth_available: windowsHelloAvailable(),
+      credential_count: 0,
+      pin_retries_left: 0,
+      locked_for_secs: 0,
+      available: false,
+      reason: WINDOWS_HELLO,
+      error: WINDOWS_HELLO,
+    };
   }
   return {
     enabled,
@@ -91,7 +136,8 @@ function unsupportedStatus() {
 }
 
 function unsupported() {
-  return { ok: false, error: PLATFORM_UNSUPPORTED, status: unsupportedStatus() };
+  const status = unsupportedStatus();
+  return { ok: false, error: status.error, status };
 }
 
 function vaultService() {
@@ -325,7 +371,8 @@ export function setSystemUnlock({ enabled }) {
 
 export function list() {
   if (!available()) {
-    return { ok: false, error: PLATFORM_UNSUPPORTED, credentials: [], status: unsupportedStatus() };
+    const status = unsupportedStatus();
+    return { ok: false, error: status.error, credentials: [], status };
   }
   try {
     return { ok: true, error: null, credentials: JSON.parse(vaultService().listJson()) };
