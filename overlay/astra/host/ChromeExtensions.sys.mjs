@@ -132,6 +132,34 @@ const PERMISSION_TEXT = {
   webNavigation: "Read the address of pages as you browse",
 };
 
+// Website access can enter a Chrome manifest through three separate fields, and
+// all three grant the same browsing access: MV3 `host_permissions`, MV2 host
+// entries inside `permissions`, and `content_scripts[].matches`. A review that
+// reads only `host_permissions` discloses nothing for the other two, so the
+// install prompt is auto-answered for access the user never saw. Every field
+// that can grant a site is enumerated here, once, so the reviewed set and the
+// granted set cannot drift apart again.
+const WEBSITE_SCHEME = /^(?:\*|[a-z][a-z0-9+.-]*):\/\//iu;
+
+function isWebsiteGrant(value) {
+  return typeof value === "string" && (value === "<all_urls>" || WEBSITE_SCHEME.test(value));
+}
+
+function websiteGrants(manifest) {
+  const grants = new Set();
+  const add = (list) => {
+    for (const value of Array.isArray(list) ? list : []) {
+      if (isWebsiteGrant(value)) grants.add(value);
+    }
+  };
+  add(manifest?.host_permissions);
+  add(manifest?.permissions);
+  for (const group of Array.isArray(manifest?.content_scripts) ? manifest.content_scripts : []) {
+    add(group?.matches);
+  }
+  return [...grants];
+}
+
 function permissionWarnings(manifest) {
   const warnings = [];
   const seen = new Set();
@@ -139,12 +167,7 @@ function permissionWarnings(manifest) {
     ...(Array.isArray(manifest?.permissions) ? manifest.permissions : []),
     ...(Array.isArray(manifest?.optional_permissions) ? manifest.optional_permissions : []),
   ];
-  const hosts = [
-    ...(Array.isArray(manifest?.host_permissions) ? manifest.host_permissions : []),
-    ...(Array.isArray(manifest?.permissions)
-      ? manifest.permissions.filter((value) => typeof value === "string" && /^[a-z*]+:\/\//u.test(value))
-      : []),
-  ];
+  const hosts = websiteGrants(manifest);
   if (hosts.some((host) => host === "<all_urls>" || host === "*://*/*")) {
     warnings.push("Read and change all your data on all websites");
   } else if (hosts.length > 0) {
@@ -159,7 +182,7 @@ function permissionWarnings(manifest) {
     seen.add(permission);
     const text = PERMISSION_TEXT[permission];
     if (text) warnings.push(text);
-    else if (permission !== "<all_urls>" && !/^[a-z*]+:\/\//u.test(permission)) {
+    else if (!isWebsiteGrant(permission)) {
       warnings.push(`Ask the browser for the \`${permission}\` permission`);
     }
   }
@@ -538,6 +561,17 @@ async function moveStaged(staged, installId, version) {
   }
 }
 
+async function discardStaging(...dirs) {
+  const ioUtils = io();
+  for (const dir of dirs) {
+    try {
+      await ioUtils?.remove(dir, { recursive: true, ignoreAbsent: true });
+    } catch {
+      // Nothing to clean.
+    }
+  }
+}
+
 async function removePackageDir(installId) {
   const ioUtils = io();
   if (!ioUtils) return;
@@ -597,8 +631,8 @@ export const ChromeExtensions = {
     const key = review_id || reviewId;
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("no_review", "this review is no longer available");
-    const report = entry.report;
-    if (report.security?.blocked === true) {
+    const persistence = persistenceForCurrentBuild();
+    if (entry.report.security?.blocked === true) {
       REVIEWS.delete(key);
       throw fail(
         "blocked",
@@ -622,6 +656,40 @@ export const ChromeExtensions = {
       throw error;
     }
 
+    // Stage re-reads the package, so its report is the one bound to the XPI
+    // that is about to be installed. A file swapped between review and confirm
+    // must not gain a grant the review never showed: the native prompt is
+    // auto-answered from that review, so any new warning is access the user did
+    // not see. Refuse instead of installing a package the review does not name.
+    const report = staged.report;
+    if (!report || typeof report !== "object" || !report.identity) {
+      REVIEWS.delete(key);
+      throw fail("stage_failed", "the adapter produced no report for the package");
+    }
+    if (report.security?.blocked === true) {
+      await discardStaging(destination);
+      REVIEWS.delete(key);
+      throw fail(
+        "blocked",
+        "Astra refused this package: it combines a known mining service with remote code or data exfiltration",
+      );
+    }
+    const shown = new Set(entry.review.warnings);
+    const fresh = reviewFromReport(report, {
+      reviewId: key,
+      persistence,
+      fromFile: entry.review.from_file,
+    }).warnings;
+    const unreviewed = fresh.filter((warning) => !shown.has(warning));
+    if (unreviewed.length > 0) {
+      await discardStaging(destination);
+      REVIEWS.delete(key);
+      throw fail(
+        "review_mismatch",
+        `the package changed after review and now asks for: ${unreviewed.join("; ")}`,
+      );
+    }
+
     // Move the staged package into its stable home *before* installing: a
     // temporary add-on keeps reading the XPI it was installed from, so moving
     // it afterwards makes its background and content scripts unloadable.
@@ -633,13 +701,7 @@ export const ChromeExtensions = {
     try {
       installed = await installStaged(staged, report);
     } catch (error) {
-      try {
-        const ioUtils = io();
-        await ioUtils?.remove(destination, { recursive: true, ignoreAbsent: true });
-        await ioUtils?.remove(placed.work_dir, { recursive: true, ignoreAbsent: true });
-      } catch {
-        // Nothing to clean.
-      }
+      await discardStaging(destination, placed.work_dir);
       REVIEWS.delete(key);
       throw error;
     }

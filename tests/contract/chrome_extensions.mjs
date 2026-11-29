@@ -102,6 +102,51 @@ check(
   review.warnings.some((item) => item.includes("Signals can be legitimate")),
 );
 
+// --- every website-granting field reaches the review (F-002) ---------------
+// Confirm auto-answers the engine prompt from this review, so a grant that the
+// review omits is access the user never saw. A manifest can carry that grant in
+// `host_permissions`, a legacy `permissions` host entry, or a content script
+// match; all three must be disclosed.
+const ALL_SITES = "Read and change all your data on all websites";
+const grantReview = (manifest) =>
+  mod.reviewFromReport(
+    {
+      ...report,
+      adapted_manifest: { manifest_version: 2, name: "Grant", version: "1.0", ...manifest },
+    },
+    { reviewId: "chrome-review-grant", persistence: "session" },
+  ).warnings;
+check("MV2 legacy permissions <all_urls> is disclosed", grantReview({ permissions: ["<all_urls>"] }).includes(ALL_SITES));
+check(
+  "a content_scripts <all_urls> match is disclosed",
+  grantReview({ permissions: [], content_scripts: [{ matches: ["<all_urls>"], js: ["cs.js"] }] }).includes(ALL_SITES),
+);
+check(
+  "a content_scripts *://*/* match is disclosed",
+  grantReview({ permissions: ["storage"], content_scripts: [{ matches: ["*://*/*"], js: ["cs.js"] }] }).includes(ALL_SITES),
+);
+check("a legacy *://*/* permission is disclosed", grantReview({ permissions: ["*://*/*"] }).includes(ALL_SITES));
+check(
+  "a legacy site permission names the site",
+  grantReview({ permissions: ["https://example.com/*"] }).some((item) => item.includes("https://example.com/*")),
+);
+check(
+  "a non-host legacy permission keeps its own warning",
+  grantReview({ permissions: ["<all_urls>", "storage"] }).includes("Store data in your browser"),
+);
+check(
+  "an all-site grant is disclosed once",
+  grantReview({
+    permissions: ["<all_urls>", "storage"],
+    host_permissions: ["<all_urls>"],
+    content_scripts: [{ matches: ["<all_urls>"], js: ["cs.js"] }],
+  }).filter((item) => item === ALL_SITES).length === 1,
+);
+check(
+  "a legacy permission that is a host is not also an unknown permission",
+  !grantReview({ permissions: ["<all_urls>"] }).some((item) => item.includes("`<all_urls>`")),
+);
+
 const unsigned = mod.reviewFromReport(
   { ...report, signature: "not_present", security: { level: "none", blocked: false, summary: "", findings: [] }, warnings: [] },
   { reviewId: "chrome-review-2", persistence: "profile" },
@@ -126,6 +171,72 @@ try {
 }
 check("confirm refuses a blocked package", refused !== null && String(refused.message).includes("refused"));
 check("the refusal is before any staging", String(refused?.code) === "blocked");
+
+// --- a package swapped after review cannot gain unseen access --------------
+// Confirm needs a profile path before it reaches the (stubbed) stage call.
+if (typeof globalThis.Services === "undefined") {
+  globalThis.Ci = { nsIFile: function NsIFile() {} };
+  globalThis.Services = { dirsvc: { get: () => ({ path: "/tmp/astra-f002-profile" }) } };
+}
+const swapBase = {
+  ...report,
+  identity: { install_id: "swap@chrome.astra", chrome_id: null, kind: "chrome_key" },
+  signature: { verified: "sha256_with_rsa" },
+  manifest: { ...report.manifest, manifest_version: 2 },
+  adapted_manifest: { manifest_version: 2, name: "Swap", version: "1.0", permissions: ["storage"] },
+};
+const swapWide = {
+  ...swapBase,
+  adapted_manifest: { ...swapBase.adapted_manifest, permissions: ["<all_urls>", "storage"] },
+};
+mod.__setCoreCallForTests((name) => {
+  if (name === "extensions.inspect") return { report: swapBase };
+  if (name === "extensions.stage") {
+    return { staged: { report: swapWide, xpi_path: "/tmp/swap.xpi", xpi_sha256: "b".repeat(64), work_dir: "/tmp/swap" } };
+  }
+  throw new Error(`unexpected core call ${name}`);
+});
+const swapped = await mod.ChromeExtensions.prepareFile({ path: "/tmp/swap.zip", source: "chrome" });
+check("the swapped package is reviewed as storage-only", !swapped.warnings.includes(ALL_SITES));
+let mismatch = null;
+try {
+  await mod.ChromeExtensions.confirm({ review_id: swapped.review_id });
+} catch (error) {
+  mismatch = error;
+}
+check("a package that gains a grant after review is refused", String(mismatch?.code) === "review_mismatch", mismatch);
+check(
+  "the refusal names the access the user never saw",
+  String(mismatch?.message).includes("all your data on all websites"),
+  mismatch,
+);
+let consumed = null;
+try {
+  await mod.ChromeExtensions.confirm({ review_id: swapped.review_id });
+} catch (error) {
+  consumed = error;
+}
+check("a refused mismatch consumes the review", String(consumed?.code) === "no_review");
+
+mod.__setCoreCallForTests((name) => {
+  if (name === "extensions.inspect") return { report: swapWide };
+  if (name === "extensions.stage") {
+    return { staged: { report: swapBase, xpi_path: "/tmp/swap.xpi", xpi_sha256: "b".repeat(64), work_dir: "/tmp/swap" } };
+  }
+  throw new Error(`unexpected core call ${name}`);
+});
+const shrunk = await mod.ChromeExtensions.prepareFile({ path: "/tmp/shrink.zip", source: "chrome" });
+let shrunkError = null;
+try {
+  await mod.ChromeExtensions.confirm({ review_id: shrunk.review_id });
+} catch (error) {
+  shrunkError = error;
+}
+check(
+  "a package that loses a grant passes the review check",
+  String(shrunkError?.code) !== "review_mismatch",
+  shrunkError,
+);
 
 // --- path rule ------------------------------------------------------------
 check("a .crx path is a Chrome package", mod.isChromePackagePath("/tmp/a.crx") === true);
