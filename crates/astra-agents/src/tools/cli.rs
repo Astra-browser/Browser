@@ -110,18 +110,19 @@ fn split_opt(arg: &str) -> Option<(&str, Option<&str>)> {
         let inline = arg.get(name_end + 1..);
         return Some((&arg[..name_end], inline));
     }
-    if arg.len() >= 2 && arg.starts_with('-') {
-        let name = &arg[..2];
-        let tail = &arg[2..];
-        if tail.is_empty() {
-            return Some((name, None));
-        }
-        return Some((name, Some(tail.strip_prefix('=').unwrap_or(tail))));
+    let Some((0, '-')) = arg.char_indices().next() else {
+        return None;
+    };
+    let Some((_, flag)) = arg.char_indices().nth(1) else {
+        return Some((arg, None));
+    };
+    let name_end = 1 + flag.len_utf8();
+    let name = &arg[..name_end];
+    let tail = &arg[name_end..];
+    if tail.is_empty() {
+        return Some((name, None));
     }
-    if arg == "-" {
-        return Some(("-", None));
-    }
-    None
+    Some((name, Some(tail.strip_prefix('=').unwrap_or(tail))))
 }
 
 /// Variables the child may inherit: `gh`'s own auth, host, config and
@@ -434,6 +435,28 @@ mod tests {
             r#"{"args":["pr","list","--output","json"]}"#,
         ];
         for args_json in hostile {
+            let fake = FakeCli::new();
+            fake.push(Ok("child should never run".to_owned()));
+            let tool = GhTool::new(fake);
+            let result = tool.execute(&ToolCall::new("gh", "c", args_json));
+            assert!(
+                matches!(result, Err(ToolError::Denied(_))),
+                "{args_json} was not denied"
+            );
+            assert!(tool.runner.seen().is_empty(), "{args_json} spawned a child");
+        }
+    }
+
+    // Encodes the review correction: a non-ASCII argv token is refused, not
+    // byte-sliced. The earlier `&arg[..2]` split a UTF-8 continuation byte and
+    // panicked on `-é` / `-😀` before the allow-list could deny them.
+    #[test]
+    fn non_ascii_options_are_denied_without_panicking() {
+        for args_json in [
+            r#"{"args":["issue","list","-\u00e9"]}"#,
+            r#"{"args":["issue","list","-\ud83d\ude00"]}"#,
+            r#"{"args":["pr","view","1","--\u00e9"]}"#,
+        ] {
             let fake = FakeCli::new();
             fake.push(Ok("child should never run".to_owned()));
             let tool = GhTool::new(fake);
