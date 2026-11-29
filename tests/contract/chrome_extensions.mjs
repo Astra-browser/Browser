@@ -247,6 +247,13 @@ check("a package that loses a grant is refused as a changed package", String(nar
 
 const unchanged = await confirmSwap(reviewed, reviewed);
 check("the same package passes the review check", String(unchanged.error?.code) !== "review_mismatch", unchanged.error);
+let replay = null;
+try {
+  await mod.ChromeExtensions.confirm({ review_id: unchanged.review.review_id });
+} catch (error) {
+  replay = error;
+}
+check("a confirm claims the review before staging", String(replay?.code) === "no_review");
 if (stubProfile) {
   delete globalThis.Services;
   delete globalThis.Ci;

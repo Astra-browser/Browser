@@ -556,9 +556,8 @@ async function moveStaged(staged, installId, version) {
   }
 }
 
-async function refuseReview(key, code, message, ...dirs) {
+async function refuseReview(code, message, ...dirs) {
   await discardStaging(...dirs);
-  REVIEWS.delete(key);
   throw fail(code, message);
 }
 
@@ -632,40 +631,36 @@ export const ChromeExtensions = {
     const key = review_id || reviewId;
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("no_review", "this review is no longer available");
+    // One confirm owns a review: claim it before the first await so a second
+    // caller cannot stage or install the same review concurrently.
+    REVIEWS.delete(key);
     if (entry.report.security?.blocked === true) {
-      await refuseReview(key, "blocked", BLOCKED_MESSAGE);
+      await refuseReview("blocked", BLOCKED_MESSAGE);
     }
     const destination = `${root()}/staging/${key}`;
-    let staged = null;
-    try {
-      const payload = await coreCall("extensions.stage", {
-        path: entry.path,
-        source: entry.source,
-        dest: destination,
-      });
-      staged = payload?.staged;
-      if (!staged || typeof staged.xpi_path !== "string") {
-        throw fail("stage_failed", "the adapter produced no package");
-      }
-    } catch (error) {
-      REVIEWS.delete(key);
-      throw error;
+    const payload = await coreCall("extensions.stage", {
+      path: entry.path,
+      source: entry.source,
+      dest: destination,
+    });
+    const staged = payload?.staged;
+    if (!staged || typeof staged.xpi_path !== "string") {
+      throw fail("stage_failed", "the adapter produced no package");
     }
 
     const report = staged.report;
     if (!report || typeof report !== "object" || !report.identity) {
-      await refuseReview(key, "stage_failed", "the adapter produced no report for the package", destination);
+      await refuseReview("stage_failed", "the adapter produced no report for the package", destination);
     }
     if (report.security?.blocked === true) {
-      await refuseReview(key, "blocked", BLOCKED_MESSAGE, destination);
+      await refuseReview("blocked", BLOCKED_MESSAGE, destination);
     }
     const stagedHash = String(report.package_sha256 ?? "");
     if (stagedHash === "") {
-      await refuseReview(key, "stage_failed", "the adapter produced no package hash", destination);
+      await refuseReview("stage_failed", "the adapter produced no package hash", destination);
     }
     if (stagedHash !== String(entry.report.package_sha256 ?? "")) {
       await refuseReview(
-        key,
         "review_mismatch",
         "the package changed after review; review it again before installing",
         destination,
@@ -684,7 +679,6 @@ export const ChromeExtensions = {
       installed = await installStaged(staged, report);
     } catch (error) {
       await discardStaging(destination, placed.work_dir);
-      REVIEWS.delete(key);
       throw error;
     }
 
@@ -728,10 +722,8 @@ export const ChromeExtensions = {
     } catch (error) {
       // The extension is installed. Report the record failure instead of
       // pretending the install is durable across restart.
-      REVIEWS.delete(key);
       throw fail("record_failed", `the extension installed but its restore record could not be written: ${String(error?.message ?? error)}`);
     }
-    REVIEWS.delete(key);
     return installed.persistence;
   },
 

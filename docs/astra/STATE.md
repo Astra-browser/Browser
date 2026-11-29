@@ -98,8 +98,8 @@ no website warning. `permissionWarnings` now enumerates every grant field (MV2
 installs only when the staged `package_sha256` equals the reviewed package's
 hash, so a file swapped after review is refused.
 
-**Verification:** `node tests/contract/chrome_extensions.mjs` **55 checks**
-(8 disclosure checks, 8 post-review swap checks; the suite was 39 before). CI contract run 74 passed /
+**Verification:** `node tests/contract/chrome_extensions.mjs` **56 checks**
+(8 disclosure checks, 9 confirm checks; the suite was 39 before). CI contract run 74 passed /
 1 failed / 2 skipped, the failure being the frozen `preference_event` row; the
 local worktree also fails `upstream_pin` because its `engine/` is 153.6.0
 (CI skips it without an engine tree). `state-check` and `brand-lint` clean. No
