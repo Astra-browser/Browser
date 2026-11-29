@@ -1,4 +1,4 @@
-# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
+﻿# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
 
 Legend: `todo` Â· `doing` (locked) Â· `blocked` Â· `done`. A `doing` row's Agent+Branch
 lock it: no other agent may touch that task, its files, or its branch.
