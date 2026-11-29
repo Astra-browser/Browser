@@ -35,6 +35,7 @@ export function __setCoreCallForTests(fn) {
 
 const BLOCKED_MESSAGE =
   "Astra refused this package: it combines a known mining service with remote code or data exfiltration";
+const ARCHIVE_ONLY = "Astra installs Chrome packages from .crx or .zip archives, not folders";
 const RECORD_VERSION = 1;
 const MAX_PACKAGE_BYTES = 96 * 1024 * 1024;
 const STORE_UPDATE_URL =
@@ -163,7 +164,10 @@ function permissionWarnings(manifest) {
     ...(Array.isArray(manifest?.optional_permissions) ? manifest.optional_permissions : []),
   ];
   const hosts = websiteGrants(manifest);
-  if (hosts.some((host) => host === "<all_urls>" || host === "*://*/*")) {
+  const allSites =
+    hosts.some((host) => host === "<all_urls>" || host === "*://*/*") ||
+    (hosts.includes("http://*/*") && hosts.includes("https://*/*"));
+  if (allSites) {
     warnings.push("Read and change all your data on all websites");
   } else if (hosts.length > 0) {
     warnings.push(
@@ -592,6 +596,7 @@ export const ChromeExtensions = {
   async prepareFile({ path = "", source = "chrome" } = {}) {
     if (typeof path !== "string" || path === "") throw fail("invalid_path", "no package selected");
     const report = await inspectPath(path, source);
+    if (report.format === "directory") throw fail("not_an_archive", ARCHIVE_ONLY);
     return rememberReview(report, { path, source, fromFile: true });
   },
 
@@ -651,6 +656,9 @@ export const ChromeExtensions = {
     const report = staged.report;
     if (!report || typeof report !== "object" || !report.identity) {
       await refuseReview("stage_failed", "the adapter produced no report for the package", destination);
+    }
+    if (report.format === "directory") {
+      await refuseReview("not_an_archive", ARCHIVE_ONLY, destination);
     }
     if (report.security?.blocked === true) {
       await refuseReview("blocked", BLOCKED_MESSAGE, destination);

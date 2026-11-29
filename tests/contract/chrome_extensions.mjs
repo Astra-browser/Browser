@@ -127,6 +127,14 @@ check(
 );
 check("a legacy *://*/* permission is disclosed", grantReview({ permissions: ["*://*/*"] }).includes(ALL_SITES));
 check(
+  "http and https wildcards together are all-sites",
+  grantReview({ host_permissions: ["http://*/*", "https://*/*"] }).includes(ALL_SITES),
+);
+check(
+  "a single scheme wildcard names its one site",
+  grantReview({ host_permissions: ["https://*/*"] }).some((item) => item.includes("https://*/*")),
+);
+check(
   "a legacy site permission names the site",
   grantReview({ permissions: ["https://example.com/*"] }).some((item) => item.includes("https://example.com/*")),
 );
@@ -171,6 +179,19 @@ try {
 }
 check("confirm refuses a blocked package", refused !== null && String(refused.message).includes("refused"));
 check("the refusal is before any staging", String(refused?.code) === "blocked");
+
+// --- a folder is not a Chrome package -------------------------------------
+mod.__setCoreCallForTests((name) => {
+  if (name === "extensions.inspect") return { report: { ...report, format: "directory" } };
+  throw new Error(`unexpected core call ${name}`);
+});
+let folder = null;
+try {
+  await mod.ChromeExtensions.prepareFile({ path: "/tmp/folder.zip", source: "chrome" });
+} catch (error) {
+  folder = error;
+}
+check("a directory is not a Chrome package", String(folder?.code) === "not_an_archive", folder);
 
 // --- a package swapped after review cannot gain unseen access --------------
 // Confirm needs a profile path before it reaches the (stubbed) stage call.

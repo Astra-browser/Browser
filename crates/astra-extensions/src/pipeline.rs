@@ -100,6 +100,9 @@ fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
             .to_str()
             .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
         let mut file = fs::File::open(dir.join(&relative))?;
+        if !file.metadata()?.is_file() {
+            return Err(PackageError::UnsafePath(relative.display().to_string()).into());
+        }
         let mut file_digest = digest::Context::new(&digest::SHA256);
         let mut buffer = [0u8; 64 * 1024];
         loop {
