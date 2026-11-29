@@ -84,6 +84,17 @@ const done = arguments[arguments.length - 1];
   const host = window.__astraHost;
   out.hostKeys = host ? Object.keys(host).sort() : null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Firefox 160 kept the module but dropped the `windowTracker` chrome global
+  // the older probes read; every window count goes through this one helper.
+  const windowTracker = () => {
+    try {
+      return ChromeUtils.importESModule(
+        "resource:///modules/BrowserWindowTracker.sys.mjs"
+      ).BrowserWindowTracker;
+    } catch (e) {
+      return null;
+    }
+  };
   // Suppressed native surfaces. Captured before anything else runs, so the
   // rows describe startup, not a later gesture that legitimately initialises
   // a surface. CSS hiding is not proof: both signals below are live state.
@@ -490,15 +501,6 @@ const done = arguments[arguments.length - 1];
     // PDF through the engine's print pipeline.
     out.print = await (async () => {
       const result = { menuLabel: null, dialogs: 0, overStage: false };
-      const windowTracker = () => {
-        try {
-          return ChromeUtils.importESModule(
-            "resource:///modules/BrowserWindowTracker.sys.mjs"
-          ).BrowserWindowTracker;
-        } catch (e) {
-          return null;
-        }
-      };
       const dialogCount = () => {
         try {
           return gBrowser.getTabDialogBox(gBrowser.selectedBrowser)
