@@ -18,8 +18,7 @@
 # Current status (2026-11-02, worker run): 13/16 desktop PASS at ≤1.5%,
 # 3 marginal text-raster FAILs + 2 narrow SKIP documented in
 # tests/golden/in-firefox/DEVIATIONS.md — compare.py exits 1 until the gate
-# is tuned or text down-weighting lands, so this job is expected-red for now
-# (report, don't gate).
+# is tuned or text down-weighting lands, so this job is expected-red for now (report, don't gate; tests/golden/in-firefox/DEVIATIONS.md).
 name: golden-firefox
 on:
   workflow_dispatch:

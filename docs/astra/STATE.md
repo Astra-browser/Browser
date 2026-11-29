@@ -11,6 +11,53 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
+
+**ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
+correction may not leave behind: an unreferenced fix comment (`TODO`, `FIXME`,
+`HACK`, `XXX`, `workaround`, `quick fix`, `for now`; a reference is `#123`, an
+http(s) URL or a `*.md` path on the same line), a commented-out code block, and
+a file more than 20% comment by non-blank lines. The first two run tree-wide
+with no baseline. The density rule covers files a change adds and prints the
+pre-existing debt (`--density all --report` → 65 files); it does not carry an
+allowlist, and the narrowed scope is recorded in D-69 (which names D-66). Only
+ordinary comments count: doc comments (`/** */`, `///`, `//!`), licence headers
+and a trailing comment on a code line are not sediment, and a missing base ref
+fails the run rather than skipping the cap. String state (including a
+multi-line template literal) is tracked across lines, so `//` inside a string is
+content, and `.github/workflows` is scanned like any other first-party file.
+The tool names its correction in its header (ADR-0002 §3) and is exempt from its
+own scan.
+
+Seven existing comments were fixed rather than suppressed:
+`config/mozconfig.windows` ×3 and `forge/astra-forge/src/main.rs` now cite
+`docs/astra/WINDOWS_MASTER_PLAN.md` (W0.4, the task that resolves them),
+`PdfViewer.svelte` cites #75, the new ticket for its hardcoded "Download PDF"
+label, and the two workflow notes in `.github/workflows/` now cite their owner
+(`golden-firefox.yml` → `tests/golden/in-firefox/DEVIATIONS.md`; the CI comment
+names the check file).
+
+**Wiring:** CI job `comment-rules` (deep checkout, base ref passed as data), the
+discovered contract run, and `bun run check` / `bun run typecheck` beside
+`no-any`. ADR-0001 was already enforced (`tools/no-any.mjs`, strict flags in
+`ui/app/tsconfig.json`); ADR-0003 and ADR-0004 bind no path/model in Astra and
+the search evidence is in D-69.
+
+**#30 (MonitorAgent gate).** No production init caller exists in the 160 tree:
+`MonitorAgent.init`/`uninit` are called only by
+`browser/components/aiwindow/models/tests/browser/browser_monitor_agent.js`, the
+five production importers are AI-window modules reachable only through the
+AIWindow path ASTRA-0022 gates, and the module registers no startup observer or
+timer. A second gate would be dead code, so ASTRA-0022 is unchanged and the
+refusal is recorded in D-65 and on the issue.
+
+**Verification:** `node tests/contract/comment_rules.mjs` **30/30**; full
+contracts **79 suites: 77 passed, 2 skipped** (`sidecar_spike` fixture absent,
+`upstream_pin` engine source absent), 4 877 checks, 0 failed; `no-any` clean;
+`state-check` clean (93 rows); `brand-lint` clean; `node tools/comment-rules.mjs`
+clean over 2 205 files. No build or browser was run: this lane changes no
+product code.
+
 ## An installed extension has an Astra action again, and an Astra page keeps it (2026-11-29, branch `fix/wave3-extpopup`, #53)
 
 **Symptom (wave-2 live run):** a `sidebar_action` extension installed on the

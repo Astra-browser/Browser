@@ -566,7 +566,8 @@ fn render_branding(root: &Path) -> Result<(), String> {
 // Render config/mozconfig.<os> into out/mozconfig.<os> (P1-T02).
 // Substitutes @ASTRA_*@ placeholders from branding/astra.toml.
 // Windows is a scaffold: the template mirrors linux and carries explicit
-// TODO(windows-port) markers for flags still unverified on a real toolchain.
+// TODO(W0.4 docs/astra/WINDOWS_MASTER_PLAN.md) markers for flags still
+// unverified on a real toolchain.
 fn cmd_config(root: &Path, os: &str, branding: &str, objdir: Option<&str>) -> Result<(), String> {
     match os {
         "linux" | "windows" => {}
