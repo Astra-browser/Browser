@@ -8,10 +8,10 @@
 //! each component that exists is canonicalized and must still land under the
 //! root, so a symlink, a junction, or a dangling entry cannot widen the jail.
 //! Access is then bound to the object rather than to the pathname that named
-//! it: a read holds the opened file and refuses a path that no longer
-//! canonicalizes to the file it opened, and a write publishes a new file by
-//! atomic rename, so an existing object — including one planted as a hard
-//! link — is replaced by name and never modified in place. Reads are
+//! it: a read re-resolves the pathname after opening and refuses it when it no
+//! longer names the opened file, and a write publishes a new file by exclusive
+//! temporary file and rename, so an existing object — including one planted as
+//! a hard link — is replaced by name and never modified in place. Reads are
 //! output-capped; writes are size-capped.
 
 use std::fs::{self, File, OpenOptions};
@@ -238,7 +238,17 @@ impl TempFile {
                 TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
             );
             let path = parent.join(name);
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            // Owner-only while the content is being written: the final mode is
+            // applied before publication, so a replacement of a 0600 file is
+            // never briefly world-readable.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         path,
