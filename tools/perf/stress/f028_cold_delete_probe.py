@@ -37,6 +37,13 @@ PAGE = (
     "</body></html>"
 )
 
+WRITER_PAGE = (
+    "<!doctype html><html><head><title>f028</title></head><body>"
+    "<script>setInterval(() => { document.cookie = 'racep=1; Max-Age=3600; Path=/'; }, 5);"
+    "document.title = 'WRITER:' + document.cookie;</script>"
+    "</body></html>"
+)
+
 BOOT1 = r"""
 const done = arguments[arguments.length - 1];
 const [NAME, PAGE_URL] = arguments;
@@ -97,9 +104,56 @@ const [SPACE_ID, CONTEXT, PAGE_URL] = arguments;
 """
 
 
+BOOT_WRITE1 = r"""
+const done = arguments[arguments.length - 1];
+const [NAME, URL] = arguments;
+(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const out = {};
+  try {
+    const host = Services.astraHost;
+    const containers = ChromeUtils.importESModule("resource://astra/host/Containers.sys.mjs");
+    const read = id => Services.cookies.getCookiesFromHost("127.0.0.1", { userContextId: id })
+      .map(c => ({ name: c.name, value: c.value }));
+    await host.Tabs.createSpace({ request_id: "w", name: NAME });
+    await wait(1500);
+    const space = host.__spacesState().spaces.find(s => s.name === NAME);
+    out.space = space ? space.id : null;
+    await host.Tabs.create({ request_id: "w-page", url: URL });
+    for (let i = 0; i < 80; i += 1) {
+      const title = (() => { try { return window.gBrowser.selectedBrowser?.contentTitle ?? ""; } catch { return ""; } })();
+      if (title.includes("racep=1")) break;
+      await wait(100);
+    }
+    out.context = containers.userContextForSpace(space.id);
+    out.cookieBeforeDelete = read(out.context);
+    out.delete = await host.Tabs.deleteSpace({ request_id: "w-delete", space: space.id });
+    out.cookieAfterDelete = read(out.context);
+    await wait(400);
+    out.cookieAfterWait = read(out.context);
+  } catch (e) { out.error = `${e?.message ?? e} :: ${e?.stack ?? ""}`; }
+  done(JSON.stringify(out));
+})()
+"""
+
+BOOT_WRITE2 = r"""
+const done = arguments[arguments.length - 1];
+const [CONTEXT] = arguments;
+(async () => {
+  const out = {};
+  try {
+    out.cookieAfterRestart = Services.cookies.getCookiesFromHost("127.0.0.1", { userContextId: CONTEXT })
+      .map(c => ({ name: c.name, value: c.value }));
+  } catch (e) { out.error = `${e?.message ?? e}`; }
+  done(JSON.stringify(out));
+})()
+"""
+
+
+
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = PAGE.encode()
+        body = (WRITER_PAGE if self.path.startswith("/writer") else PAGE).encode()
         self.send_response(200)
         self.send_header("content-type", "text/html; charset=utf-8")
         self.send_header("content-length", str(len(body)))
@@ -181,7 +235,9 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     page_url = f"http://127.0.0.1:{server.server_address[1]}/probe"
+    writer_url = f"http://127.0.0.1:{server.server_address[1]}/writer"
     profile = new_profile()
+    writer_profile = new_profile()
     out = {}
     try:
         proc, log = launch(profile)
@@ -203,12 +259,35 @@ def main():
             quit_browser(m)
         finally:
             stop(proc, log)
+        # A page that keeps writing must not outlive the erase: the space is
+        # deleted while its writer tab is still live.
+        proc, log = launch(writer_profile)
+        try:
+            m = connect()
+            out["writer1"] = json.loads(
+                m.execute_async(BOOT_WRITE1, ["F028 Writer", writer_url])
+            )
+            quit_browser(m)
+        finally:
+            stop(proc, log)
+        proc, log = launch(writer_profile)
+        try:
+            m = connect()
+            out["writer2"] = json.loads(
+                m.execute_async(BOOT_WRITE2, [out["writer1"].get("context")])
+            )
+            quit_browser(m)
+        finally:
+            stop(proc, log)
     finally:
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(writer_profile, ignore_errors=True)
 
     b1 = out.get("boot1") or {}
     b2 = out.get("boot2") or {}
+    w1 = out.get("writer1") or {}
+    w2 = out.get("writer2") or {}
     checks = {
         "space created": b1.get("space") == "space-2",
         "cookie stored in the space": bool(b1.get("cookieAfterVisit")),
@@ -216,9 +295,23 @@ def main():
         "delete accepted": (b2.get("delete") or {}).get("accepted") is True,
         "store erased by delete": b2.get("cookieAfterDelete") == [],
         "reused id inherits nothing": b2.get("cookieAtReusedContext") == [],
+        "writer: cookie stored": any(
+            cookie.get("name") == "racep"
+            for cookie in (w1.get("cookieBeforeDelete") or [])
+        ),
+        "writer: delete accepted": (w1.get("delete") or {}).get("accepted") is True,
+        "writer: store empty after delete": w1.get("cookieAfterDelete") == [],
+        "writer: store stays empty": w1.get("cookieAfterWait") == [],
+        "writer: empty after restart": w2.get("cookieAfterRestart") == [],
     }
     out["checks"] = checks
-    out["pass"] = all(checks.values()) and not b1.get("error") and not b2.get("error")
+    out["pass"] = (
+        all(checks.values())
+        and not b1.get("error")
+        and not b2.get("error")
+        and not w1.get("error")
+        and not w2.get("error")
+    )
     print(json.dumps(out, indent=2))
     return 0 if out["pass"] else 1
 

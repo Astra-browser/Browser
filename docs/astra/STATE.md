@@ -2868,4 +2868,4 @@ checked only the parent.
 
 | Finding | Task | Status | Branch | Notes |
 |---|---|---|---|---|
-| F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 36863020. `containers_isolation` 144 checks and `profiles_model` 82; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-67 records the rule. |
+| F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 36863020. `containers_isolation` 147 checks and `profiles_model` 82; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-67 records the rule. |
