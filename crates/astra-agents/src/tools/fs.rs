@@ -130,7 +130,8 @@ impl ScopedFs {
         Ok(canonical)
     }
 
-    /// Open one validated file and bind the checks to the object held.
+    /// Open one validated file, then check the handle and the name before
+    /// returning it.
     fn open_file(&self, path: &Path) -> Result<File, ToolError> {
         let file = File::open(path).map_err(|e| ToolError::Failed(e.to_string()))?;
         let meta = file
