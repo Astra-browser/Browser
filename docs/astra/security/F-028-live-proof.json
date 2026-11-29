@@ -5,9 +5,9 @@
                   "app":  "160.0.1",
                   "build_id":  "20261128072030"
               },
-    "method":  "Two scenarios on real browser boots. Cold cache: boot 1 seeds f028=retained-container-secret in the space container and quits with no tab left there; boot 2 deletes the space through Tabs.deleteSpace and resolves the reused id. Live writer: a tab sets a persistent cookie every 5 ms, the space is deleted while it is live, and the store is read again after the delete, after 400 ms, and after a restart.",
+    "method":  "Three scenarios on real browser boots. Cold cache: boot 1 seeds f028=retained-container-secret in the space container and quits with no tab left there; boot 2 deletes the space through Tabs.deleteSpace and resolves the reused id. Live writer: a tab sets a persistent cookie every 5 ms while the space is deleted. Late tab: a tab is created one event-loop turn into the awaited erase.",
     "base":  {
-                 "commit":  "36863020",
+                 "commit":  "7ed08a0c",
                  "exit":  1,
                  "run":  {
                              "boot1":  {
@@ -99,6 +99,59 @@
                                                                         }
                                                                     ]
                                          },
+                             "late1":  {
+                                           "space":  "space-2",
+                                           "context":  1,
+                                           "cookieBefore":  [
+                                                                {
+                                                                    "name":  "f028",
+                                                                    "value":  "retained-container-secret"
+                                                                },
+                                                                {
+                                                                    "name":  "latep",
+                                                                    "value":  "1"
+                                                                }
+                                                            ],
+                                           "created":  {
+                                                           "request_id":  "l-late",
+                                                           "host_api_version":  1,
+                                                           "operation_id":  null,
+                                                           "accepted":  true,
+                                                           "astra_tab_id":  "tab-4",
+                                                           "url":  "http://127.0.0.1:51605/late",
+                                                           "window_id":  "win-1",
+                                                           "index":  1
+                                                       },
+                                           "delete":  {
+                                                          "operation_id":  null,
+                                                          "accepted":  true
+                                                      },
+                                           "tabsInDeletedSpace":  [
+
+                                                                  ],
+                                           "cookieAfter":  [
+                                                               {
+                                                                   "name":  "f028",
+                                                                   "value":  "retained-container-secret"
+                                                               },
+                                                               {
+                                                                   "name":  "latep",
+                                                                   "value":  "1"
+                                                               }
+                                                           ]
+                                       },
+                             "late2":  {
+                                           "cookieAfterRestart":  [
+                                                                      {
+                                                                          "name":  "f028",
+                                                                          "value":  "retained-container-secret"
+                                                                      },
+                                                                      {
+                                                                          "name":  "latep",
+                                                                          "value":  "1"
+                                                                      }
+                                                                  ]
+                                       },
                              "checks":  {
                                             "space created":  true,
                                             "cookie stored in the space":  true,
@@ -110,13 +163,18 @@
                                             "writer: delete accepted":  true,
                                             "writer: store empty after delete":  false,
                                             "writer: store stays empty":  false,
-                                            "writer: empty after restart":  false
+                                            "writer: empty after restart":  false,
+                                            "late: cookie stored":  true,
+                                            "late: delete accepted":  true,
+                                            "late: no tab outlives the space":  true,
+                                            "late: store empty after delete":  false,
+                                            "late: empty after restart":  false
                                         },
                              "pass":  false
                          }
              },
     "head":  {
-                 "commit":  "3a3af413",
+                 "commit":  "d787a879",
                  "exit":  0,
                  "run":  {
                              "boot1":  {
@@ -181,6 +239,43 @@
 
                                                                     ]
                                          },
+                             "late1":  {
+                                           "space":  "space-2",
+                                           "context":  1,
+                                           "cookieBefore":  [
+                                                                {
+                                                                    "name":  "f028",
+                                                                    "value":  "retained-container-secret"
+                                                                },
+                                                                {
+                                                                    "name":  "latep",
+                                                                    "value":  "1"
+                                                                }
+                                                            ],
+                                           "created":  {
+                                                           "request_id":  "l-late",
+                                                           "host_api_version":  1,
+                                                           "error":  {
+                                                                         "code":  "space_deleting",
+                                                                         "message":  "the space is being deleted"
+                                                                     }
+                                                       },
+                                           "delete":  {
+                                                          "operation_id":  null,
+                                                          "accepted":  true
+                                                      },
+                                           "tabsInDeletedSpace":  [
+
+                                                                  ],
+                                           "cookieAfter":  [
+
+                                                           ]
+                                       },
+                             "late2":  {
+                                           "cookieAfterRestart":  [
+
+                                                                  ]
+                                       },
                              "checks":  {
                                             "space created":  true,
                                             "cookie stored in the space":  true,
@@ -192,7 +287,12 @@
                                             "writer: delete accepted":  true,
                                             "writer: store empty after delete":  true,
                                             "writer: store stays empty":  true,
-                                            "writer: empty after restart":  true
+                                            "writer: empty after restart":  true,
+                                            "late: cookie stored":  true,
+                                            "late: delete accepted":  true,
+                                            "late: no tab outlives the space":  true,
+                                            "late: store empty after delete":  true,
+                                            "late: empty after restart":  true
                                         },
                              "pass":  true
                          }
