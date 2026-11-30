@@ -243,6 +243,9 @@ const ICON_TOTAL_BUDGET = 2_000_000;
 /** Declared candidates attempted per page; the first acceptable one wins. */
 const ICON_CANDIDATE_LIMIT = 8;
 
+/** Returned when the tab closed mid-read: not a miss, so it is never cached. */
+export const SOURCE_CLOSED = Symbol("favicon-source-closed");
+
 /** The page HTML budget, counted on decoded bytes while the body is read. */
 const PAGE_TEXT_LIMIT = 512 * 1024;
 
@@ -403,8 +406,11 @@ async function fetchIconSource(doc, pageUrl) {
     }
   };
   const grab = async (src) => {
-    if (budget.remaining <= 0 || tabGone()) {
+    if (budget.remaining <= 0) {
       return null;
+    }
+    if (tabGone()) {
+      return SOURCE_CLOSED;
     }
     try {
       const response = await win.fetch(src, {
@@ -437,7 +443,7 @@ async function fetchIconSource(doc, pageUrl) {
       return conventional;
     }
     if (tabGone()) {
-      return null;
+      return SOURCE_CLOSED;
     }
     const response = await win.fetch(pageUrl, {
       credentials: "include",
@@ -476,7 +482,7 @@ async function fetchIconSource(doc, pageUrl) {
       if (declared.has(absolute)) {
         continue;
       }
-      if (declared.size >= ICON_CANDIDATE_LIMIT || tabGone()) {
+      if (declared.size >= ICON_CANDIDATE_LIMIT) {
         break;
       }
       declared.add(absolute);
@@ -573,7 +579,9 @@ function createPlacesBackend(PlacesUtils) {
       let pending = origin ? _sourceInflight.get(origin) : null;
       if (!pending) {
         pending = fetchIconSource(doc, url).then((source) => {
-          if (origin) rememberSource(origin, source);
+          // A closed tab is not a miss: caching it would hide the icon from a
+          // later visit to the same origin for the whole cache window.
+          if (origin && source !== SOURCE_CLOSED) rememberSource(origin, source);
           return source;
         });
         if (origin) {
@@ -584,7 +592,7 @@ function createPlacesBackend(PlacesUtils) {
         }
       }
       const source = await pending;
-      if (!source) {
+      if (!source || source === SOURCE_CLOSED) {
         return null;
       }
       persist(url, source);

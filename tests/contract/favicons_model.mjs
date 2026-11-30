@@ -22,6 +22,7 @@ const {
   __setFaviconEventSink,
   __resetFaviconsForTests,
   __fetchIconSource,
+  SOURCE_CLOSED,
 } = await import(pathToFileURL(path.join(HOST, "Favicons.sys.mjs")).href);
 const TabsMod = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
 const NavMod = await import(pathToFileURL(path.join(HOST, "Navigation.sys.mjs")).href);
@@ -424,6 +425,60 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
     return { win, stats };
   };
 
+  // A page that declares a thousand icons is capped even when no candidate
+  // returns a body, so the byte budget cannot mask the candidate limit.
+  {
+    const hrefs = Array.from({ length: 1000 }, (_, index) => `/declared-${index}.png`);
+    const stats = { iconFetches: 0 };
+    const win = {
+      fetch: async (url) => {
+        if (url.endsWith("/favicon.ico")) {
+          return { ok: false };
+        }
+        if (url === "https://many.example/page") {
+          return {
+            ok: true,
+            headers: { get: () => "text/html" },
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    hrefs.map((href) => `<link rel="icon" href="${href}">`).join(""),
+                  ),
+                );
+                controller.close();
+              },
+            }),
+          };
+        }
+        stats.iconFetches += 1;
+        return { ok: true, headers: { get: () => "text/html" } };
+      },
+      URL: globalThis.URL,
+      DOMParser: class {
+        parseFromString() {
+          return {
+            querySelectorAll: () =>
+              hrefs.map((href) => ({
+                getAttribute(name) {
+                  return name === "rel" ? "icon" : name === "href" ? href : null;
+                },
+              })),
+          };
+        }
+      },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    };
+
+    await __fetchIconSource({ defaultView: win }, "https://many.example/page");
+    check(
+      "F-032: exactly eight candidates are attempted when none is readable",
+      stats.iconFetches === ICON_CANDIDATE_LIMIT,
+      `iconFetches ${stats.iconFetches}`,
+    );
+  }
+
   {
     const hrefs = Array.from({ length: 1000 }, (_, index) => `/icon-${index}.png`);
     const { win, stats } = hostileWindow(hostilePage(hrefs), 1_100_000);
@@ -622,7 +677,10 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
     };
 
     const source = await __fetchIconSource({ defaultView: win }, "https://leaving.example/page");
-    check("F-032: a closed tab yields no icon", source === null);
+    check(
+      "F-032: a closed tab reports a closed source, not a miss",
+      source === SOURCE_CLOSED,
+    );
     check("F-032: a closed tab fetches no candidate", state.iconFetches === 0);
   }
 }
