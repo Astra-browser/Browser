@@ -2899,3 +2899,15 @@ and the missing deadline were not.
 | Task | State | Branch | Notes |
 |---|---|---|---|
 | SEC-F005 | done (PR open) | `security/f-005-bounded-cli` | `crates/astra-agents/src/tools/cli.rs`: `LiveCliRunner` now spawns with piped stdio, one pump thread per stream, a polled `try_wait` loop, and a kill on the first of `DEFAULT_TIMEOUT_MS` (30 s, shared with `command.rs`) or `MAX_STREAM_BYTES` (128 KiB per stream, 256 KiB per call; `command.rs`/`handoff.rs` cap stdout+stderr at 128 KiB combined). Overrun is `ToolError::Failed` and a fatal read error now fails closed instead of reading as EOF; a deadline is `ToolError::Timeout`. A pump stops reading on overrun and the main thread waits at most 250 ms for it after a kill; a descendant that inherited the pipe may outlive the kill, but cannot block the call. Repro on the base: a 4 MiB read returned 4,194,317 bytes and a 3 s silent child blocked the local probe 3,071 ms. New checks: `live_runner_caps_child_output_and_kills_the_writer`, `live_runner_kills_a_silent_child_at_the_deadline`. Rationale: `DECISIONS.md` D-74. |
+## Security F-003 - golden-capture requests are contained to dist (2026-11-30, `security/f-003-path-containment`)
+
+Finding F-003 (https://gitlab.com/kyoiske/astra/-/issues/35, medium, path traversal
+in `tools/golden-capture/capture.ts`). Phase 1 recorded STILL-PRESENT on
+`2bebabb8`: the server decoded the request pathname after URL parsing and opened
+`join(DIST, path)` with no containment check, so any local process reaching
+127.0.0.1:1421 during a capture run could read files outside `dist`.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F003 | done (PR open) | `tools/golden-capture/serve.ts` now owns the server: `resolveAssetPath` decodes the pathname, resolves it beneath the canonical dist root, and refuses anything whose lexical or real (symlink-resolved) path escapes; malformed escapes, NUL bytes and non-files are refused too. `capture.ts` calls `serve(DIST, PORT)` and does no path work. Live base repro: `GET /%2e%2e%2fcapture.ts` returned 200 with 6,457 bytes of the server's own source; head: 404 (and the scan's `/%2e%2e/` form stays 404). New contract suite `golden_capture_containment` 19/19. Rationale: `DECISIONS.md` D-75; proof: `docs/astra/security/F-003-live-proof.json`. |
+
