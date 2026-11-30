@@ -14,6 +14,8 @@ import { ROOT, HOST, UI, check, passed, failed } from "./lib/harness.mjs";
 
 const SplitView = await import(pathToFileURL(path.join(HOST, "SplitView.sys.mjs")).href);
 const SpaceHistory = await import(pathToFileURL(path.join(HOST, "SpaceHistory.sys.mjs")).href);
+const HistoryCall = await import(pathToFileURL(path.join(HOST, "HistoryCall.sys.mjs")).href);
+const Tabs = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
 const SpaceExtensions = await import(pathToFileURL(path.join(HOST, "SpaceExtensions.sys.mjs")).href);
 const SpaceClone = await import(pathToFileURL(path.join(HOST, "SpaceClone.sys.mjs")).href);
 const Peek = await import(pathToFileURL(path.join(HOST, "Peek.sys.mjs")).href);
@@ -134,22 +136,6 @@ check("an unknown space is not confirmed", SpaceHistory.noteVisit({
 check("a normal visit is indexed", SpaceHistory.noteVisit({
   url: "https://space.example/a#fragment", space_id: "space-1", visited_at: 1,
 }).recorded === true);
-check("the fragment is normalised away", (() => {
-  const filtered = SpaceHistory.filterVisits(
-    [{ url: "https://space.example/a#fragment", title: "A" }],
-    new Set(["https://space.example/a"]),
-  );
-  return filtered.length === 1;
-})());
-check("another space's row is filtered", SpaceHistory.filterVisits(
-  [{ url: "https://other.example/", title: "O" }],
-  new Set(["https://space.example/a"]),
-).length === 0);
-check("show-other keeps every row", SpaceHistory.filterVisits(
-  [{ url: "https://other.example/" }],
-  new Set(),
-  { showOther: true },
-).length === 1);
 const historyStatus = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
 check("status counts this space", historyStatus.entries >= 1 && historyStatus.scope === "space");
 const badHistory = await SpaceHistory.SpaceHistory.call({ profile: "default", call: null });
@@ -308,6 +294,199 @@ check(
     aboveClear.cleared === 2 &&
     afterAboveClear.entries === 0,
 );
+
+// F-035: a space-scoped page is projected from that space's index rows. The
+// global Places store may hold the same URL visited in another space; that
+// visit must never appear, and the space page must not even read it.
+Tabs.__applySpaces(
+  [
+    { id: "space-1", name: "One", profile_id: "default" },
+    { id: "space-2", name: "Two", profile_id: "default" },
+  ],
+  "space-2",
+);
+let placesListCalls = 0;
+const restoreHistoryBackend = HistoryCall.__setHistoryCallBackend({
+  async list() {
+    placesListCalls += 1;
+    return [
+      { id: "1", url: "https://f035.example/shared", title: "visited in space-1", visited_at: "1000" },
+      { id: "2", url: "https://f035.example/shared", title: "visited in space-2", visited_at: "2000" },
+    ];
+  },
+  async forget() {
+    return 0;
+  },
+  async clear() {
+    return 0;
+  },
+});
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://f035.example/shared", space_id: "space-2", title: "recorded in space-2", visited_at: 2000 },
+  ]),
+);
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const spacePage = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a space page returns only the visit recorded in that space",
+  spacePage.kind === "page" &&
+    spacePage.visits.length === 1 &&
+    spacePage.visits[0].url === "https://f035.example/shared" &&
+    spacePage.visits[0].title === "recorded in space-2",
+);
+check("a space page never asks the visit store for visits", placesListCalls === 0);
+const sharedRow = { url: "https://f035.example/shared", space_id: "space-1", visited_at: 1000 };
+check(
+  "another space's row is refused for the same url",
+  SpaceHistory.spaceVisits([sharedRow], "space-2").visits.length === 0,
+);
+check(
+  "the owning space admits its own row",
+  SpaceHistory.spaceVisits([sharedRow], "space-1").visits.length === 1,
+);
+check(
+  "show-other admits every space",
+  SpaceHistory.spaceVisits([sharedRow], "space-2", { showOther: true }).visits.length === 1,
+);
+check("a legacy millisecond timestamp reads as seconds", SpaceHistory.visitSeconds(1795979911205) === 1795979911);
+const profilePage = await SpaceHistory.SpaceHistory.list({
+  space_id: "space-2",
+  profile: "default",
+  show_other: true,
+  limit: 50,
+});
+check(
+  "the explicit profile scope still reads the global store",
+  profilePage.kind === "page" && profilePage.visits.length === 2 && placesListCalls === 1,
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://f035.example/shared", space_id: "space-2", title: "", visited_at: 2000 },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const untitled = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a space page does not borrow the shared page title another space wrote",
+  untitled.kind === "page" && untitled.visits.length === 1 && untitled.visits[0].title === "",
+);
+historyPrefs.set(HISTORY_INDEX_PREF, "[]");
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+SpaceHistory.noteVisit({
+  url: "https://f035.example/fragment#scrolled",
+  space_id: "space-2",
+  visited_at: 6000,
+});
+const fragment = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a visited fragment is stored without it",
+  fragment.kind === "page" && fragment.visits.length === 1 && fragment.visits[0].url === "https://f035.example/fragment",
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://f035.example/legacy", space_id: "space-2", title: "legacy", visited_at: 4000 },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const legacyFirst = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+SpaceHistory.__flushSpaceHistory();
+SpaceHistory.__resetSpaceHistoryForTests();
+const legacySecond = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a legacy row keeps its cursor across a flush and a reload",
+  legacyFirst.visits.length === 1 &&
+    legacyFirst.visits[0].id === legacySecond.visits[0]?.id,
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    {
+      url: "https://f035.example/dup-a",
+      space_id: "space-2",
+      title: "dup a",
+      visited_at: 3000,
+      visits: [{ id: 9, at: 3000 }],
+    },
+    {
+      url: "https://f035.example/dup-b",
+      space_id: "space-2",
+      title: "dup b",
+      visited_at: 2000,
+      visits: [{ id: 9, at: 2000 }],
+    },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const dupFirst = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 1 });
+const dupSecond = await SpaceHistory.SpaceHistory.list({
+  space_id: "space-2",
+  profile: "default",
+  limit: 1,
+  before: dupFirst.next,
+});
+check(
+  "a duplicate visit id across rows is reassigned so paging still advances",
+  dupFirst.visits[0].url === "https://f035.example/dup-a" &&
+    dupSecond.visits.length === 1 &&
+    dupSecond.visits[0].url === "https://f035.example/dup-b",
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    {
+      url: "https://f035.example/repeat",
+      space_id: "space-2",
+      title: "repeat",
+      visited_at: 3000,
+      visits: [
+        { id: 1, at: 3000 },
+        { id: 2, at: 2000 },
+      ],
+    },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const repeated = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "two visits to one address stay two rows",
+  repeated.kind === "page" &&
+    repeated.visits.length === 2 &&
+    repeated.visits[0].visited_at === "3000" &&
+    repeated.visits[1].visited_at === "2000",
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://f035.example/a", space_id: "space-2", title: "a", visited_at: 30 },
+    { url: "https://f035.example/b", space_id: "space-2", title: "b", visited_at: 20 },
+    { url: "https://f035.example/c", space_id: "space-2", title: "c", visited_at: 10 },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const firstPage = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 2 });
+const secondPage = await SpaceHistory.SpaceHistory.list({
+  space_id: "space-2",
+  profile: "default",
+  limit: 2,
+  before: firstPage.next,
+});
+check(
+  "a space page pages through its own rows",
+  firstPage.visits.length === 2 &&
+    firstPage.next !== null &&
+    secondPage.visits.length === 1 &&
+    secondPage.next === null &&
+    secondPage.visits[0].url === "https://f035.example/c",
+);
+const ranged = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", range: "hour" });
+check("a one-hour range drops older rows", ranged.kind === "page" && ranged.visits.length === 0);
+restoreHistoryBackend();
 delete globalThis.Services;
 
 // --- per-space extensions --------------------------------------------------

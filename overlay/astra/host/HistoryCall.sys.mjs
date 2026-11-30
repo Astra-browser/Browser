@@ -74,6 +74,12 @@ const RANGE_MS = {
   week: 7 * 24 * 60 * 60 * 1000,
 };
 
+/** The same scope in seconds, for the index, which stores unix seconds. */
+export function rangeSeconds(range) {
+  const span = RANGE_MS[range];
+  return span ? Math.floor(span / 1000) : 0;
+}
+
 /** `nsINavHistoryService.TRANSITION_EMBED`: a frame load is not a page visit. */
 const TRANSITION_EMBED = 4;
 
