@@ -155,6 +155,54 @@ check("status counts this space", historyStatus.entries >= 1 && historyStatus.sc
 const badHistory = await SpaceHistory.SpaceHistory.call({ profile: "default", call: null });
 check("a malformed history call is refused", badHistory.error?.code === "invalid");
 
+// A clear must survive a reload. The persisted index is shared with other
+// windows, so a flush may only merge rows the user did not delete.
+const historyPrefs = new Map();
+globalThis.Services = {
+  prefs: {
+    getStringPref(name, fallback = "") {
+      return historyPrefs.has(name) ? historyPrefs.get(name) : fallback;
+    },
+    setStringPref(name, value) {
+      historyPrefs.set(name, value);
+    },
+  },
+};
+const HISTORY_INDEX_PREF = "astra.history.spaces.v1";
+const seededVisit = {
+  url: "https://cleared.example/secret",
+  space_id: "space-1",
+  title: "a private page",
+  visited_at: 1,
+};
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([seededVisit]));
+SpaceHistory.__resetSpaceHistoryForTests();
+const seededStatus = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a persisted visit loads after a restart", seededStatus.entries === 1);
+const clearReply = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check("clear reports the persisted visit", clearReply.cleared === 1);
+check(
+  "the persisted index no longer holds the cleared url",
+  !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("cleared.example"),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterRestart = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a cleared visit does not survive a restart", afterRestart.entries === 0);
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([seededVisit]));
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterStaleMerge = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a stale merge does not resurrect a cleared visit", afterStaleMerge.entries === 0);
+const revisited = SpaceHistory.noteVisit({
+  url: seededVisit.url,
+  space_id: "space-1",
+  visited_at: Date.now(),
+});
+SpaceHistory.__flushSpaceHistory();
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterRevisit = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a fresh visit after a clear survives a restart", revisited.recorded === true && afterRevisit.entries === 1);
+delete globalThis.Services;
+
 // --- per-space extensions --------------------------------------------------
 check("a theme is not an assignment member", SpaceExtensions.assignable({ type: "theme" }) === false);
 check("a system extension is excluded", SpaceExtensions.assignable({ type: "extension", isSystem: true }) === false);
