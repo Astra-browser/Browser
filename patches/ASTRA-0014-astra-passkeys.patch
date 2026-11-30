@@ -816,7 +816,7 @@ new file mode 100644
 index 0000000000..5b051fa96e
 --- /dev/null
 +++ b/dom/webauthn/authrs_bridge/src/platform.rs
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,457 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -825,10 +825,9 @@ index 0000000000..5b051fa96e
 +//!
 +//! A CTAP2.1 platform token (`internal` transport) backed by the encrypted
 +//! `astra_passkeys` vault. Every operation requires user verification:
-+//! `always_uv` is set, the OS verifier (fprintd) is tried first, and the PIN
-+//! from `ClientPIN` unlocks the vault when that is unavailable. The vault is
-+//! the only credential store; nothing is cached in the token between
-+//! transactions.
++//! `always_uv` is set and the PIN from `ClientPIN` unlocks the vault. There is
++//! no OS-verifier shortcut (D-84). The vault is the only credential store;
++//! nothing is cached in the token between transactions.
 +
 +use astra_passkeys::{NewCredential, PinHash, StoredCredential, Vault, VaultError, AAGUID};
 +use authenticator::crypto::{ecdsa_p256_sha256_sign_raw, COSEAlgorithm, COSEKey, SharedSecret};

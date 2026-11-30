@@ -273,6 +273,18 @@ impl Vault {
         self.path.with_extension("device")
     }
 
+    /// Drop a device wrapper from `file` and delete the plaintext secret that
+    /// fed it. The file is rewritten first, so a crash can only leave a secret
+    /// that no wrapper reads.
+    fn strip_device(&self, file: &mut VaultFile) -> Result<(), VaultError> {
+        if file.device.take().is_none() {
+            return Ok(());
+        }
+        self.write_file(file)?;
+        let _ = fs::remove_file(self.device_path());
+        Ok(())
+    }
+
     /// Read the vault, settling the pre-D-84 device wrapper on the way.
     ///
     /// A profile written by an older build carries a device wrapper that lets
@@ -292,10 +304,7 @@ impl Vault {
         if file.v != FILE_VERSION {
             return Err(VaultError::Invalid);
         }
-        if file.device.take().is_some() {
-            self.write_file(&file)?;
-            let _ = fs::remove_file(self.device_path());
-        }
+        self.strip_device(&mut file)?;
         Ok(Some(file))
     }
 
@@ -410,11 +419,11 @@ impl Vault {
     /// a secret stored outside the profile, and this build has no such store
     /// (D-84).
     pub fn create(&self, pin: &PinHash, system_unlock: bool) -> Result<(), VaultError> {
-        if system_unlock {
-            return Err(VaultError::Unsupported);
-        }
         if self.read_file()?.is_some() {
             return Err(VaultError::AlreadyInitialized);
+        }
+        if system_unlock {
+            return Err(VaultError::Unsupported);
         }
         let vault_key = Zeroizing::new(self.seal.random(KEY_LEN)?);
         let salt = self.seal.random(SALT_LEN)?;
@@ -491,16 +500,14 @@ impl Vault {
     /// refused: the vault key would have to be wrapped under a secret stored
     /// outside the profile, and this build has no such store (D-84).
     pub fn set_system_unlock(&self, enabled: bool) -> Result<(), VaultError> {
+        if enabled {
+            return Err(VaultError::Unsupported);
+        }
         let _key = self.require_key()?;
         let Some(mut file) = self.read_file()? else {
             return Err(VaultError::NotInitialized);
         };
-        if enabled {
-            return Err(VaultError::Unsupported);
-        }
-        file.device = None;
-        let _ = fs::remove_file(self.device_path());
-        self.write_file(&file)
+        self.strip_device(&mut file)
     }
 
     pub fn lock(&self) {
@@ -744,7 +751,7 @@ mod tests {
         let pin = hash_pin("123456").unwrap();
         vault.create(&pin, false).unwrap();
         vault.add_credential(credential(5, "example.com")).unwrap();
-        let _ = vault.set_system_unlock(true);
+        assert_eq!(vault.set_system_unlock(true), Err(VaultError::Unsupported));
         vault.lock();
 
         let stolen = tempfile::tempdir().unwrap();

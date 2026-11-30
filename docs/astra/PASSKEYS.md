@@ -102,7 +102,7 @@ key has exactly one wrap, the PIN (D-84).
 |---|---|
 | Reads profile files offline | Gets an authenticated ciphertext. The PIN must be brute-forced through PBKDF2-600k; with a 6-digit PIN that is ~10^6 derivations (~5 days on one core at ~0.4 s/derive), which is why the UI copy asks for a longer PIN and rate limits online attempts. There is no second file that shortens the work (D-84). |
 | Copies the whole profile directory | Only the PIN wrapper exists, so the copy is a locked vault: the PIN is still required. |
-| Legacy profile with `vault.device` | The first read of the vault strips the device wrapper from `vault.json` and deletes the sibling secret, so the pair stops decrypting anything without the PIN. |
+| Legacy profile with `vault.device` | The first read of the vault strips the device wrapper from `vault.json`, which is what made the sibling secret usable, and deletes that secret (best effort). Without the wrapper the secret decrypts nothing, so the pair needs the PIN like any other copy. |
 | Malicious page | Sees only standard WebAuthn results. It cannot ask the vault for another RP's credential; `credentials_for_rp` filters by the RP ID the browser validated, and the allow-list/discoverable rules are enforced in the token. |
 | Compromised content process | No vault access. The token runs in the parent process; the content process only gets the attestation/assertion blobs. |
 | Replay of a prompt answer | Prompt answers carry the engine's transaction id; the service rejects a mismatched or finished transaction. |
