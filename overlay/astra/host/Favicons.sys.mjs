@@ -333,20 +333,16 @@ async function readBoundedBytes(body, limits) {
       }
       parts.push(value);
       used += value.length;
-      if (used >= limits.byteLimit || used >= limits.budget.remaining) {
-        // At the cap the body may continue: refuse rather than truncate.
-        overflow = true;
-        break;
-      }
     }
   } finally {
+    // Charged even when the read throws, so an aborted body still spends its bytes.
+    limits.budget.remaining -= used;
     try {
       await reader.cancel();
     } catch {
       // Already closed or aborted.
     }
   }
-  limits.budget.remaining -= used;
   if (overflow || used === 0) {
     return null;
   }
@@ -398,8 +394,16 @@ async function fetchIconSource(doc, pageUrl) {
     : null;
   // One cumulative budget covers every candidate read for this page.
   const budget = { remaining: ICON_TOTAL_BUDGET };
+  // The tab can go away between candidates; the job then has no consumer.
+  const tabGone = () => {
+    try {
+      return win.closed === true;
+    } catch {
+      return true;
+    }
+  };
   const grab = async (src) => {
-    if (budget.remaining <= 0) {
+    if (budget.remaining <= 0 || tabGone()) {
       return null;
     }
     try {
@@ -431,6 +435,9 @@ async function fetchIconSource(doc, pageUrl) {
     const conventional = await grab(`${origin}/favicon.ico`);
     if (conventional) {
       return conventional;
+    }
+    if (tabGone()) {
+      return null;
     }
     const response = await win.fetch(pageUrl, {
       credentials: "include",
@@ -469,7 +476,7 @@ async function fetchIconSource(doc, pageUrl) {
       if (declared.has(absolute)) {
         continue;
       }
-      if (declared.size >= ICON_CANDIDATE_LIMIT) {
+      if (declared.size >= ICON_CANDIDATE_LIMIT || tabGone()) {
         break;
       }
       declared.add(absolute);

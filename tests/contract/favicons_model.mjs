@@ -477,6 +477,154 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
       `produced ${stats.produced}`,
     );
   }
+
+  // The base rejected only a blob larger than 1,000,000, so a body that ends
+  // exactly at the cap is a valid icon and must stay accepted.
+  {
+    const at = hostileWindow(hostilePage(["/exact.png"]), ICON_BYTE_LIMIT);
+    const source = await __fetchIconSource(
+      { defaultView: at.win },
+      "https://hostile.example/page",
+    );
+    check("F-032: an icon ending exactly at the byte limit is accepted", typeof source === "string");
+
+    const over = hostileWindow(hostilePage(["/over.png"]), ICON_BYTE_LIMIT + 1);
+    const refused = await __fetchIconSource(
+      { defaultView: over.win },
+      "https://hostile.example/page",
+    );
+    check("F-032: one byte past the limit is refused", refused === null);
+  }
+
+  // A body that throws mid-stream still spends the bytes it delivered, or a
+  // hostile stream could refill the budget for free.
+  {
+    const CHUNK_BYTES = 400_000;
+    const stats = { fetches: 0, produced: 0 };
+    const win = {
+      fetch: async (url) => {
+        stats.fetches += 1;
+        if (url.endsWith("/favicon.ico")) {
+          return { ok: false };
+        }
+        if (url === "https://throwing.example/page") {
+          return {
+            ok: true,
+            headers: { get: () => "text/html" },
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    Array.from({ length: 50 }, (_, index) => `<link rel="icon" href="/t-${index}.png">`).join(""),
+                  ),
+                );
+                controller.close();
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          headers: { get: () => "image/png" },
+          body: {
+            getReader() {
+              let given = 0;
+              return {
+                async read() {
+                  if (given === 0) {
+                    given += CHUNK_BYTES;
+                    stats.produced += CHUNK_BYTES;
+                    return { done: false, value: new Uint8Array(CHUNK_BYTES) };
+                  }
+                  throw new Error("stream reset");
+                },
+                async cancel() {},
+              };
+            },
+          },
+        };
+      },
+      URL: globalThis.URL,
+      DOMParser: class {
+        parseFromString() {
+          return {
+            querySelectorAll: () =>
+              Array.from({ length: 50 }, (_, index) => ({
+                getAttribute(name) {
+                  return name === "rel" ? "icon" : name === "href" ? `/t-${index}.png` : null;
+                },
+              })),
+          };
+        }
+      },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    };
+
+    await __fetchIconSource({ defaultView: win }, "https://throwing.example/page");
+    check(
+      "F-032: a throwing body is charged against the budget",
+      stats.produced <= ICON_TOTAL_BUDGET,
+      `produced ${stats.produced}`,
+    );
+    check(
+      "F-032: no candidate is fetched once the budget is spent",
+      stats.fetches <= 2 + Math.ceil(ICON_TOTAL_BUDGET / CHUNK_BYTES),
+      `fetches ${stats.fetches}`,
+    );
+  }
+
+  // The tab closing between candidates ends the job.
+  {
+    const state = { closed: false, iconFetches: 0 };
+    const win = {
+      get closed() {
+        return state.closed;
+      },
+      fetch: async (url) => {
+        if (url.endsWith("/favicon.ico")) {
+          return { ok: false };
+        }
+        if (url === "https://leaving.example/page") {
+          state.closed = true;
+          return {
+            ok: true,
+            headers: { get: () => "text/html" },
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode('<link rel="icon" href="/a.png"><link rel="icon" href="/b.png">'),
+                );
+                controller.close();
+              },
+            }),
+          };
+        }
+        state.iconFetches += 1;
+        return { ok: true, headers: { get: () => "image/png" }, body: null };
+      },
+      URL: globalThis.URL,
+      DOMParser: class {
+        parseFromString() {
+          return {
+            querySelectorAll: () => [
+              {
+                getAttribute(name) {
+                  return name === "rel" ? "icon" : name === "href" ? "/a.png" : null;
+                },
+              },
+            ],
+          };
+        }
+      },
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+    };
+
+    const source = await __fetchIconSource({ defaultView: win }, "https://leaving.example/page");
+    check("F-032: a closed tab yields no icon", source === null);
+    check("F-032: a closed tab fetches no candidate", state.iconFetches === 0);
+  }
 }
 
 // === An acceptable icon still decodes through the bounded read ============
