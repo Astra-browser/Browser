@@ -2925,3 +2925,18 @@ evidence of a complete history, with no commitment held outside the artifact.
 |---|---|---|---|
 | SEC-F004 | done (PR open) | `security/f-004-audit-integrity` | `crates/astra-agents/src/audit.rs`: `AuditCheckpoint { count, terminal_hash }` plus `AuditLog::checkpoint()` / `verify_against()`, and `read_jsonl(path, &expected)` now requires the loaded history's count and terminal hash to equal the checkpoint (`AuditError::CheckpointMismatch`) after the chain check. There is no unanchored loader and no consistency-only reader. Repro on `cf944fac`: the base test's three assertions fail with `a 4-record log truncated to 2 was accepted as the complete history`, `a wholesale forged 1-record log was accepted as the complete history` and `an empty file was accepted as the complete history` (`.scratch/f004/base-repro.log`); on this branch `crates/astra-agents/tests/f004_history_integrity.rs` is 8/8, including a same-length forgery rebuilt from genesis, an empty history that only verifies against an empty checkpoint, and an interior edit that still reports `ChainBroken`. `cargo test -p astra-agents` 120 + 8 + 8 + 27 passed; `cargo fmt` and `cargo clippy -p astra-agents --all-targets` clean. Rationale: `DECISIONS.md` D-77. |
 
+
+## Security F-007 - log redaction keeps one byte coordinate system (2026-11-30, `security/f-007-log-redaction`)
+
+Finding F-007 (https://gitlab.com/kyoiske/astra/-/issues/39, medium, CWE-532 in
+`crates/astra-core/src/logging.rs`). Phase 1 recorded STILL-PRESENT on
+`2c7637c7`: `mask_marker` searched a full `to_lowercase` copy while indexing the
+original bytes, so a U+0130 (`İ`, two bytes, lowercases to `i` + U+0307, three
+bytes) before `password=` shifted the marker one byte off its value; the
+separator check read `P` instead of `=`, and `password=PW7-secret` reached the
+real daily log file unredacted. The length-preserving `🌟` control was masked.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F007 | done (PR open) | `security/f-007-log-redaction` | `crates/astra-core/src/logging.rs`: `mask_marker` now lowercases into a `FoldedText` that maps every folded byte back to its source character range, so the marker search keeps full Unicode folding while boundaries, the `Bearer` peek and value extraction use source offsets; a marker after a length-changing character and a homoglyph marker (`api_Key`, `toKen`) both mask. `is_secret_key` keeps full Unicode lowercasing because it returns only a decision. Base: `redact_text("İ password=PW7-secret")` returned the input unchanged, the real daily file held the value, and `DiagnosticsBundle::to_redacted_json` leaked the same line; head: `İ password=[REDACTED]` in all three. New checks `crates/astra-core/tests/f007_log_redaction.rs` (6 tests: five fail on `2c7637c7`, the homoglyph check fails on the ASCII-only intermediate `c8d5f023` and passes on base and head). `cargo test -p astra-core` 135 passed; clippy clean apart from three pre-existing doc-list warnings in `src/bin/astra_core.rs`; `cargo fmt --check` only pre-existing `astra_core.rs`/`core_binary.rs` diffs. Evidence: `.scratch/security-verify/f007-repro.txt`; proof `docs/astra/security/F-007-live-proof.json`; rationale `DECISIONS.md` D-79. |
+
