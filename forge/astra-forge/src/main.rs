@@ -2975,7 +2975,6 @@ mod tests {
             "good-sig",
             "https://dist.example/signed/firefox-src.tar.xz.asc",
         );
-        let engine = root.join("engine");
         let steps = std::cell::RefCell::new(Vec::<String>::new());
         let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
             steps.borrow_mut().push(prog.to_string());
