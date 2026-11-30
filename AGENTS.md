@@ -50,6 +50,22 @@ is in `docs/astra/DECISIONS.md`, as numbered `D-nn` entries.
 - One logical change per commit, conventional-commit prefixes.
 - Never run the engine build without `--jobs 2` (OOM risk).
 - Brand lint, state check and the contract suites must stay green.
+- **Worktrees are incremental, never rebuilt from the bottom up (D-82).** Create
+  one with `node tools/worktree.mjs create <path> <branch> --base <ref>`: it
+  links `engine`, `node_modules` and the dependency trees with a junction
+  instead of copying or installing them. Only the files the task changes and the
+  artifacts it must rebuild stay real in the worktree.
+- **A worktree is deleted the moment its work is merged (D-82).** `node
+  tools/worktree.mjs remove <path>` deletes the build output, the tree and the
+  registration in one step, and never the branch. No finished, abandoned or
+  "just in case" worktree stays on disk; unpushed work is saved as a patch in
+  `.scratch/` first. Delete the temp and probe dirs the run created in the same
+  pass.
+- **Disk is a gate (D-82).** `node tools/worktree.mjs guard` must pass before a
+  task starts and after each merge: it fails on a merged worktree still on
+  disk, a dangling registration, a shareable tree that is a real copy, and under
+  15 GB free. Never start work under that floor, and never let a worktree action
+  touch the main checkout or its engine build.
 
 ## Engineering standards (binding, D-66)
 
