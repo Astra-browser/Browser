@@ -155,6 +155,161 @@ check("status counts this space", historyStatus.entries >= 1 && historyStatus.sc
 const badHistory = await SpaceHistory.SpaceHistory.call({ profile: "default", call: null });
 check("a malformed history call is refused", badHistory.error?.code === "invalid");
 
+// F-034: a clear must survive a reload. The persisted index is shared with
+// other windows, so a flush may only merge rows the user did not delete.
+const historyPrefs = new Map();
+globalThis.Services = {
+  prefs: {
+    getStringPref(name, fallback = "") {
+      return historyPrefs.has(name) ? historyPrefs.get(name) : fallback;
+    },
+    setStringPref(name, value) {
+      historyPrefs.set(name, value);
+    },
+  },
+};
+const HISTORY_INDEX_PREF = "astra.history.spaces.v1";
+const HISTORY_WATERMARK_PREF = "astra.history.spaces.watermarks.v1";
+const seededVisit = {
+  url: "https://cleared.example/secret",
+  space_id: "space-1",
+  title: "a private page",
+  visited_at: 1,
+};
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([seededVisit]));
+SpaceHistory.__resetSpaceHistoryForTests();
+const seededStatus = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a persisted visit loads after a restart", seededStatus.entries === 1);
+const clearReply = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check("clear reports the persisted visit", clearReply.cleared === 1);
+check(
+  "the persisted index no longer holds the cleared url",
+  !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("cleared.example"),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterRestart = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a cleared visit does not survive a restart", afterRestart.entries === 0);
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([seededVisit]));
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterStaleMerge = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a stale merge does not resurrect a cleared visit", afterStaleMerge.entries === 0);
+const revisited = SpaceHistory.noteVisit({
+  url: seededVisit.url,
+  space_id: "space-1",
+  visited_at: Date.now(),
+});
+SpaceHistory.__flushSpaceHistory();
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterRevisit = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a fresh visit after a clear survives a restart", revisited.recorded === true && afterRevisit.entries === 1);
+// A clear that arrives before anything loaded the index must still see the
+// rows it is deleting: raising the watermark before the snapshot would hide
+// them and skip both the index delete and the Places forget.
+await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+const coldVisit = SpaceHistory.noteVisit({
+  url: "https://cold.example/secret",
+  space_id: "space-1",
+  visited_at: Date.now(),
+});
+SpaceHistory.__flushSpaceHistory();
+SpaceHistory.__resetSpaceHistoryForTests();
+const coldClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check("clear sees rows on a cold index", coldVisit.recorded === true && coldClear.cleared === 1);
+check(
+  "clear removes a cold index row from the persisted index",
+  !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("cold.example"),
+);
+// A window that cached the row before another window cleared it must drop it
+// on its own flush, not merge it back.
+const staleRow = {
+  url: "https://stale.example/secret",
+  space_id: "space-1",
+  title: "stale",
+  visited_at: 5,
+};
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([staleRow]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const staleLoaded = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
+historyPrefs.set(HISTORY_INDEX_PREF, "[]");
+SpaceHistory.noteVisit({ url: "https://fresh.example/after", space_id: "space-1", visited_at: 6 });
+SpaceHistory.__flushSpaceHistory();
+check(
+  "flush drops a stale cached row below the watermark",
+  staleLoaded.entries === 1 &&
+    !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("stale.example"),
+);
+// A read in a stale window must not keep showing a row another window cleared.
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([staleRow]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const cachedRead = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
+historyPrefs.set(HISTORY_INDEX_PREF, "[]");
+const afterRemoteClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a read drops a cached row another window cleared", cachedRead.entries === 1 && afterRemoteClear.entries === 0);
+// A watermark write that fails must not let this process's flush re-merge the
+// rows the clear deleted from the index.
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([staleRow]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const beforeFailedClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+const realSetStringPref = globalThis.Services.prefs.setStringPref;
+globalThis.Services.prefs.setStringPref = function setStringPref(name, value) {
+  if (name === HISTORY_WATERMARK_PREF) throw new Error("watermark pref is locked");
+  return realSetStringPref.call(this, name, value);
+};
+const failedClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+globalThis.Services.prefs.setStringPref = realSetStringPref;
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterFailedClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a failed watermark write is reported", failedClear.error?.code === "unavailable");
+check(
+  "a failed watermark write still removes the row from the index",
+  beforeFailedClear.entries === 1 && afterFailedClear.entries === 0,
+);
+// After a failed watermark write a row can carry a generation above the
+// persisted watermark. The next clear must advance past it, not to it.
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([{ ...staleRow, gen: 1 }]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const beforeRecoveryClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+const recoveryClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterRecoveryClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check(
+  "a clear advances past rows written above the persisted watermark",
+  beforeRecoveryClear.entries === 1 &&
+    recoveryClear.cleared === 1 &&
+    afterRecoveryClear.entries === 0,
+);
+// A row another window wrote after this window cached the index is not in the
+// cache; the clear still has to see it and raise past its generation.
+const cachedRow = { url: "https://cached.example/", space_id: "space-1", visited_at: 7, gen: 1 };
+const aboveRow = {
+  url: "https://above.example/secret",
+  space_id: "space-1",
+  title: "above",
+  visited_at: 8,
+  gen: 2,
+};
+historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([cachedRow]));
+SpaceHistory.__resetSpaceHistoryForTests();
+const cachedBefore = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([cachedRow, aboveRow]));
+const aboveClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterAboveClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check(
+  "a clear sees persisted rows the cache never loaded",
+  cachedBefore.entries === 1 &&
+    aboveClear.cleared === 2 &&
+    afterAboveClear.entries === 0,
+);
+delete globalThis.Services;
+
 // --- per-space extensions --------------------------------------------------
 check("a theme is not an assignment member", SpaceExtensions.assignable({ type: "theme" }) === false);
 check("a system extension is excluded", SpaceExtensions.assignable({ type: "extension", isSystem: true }) === false);
