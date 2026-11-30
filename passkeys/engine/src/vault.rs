@@ -75,6 +75,10 @@ pub struct VaultStatus {
     pub system_unlock: bool,
     /// Always false: the Settings surface offers no system unlock (D-84).
     pub system_auth_available: bool,
+    /// The vault file exists but could not be read or settled (a legacy
+    /// profile whose migration cannot be written, or a corrupt file). Reported
+    /// so Settings never offers to set up a vault that is already there.
+    pub read_failed: bool,
     pub credential_count: usize,
     pub pin_retries_left: u32,
     pub locked_for_secs: u64,
@@ -275,12 +279,12 @@ impl Vault {
 
     /// Drop a device wrapper from `file` and delete the plaintext secret that
     /// fed it. The file is rewritten first, so a crash can only leave a secret
-    /// that no wrapper reads.
+    /// that no wrapper reads; the unlink is retried on every read so an
+    /// interrupted delete does not leave the secret in the profile forever.
     fn strip_device(&self, file: &mut VaultFile) -> Result<(), VaultError> {
-        if file.device.take().is_none() {
-            return Ok(());
+        if file.device.take().is_some() {
+            self.write_file(file)?;
         }
-        self.write_file(file)?;
         let _ = fs::remove_file(self.device_path());
         Ok(())
     }
@@ -396,8 +400,14 @@ impl Vault {
             unlocked,
             ..Default::default()
         };
-        let Ok(Some(file)) = self.read_file() else {
-            return status;
+        let file = match self.read_file() {
+            Ok(None) => return status,
+            Ok(Some(file)) => file,
+            Err(_) => {
+                status.exists = true;
+                status.read_failed = true;
+                return status;
+            }
         };
         status.exists = true;
         status.has_pin = true;
@@ -806,6 +816,39 @@ mod tests {
 
         vault.unlock_with_pin(&pin).unwrap();
         assert_eq!(vault.list().unwrap().len(), 1);
+
+        fs::write(&device, [9u8; 32]).unwrap();
+        assert!(!vault.status().read_failed);
+        assert!(!device.exists());
+    }
+
+    /// A legacy profile whose migration cannot be written must not read as
+    /// "no vault": Settings would offer to set one up over the top of it.
+    #[test]
+    fn an_unsettled_legacy_profile_reports_a_failed_read() {
+        let (dir, vault) = vault();
+        let pin = hash_pin("123456").unwrap();
+        vault.create(&pin, false).unwrap();
+        vault.lock();
+
+        let path = dir.path().join("vault.json");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["device"] = serde_json::json!({"iterations": 20_000});
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let temp = dir.path().join("vault.tmp");
+        fs::create_dir(&temp).unwrap();
+
+        let status = vault.status();
+        assert!(status.exists);
+        assert!(status.read_failed);
+        assert_eq!(vault.unlock_with_pin(&pin), Err(VaultError::Io));
+
+        fs::remove_dir(&temp).unwrap();
+        let status = vault.status();
+        assert!(status.exists);
+        assert!(!status.read_failed);
+        vault.unlock_with_pin(&pin).unwrap();
     }
 
     #[test]

@@ -632,7 +632,7 @@ new file mode 100644
 index 0000000000..d40d83c74f
 --- /dev/null
 +++ b/dom/webauthn/authrs_bridge/src/passkeys_service.rs
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,179 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -708,6 +708,7 @@ index 0000000000..d40d83c74f
 +            "credential_count": status.credential_count,
 +            "pin_retries_left": status.pin_retries_left,
 +            "locked_for_secs": status.locked_for_secs,
++            "read_failed": status.read_failed,
 +        }))
 +        .map_err(|_| NS_ERROR_FAILURE)
 +    }

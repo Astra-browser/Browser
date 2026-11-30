@@ -491,7 +491,7 @@ $Summary = @(
     "pass: $Pass  fail: $Fail  skip: $Skip",
     ""
 )
-foreach ($kind in @("contract", "forge", "ui", "probe")) {
+foreach ($kind in @("contract", "forge", "passkeys", "ui", "probe")) {
     foreach ($row in $Results) {
         if ($row.kind -eq $kind) {
             $line = "{0,-6} {1,-8} {2}" -f $row.status, $row.kind, $row.name

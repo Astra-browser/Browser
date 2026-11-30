@@ -176,7 +176,7 @@ function readStatus() {
     credential_count: raw?.credential_count ?? 0,
     pin_retries_left: raw?.pin_retries_left ?? 0,
     locked_for_secs: raw?.locked_for_secs ?? 0,
-    error,
+    error: raw?.read_failed === true ? "vault_unreadable" : error,
   };
 }
 

@@ -4060,6 +4060,7 @@
   "passkey_error_auth": "That PIN is incorrect.",
   "passkey_error_pin_policy": "Use 6 to 63 characters.",
   "passkey_error_unavailable": "Passkeys are unavailable.",
+  "passkey_error_vault_unreadable": "Your passkey vault can't be read. Check that the profile is writable, then try again.",
   "passkey_unavailable_build": "Passkeys aren't available on this build.",
   "passkey_error_locked": "Too many attempts. Try again later.",
   "passkey_never": "Never",

@@ -79,6 +79,10 @@ key has exactly one wrap, the PIN (D-84).
   system-unlock request is refused, and a profile that still carries the old
   wrapper has it stripped (and the plaintext secret deleted) on the first read.
   Offering system unlock again needs a key store outside the profile.
+- **Unreadable vault**: a vault that exists but cannot be settled (a legacy
+  profile whose migration cannot be written, or a corrupt file) reports
+  `exists` with `read_failed` instead of reading as an absent vault, and
+  Settings shows `vault_unreadable`.
 - **PIN**: never stored. The CTAP2 client PIN protocol transmits only
   `SHA-256(PIN)[..16]` (`pinHashEnc`); that same 16-byte value is the PBKDF2
   input, so the WebAuthn path and the Settings path unlock the same vault
