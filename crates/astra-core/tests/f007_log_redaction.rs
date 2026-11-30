@@ -40,6 +40,28 @@ fn unicode_case_length_change_cannot_hide_a_secret_assignment() {
 }
 
 #[test]
+fn unicode_case_variant_markers_are_still_masked() {
+    // The base masked these by coincidence (two `İ` add two folded bytes,
+    // `K` removes two inside the marker). Matching a folded copy and mapping
+    // the match back keeps them masked instead of dropping them.
+    for input in [
+        "İİapi_\u{212A}ey=PW7-secret",
+        "İİto\u{212A}en=PW7-secret",
+        "İİ api_\u{212A}ey=PW7-secret",
+    ] {
+        let out = redact_text(input);
+        assert!(
+            !out.contains("PW7-secret"),
+            "homoglyph marker leaked for {input:?}: {out:?}"
+        );
+        assert!(
+            out.contains(REDACTED),
+            "no redaction for {input:?}: {out:?}"
+        );
+    }
+}
+
+#[test]
 fn the_real_daily_log_never_receives_the_shifted_secret() {
     for prefix in PREFIXES {
         let dir = tempfile::tempdir().expect("temp log dir");
