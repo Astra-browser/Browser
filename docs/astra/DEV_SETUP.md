@@ -77,6 +77,41 @@ Windows uses the sibling PowerShell launcher (the Linux script is unchanged):
 It runs `engine\obj-astra-windows\dist\bin\firefox.exe` and prints the
 `forge build --os windows --jobs 2` command if the binary is missing.
 
+## Worktrees on a full disk (D-82)
+
+A worktree is a working copy, not a second installation. Creating one with
+`git worktree add` and then installing, fetching or building everything inside
+it is what filled this machine's disk: 37 abandoned worktrees held 46 GB of
+duplicated `engine` and `node_modules` trees. Use the tool instead:
+
+```sh
+node tools/worktree.mjs create E:\Astra-wt\fix-123 fix/123 --base integration/d66-queue
+node tools/worktree.mjs guard       # before work and after every merge
+node tools/worktree.mjs remove E:\Astra-wt\fix-123
+```
+
+`create` links every heavy tree that does not need rebuilding — `engine`,
+`node_modules`, `ui/app/node_modules` — with a junction (Windows) or directory
+symlink (POSIX) to the main checkout, so the worktree costs megabytes instead of
+gigabytes and needs no install step. Only the changed files and the artifacts
+the task rebuilds are real. `--share <rel>` links an extra tree.
+
+`remove` deletes the worktree's build output (`out`, `dist`, `target`), removes
+every junction without following it into the shared tree, deletes the tree and
+prunes the registration. It refuses to remove a worktree with uncommitted work
+unless `--force` is given after the diff was saved as a patch. It never deletes
+a branch; the `never delete a branch` rule still stands.
+
+`guard` exits non-zero when a merged worktree is still on disk, when a
+registration points at a missing directory, when `engine` or `node_modules` is a
+real copy instead of a link, or below 15 GB free (`--min-free-gb`). It also warns
+about `.scratch/` directories and `%TEMP%` entries this repo has not touched for
+weeks. Worktrees live outside the repository: `E:\Astra-wt\<task>` on this host.
+
+Do not run a full engine build in a worktree that shares `engine`: the shared
+objdir belongs to the main checkout, and a second build against it corrupts both.
+Builds that need their own objdir create one and say so in the task notes.
+
 ## Versioning the dev/alpha build
 
 Astra's own version lives in `branding/astra.toml`; the Firefox pin in
