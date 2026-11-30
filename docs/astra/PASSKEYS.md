@@ -157,10 +157,11 @@ Settings switch is disabled with its reason, `create`/`setSystemUnlock` answer
 
 ## 6. Verification
 
-- `passkeys/engine`: `cargo test` — 16 tests (PBKDF2 vectors, seal tamper
+- `passkeys/engine`: `cargo test` — 17 tests (PBKDF2 vectors, seal tamper
   rejection, wrong-PIN lockout, PIN change, persistence, corrupt-file handling,
   and the F-039 invariant: a copied profile is locked, no system-unlock secret
-  is written, and a legacy device wrapper is removed on read).
+  is written, a legacy device wrapper is removed on read, and a vault that
+  cannot be settled reports a failed read instead of reading as absent).
 - `tests/contract/passkeys_model.mjs` — 19 checks on the Settings seam, the
   prompt answers and the private-context refusal.
 - `tests/contract/wire_coverage.mjs` — both new routes and the new channel.
