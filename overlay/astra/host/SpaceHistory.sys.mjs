@@ -5,17 +5,27 @@
 // Per-space browsing history.
 //
 // Places keeps one visit database per running profile directory, and this
-// build must not fork it. Aster therefore owns a visit-to-space index and the
+// build must not fork it. Astra therefore owns a visit-to-space index and the
 // History surface reads through this module: a visit made in space A is not
 // listed, counted or searched while space B is in front. The raw Places file
 // is not partitioned; that limit is stated in Settings and in
 // `NATIVE_SURFACES.md`.
 //
-// Index shape: (space, url) -> { url, space_id, title, visited_at, gen }. URL
-// is normalised without its fragment, so a fragment scroll does not create a
-// second entry. The index is bounded (MAX_ENTRIES); the oldest rows are
-// dropped. Writes are debounced, and the one timer is cleared by
-// `__resetSpaceHistoryForTests`.
+// Ownership: the index row, not the address, decides whether a space-scoped
+// page admits a record (F-035). A space-scoped page is projected from the
+// index rows this space owns, so a Places visit made under another space can
+// never reach it, even when both spaces visited the same URL. Places is only
+// read for the profile-wide scope (`show_other`) and for page titles/icons of
+// addresses the space already owns; neither read admits a visit.
+//
+// Index shape: (space, url) -> { url, space_id, title, visited_at, gen,
+// visits }. URL is normalised without its fragment, so a fragment scroll does
+// not create a second entry. `visits` is the bounded list of that space's own
+// visits to the address, each `{ id, at }`; `id` is the stable decimal cursor
+// the page hands back and `at` is unix seconds (legacy millisecond rows are
+// converted on load). The index is bounded (MAX_ENTRIES rows, MAX_VISITS visit
+// rows); the oldest are dropped. Writes are debounced, and the one timer is
+// cleared by `__resetSpaceHistoryForTests`.
 //
 // Deletion: flush merges the persisted index so another window's visits
 // survive, which means a bare delete cannot be written back. Each space
@@ -36,16 +46,32 @@ import {
   __tabsState,
 } from "./Tabs.sys.mjs";
 import { HistoryCall } from "./HistoryCall.sys.mjs";
+import { Favicons, originOf } from "./Favicons.sys.mjs";
 import { __nativeBinding } from "./SplitView.sys.mjs";
 
 export const INDEX_PREF = "astra.history.spaces.v1";
 export const WATERMARK_PREF = "astra.history.spaces.watermarks.v1";
 export const MAX_ENTRIES = 5000;
 export const PAGE_LIMIT = 100;
+const MAX_PAGE = 500;
 const MAX_SCAN_PAGES = 8;
+/** Visit rows kept per address, and across the whole index. */
+const MAX_VISITS_PER_ROW = 50;
+const MAX_VISITS = 20000;
+
+/** A visit time above this is a legacy millisecond stamp, not seconds. */
+const MILLISECOND_FLOOR = 100_000_000_000;
+
+/** Rolling windows, in seconds, matching the `HistoryRange` scopes. */
+const RANGE_SECONDS = {
+  hour: 60 * 60,
+  day: 24 * 60 * 60,
+  week: 7 * 24 * 60 * 60,
+};
 
 let _index = null; // Map url -> entry
 let _watermarks = null; // Map space_id -> generation
+let _seq = 1; // Next stable row id
 let _timer = null;
 
 function services() {
@@ -100,6 +126,94 @@ function normalise(url) {
   }
 }
 
+/**
+ * A visit time as unix seconds, the wire's unit. Rows written before F-035
+ * stored `Date.now()` milliseconds, so anything past the floor is converted
+ * once on load instead of being shown as a year-58000 date.
+ */
+export function visitSeconds(value) {
+  const at = Number(value);
+  if (!Number.isFinite(at) || at <= 0) return 0;
+  return Math.floor(at > MILLISECOND_FLOOR ? at / 1000 : at);
+}
+
+/** Reserve the next stable row id; a persisted id keeps its own value. */
+function rowId(value) {
+  const id = numericId(value);
+  if (id > 0) {
+    if (id >= _seq) _seq = id + 1;
+    return id;
+  }
+  const next = _seq;
+  _seq += 1;
+  return next;
+}
+
+function numericId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : 0;
+}
+
+/** One persisted or cached row, in the shape the page reads. */
+function indexRow(row) {
+  const url = String(row?.url ?? "");
+  const space_id = String(row?.space_id ?? "");
+  const title = typeof row?.title === "string" ? row.title : "";
+  const visited_at = visitSeconds(row?.visited_at);
+  const visits = normaliseVisits(row, visited_at);
+  return {
+    url,
+    space_id,
+    title,
+    visited_at: Math.max(visited_at, visits[0]?.at ?? 0),
+    gen: generation(row),
+    visits,
+  };
+}
+
+/**
+ * A row's visits, each with its own stable id. A row written before F-035
+ * carried only `visited_at`, so it becomes one visit at that time.
+ */
+function normaliseVisits(row, visited_at) {
+  const visits = [];
+  const seen = new Set();
+  for (const visit of Array.isArray(row?.visits) ? row.visits : []) {
+    const id = rowId(visit?.id);
+    const at = visitSeconds(visit?.at);
+    if (at <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    visits.push({ id, at });
+  }
+  if (visits.length === 0) visits.push({ id: rowId(null), at: visited_at });
+  visits.sort((a, b) => b.at - a.at || b.id - a.id);
+  return visits.slice(0, MAX_VISITS_PER_ROW);
+}
+
+/** Keep the index under its bounds, dropping the oldest visits first. */
+function trimVisits(index) {
+  if (index.size > MAX_ENTRIES) {
+    const oldest = [...index.values()].sort((a, b) => a.visited_at - b.visited_at).slice(0, index.size - MAX_ENTRIES);
+    for (const row of oldest) index.delete(`${row.space_id}\u0000${row.url}`);
+  }
+  let total = 0;
+  for (const row of index.values()) total += row.visits.length;
+  if (total <= MAX_VISITS) return;
+  const visits = [];
+  for (const row of index.values()) {
+    for (const visit of row.visits) visits.push({ row, visit });
+  }
+  visits.sort((a, b) => a.visit.at - b.visit.at || a.visit.id - b.visit.id);
+  for (const { row, visit } of visits) {
+    if (total <= MAX_VISITS) break;
+    row.visits = row.visits.filter((entry) => entry.id !== visit.id);
+    total -= 1;
+  }
+  for (const [key, row] of index) {
+    if (row.visits.length === 0) index.delete(key);
+  }
+}
+
 function load() {
   if (_index) return _index;
   _index = new Map();
@@ -111,13 +225,8 @@ function load() {
       for (const row of rows) {
         if (!row || typeof row.url !== "string" || typeof row.space_id !== "string") continue;
         if (isCleared(row, marks)) continue;
-        _index.set(`${row.space_id}\u0000${row.url}`, {
-          url: row.url,
-          space_id: row.space_id,
-          title: typeof row.title === "string" ? row.title : "",
-          visited_at: Number.isFinite(row.visited_at) ? row.visited_at : 0,
-          gen: generation(row),
-        });
+        const entry = indexRow(row);
+        _index.set(`${entry.space_id}\u0000${entry.url}`, entry);
       }
     }
   } catch {
@@ -190,7 +299,8 @@ function persistedIndex(marks) {
     const raw = JSON.parse(services()?.prefs?.getStringPref(INDEX_PREF, "[]") ?? "[]");
     for (const row of Array.isArray(raw) ? raw : []) {
       if (!row?.url || !row?.space_id || isCleared(row, marks)) continue;
-      rows.set(`${row.space_id}\u0000${row.url}`, row);
+      const entry = indexRow(row);
+      rows.set(`${entry.space_id}\u0000${entry.url}`, entry);
     }
   } catch {
     // A corrupt store reads as empty; this window's index still writes.
@@ -234,9 +344,8 @@ function flush() {
   const marks = watermarks({ refresh: true });
   const merged = new Map(persistedIndex(marks));
   for (const [key, row] of purgeCleared(marks)) merged.set(key, row);
-  const rows = [...merged.values()]
-    .sort((a, b) => b.visited_at - a.visited_at)
-    .slice(0, MAX_ENTRIES);
+  trimVisits(merged);
+  const rows = [...merged.values()].sort((a, b) => b.visited_at - a.visited_at);
   try {
     const prefs = services()?.prefs;
     if (!prefs) return false;
@@ -264,11 +373,62 @@ function ownedSpace(spaceId) {
   return id;
 }
 
-/** Pure filter used by the list path and the contract test. */
-export function filterVisits(rows, allowedUrls, { showOther = false } = {}) {
-  if (showOther) return rows;
-  const allowed = allowedUrls instanceof Set ? allowedUrls : new Set(allowedUrls ?? []);
-  return rows.filter((row) => allowed.has(normalise(row.url)));
+/**
+ * Pure projection for a space-scoped page. The owning space id - never the
+ * URL - decides admission (F-035), so a row recorded in another space is
+ * excluded even when it names the same address. `showOther` is the explicit
+ * profile-wide scope and is the only mode that admits every space.
+ */
+export function spaceVisits(
+  rows,
+  spaceId,
+  { showOther = false, query = "", range = "everything", before = null, limit = PAGE_LIMIT, now = Date.now() } = {},
+) {
+  const space = typeof spaceId === "string" ? spaceId : "";
+  const span = RANGE_SECONDS[range];
+  const begin = span ? visitSeconds(now) - span : 0;
+  const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+  const matched = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row.url !== "string") continue;
+    if (!showOther && row.space_id !== space) continue;
+    const title = String(row.title ?? "");
+    if (
+      needle !== "" &&
+      !row.url.toLowerCase().includes(needle) &&
+      !title.toLowerCase().includes(needle)
+    ) {
+      continue;
+    }
+    const visits = Array.isArray(row.visits) && row.visits.length > 0
+      ? row.visits
+      : [{ id: 0, at: visitSeconds(row.visited_at) }];
+    for (const visit of visits) {
+      const at = visitSeconds(visit?.at);
+      if (at <= 0) continue;
+      if (begin > 0 && at < begin) continue;
+      matched.push({
+        id: numericId(visit?.id),
+        url: row.url,
+        title,
+        space_id: row.space_id,
+        visited_at: at,
+      });
+    }
+  }
+  matched.sort((a, b) => b.visited_at - a.visited_at || b.id - a.id);
+  let start = 0;
+  if (typeof before === "string" && before !== "") {
+    const at = matched.findIndex((row) => String(row.id) === before);
+    if (at >= 0) start = at + 1;
+  }
+  const size = Math.min(MAX_PAGE, Math.max(1, Number(limit) || PAGE_LIMIT));
+  const pageRows = matched.slice(start, start + size);
+  const more = start + pageRows.length < matched.length;
+  return {
+    visits: pageRows,
+    next: more && pageRows.length > 0 ? String(pageRows[pageRows.length - 1].id) : null,
+  };
 }
 
 /** Record one committed visit for the tab's own space. */
@@ -280,18 +440,28 @@ export function noteVisit({ url, space_id = "", title = "", visited_at = 0, priv
   if (!space) return { recorded: false, reason: "space_not_owned" };
   const index = load();
   // A URL may be visited in two spaces. The index therefore keys by
-  // (space, url), so one space's visit never moves or hides another's.
-  index.set(`${space}\u0000${clean}`, {
+  // (space, url), and every visit keeps its own id, so one space's visits
+  // never move or hide another's.
+  const key = `${space}\u0000${clean}`;
+  const existing = index.get(key);
+  const at = visitSeconds(visited_at) || visitSeconds(Date.now());
+  const latest = existing?.visits?.[0];
+  // The native commit is the one recorder; a repeat note in the same second
+  // is that same visit, not a second one.
+  const visits = latest?.at === at
+    ? existing.visits
+    : [{ id: rowId(null), at }, ...(existing?.visits ?? [])]
+        .sort((a, b) => b.at - a.at || b.id - a.id)
+        .slice(0, MAX_VISITS_PER_ROW);
+  index.set(key, {
     url: clean,
     space_id: space,
-    title: typeof title === "string" ? title.slice(0, 300) : "",
-    visited_at: Number.isFinite(visited_at) && visited_at > 0 ? visited_at : Date.now(),
+    title: typeof title === "string" && title !== "" ? title.slice(0, 300) : (existing?.title ?? ""),
+    visited_at: Math.max(at, existing?.visited_at ?? 0),
     gen: watermarkOf(space, watermarks({ refresh: true })),
+    visits,
   });
-  if (index.size > MAX_ENTRIES) {
-    const oldest = [...index.values()].sort((a, b) => a.visited_at - b.visited_at).slice(0, index.size - MAX_ENTRIES);
-    for (const row of oldest) index.delete(`${row.space_id}\u0000${row.url}`);
-  }
+  trimVisits(index);
   scheduleFlush();
   return { recorded: true };
 }
@@ -377,15 +547,46 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    const size = Math.min(500, Math.max(1, Number(limit) || PAGE_LIMIT));
-    const index = visibleIndex();
+    const size = Math.min(MAX_PAGE, Math.max(1, Number(limit) || PAGE_LIMIT));
     const showOther = show_other === true;
-    const allowed = new Set([...index.values()].filter((row) => row.space_id === space).map((row) => row.url));
+    if (showOther) {
+      return SpaceHistory.profilePage({ request_id, profile, query, before, range, limit: size });
+    }
+    // A space page is projected from this space's own index rows. Places is
+    // not read for visits here at all, so another space's visit cannot be
+    // admitted even when its URL is one this space also visited (F-035).
+    const page = spaceVisits([...visibleIndex().values()], space, {
+      query: typeof query === "string" ? query : "",
+      range: typeof range === "string" ? range : "everything",
+      before: typeof before === "string" ? before : null,
+      limit: size,
+    });
+    const urls = page.visits.map((row) => row.url);
+    const titles = await HistoryCall.titles(urls);
+    const icons = await Favicons.ensureForUrls({ urls });
+    return ok(request_id, {
+      kind: "page",
+      profile,
+      scope: "space",
+      space_id: space,
+      visits: page.visits.map((row) => ({
+        id: String(row.id),
+        url: row.url,
+        title: row.title || titles.get(row.url) || "",
+        visited_at: String(row.visited_at),
+        icon: icons.get(originOf(row.url)) ?? null,
+      })),
+      next: page.next,
+    });
+  },
+
+  /** The explicit profile-wide page, read from Places as the engine holds it. */
+  async profilePage({ request_id = "", profile = "default", query = "", before = null, range = "everything", limit = PAGE_LIMIT } = {}) {
     let cursor = typeof before === "string" && before !== "" ? before : null;
     let out = [];
     let rawLast = null;
     let exhausted = false;
-    for (let page = 0; page < MAX_SCAN_PAGES && out.length < size && !exhausted; page += 1) {
+    for (let page = 0; page < MAX_SCAN_PAGES && out.length < limit && !exhausted; page += 1) {
       const reply = await HistoryCall.call({
         profile,
         call: {
@@ -398,18 +599,16 @@ export const SpaceHistory = {
       });
       if (!reply || reply.kind !== "page") return err(request_id, "history_unavailable", "the history store is not reachable");
       const rows = Array.isArray(reply.visits) ? reply.visits : [];
-      const kept = filterVisits(rows, allowed, { showOther });
-      out = out.concat(kept);
+      out = out.concat(rows);
       rawLast = rows.length > 0 ? rows[rows.length - 1].id : null;
       cursor = reply.next ?? null;
       exhausted = cursor === null || rows.length === 0;
     }
-    out = out.slice(0, size);
+    out = out.slice(0, limit);
     return ok(request_id, {
       kind: "page",
       profile,
-      scope: showOther ? "profile" : "space",
-      space_id: space,
+      scope: "profile",
       visits: out,
       next: exhausted ? null : (out[out.length - 1]?.id ?? rawLast),
     });
@@ -495,19 +694,18 @@ export function __resetSpaceHistoryForTests() {
   _timer = null;
   _index = null;
   _watermarks = null;
+  _seq = 1;
 }
 
 /** Test-only index injection (no profile prefs in Node). */
 export function __setSpaceHistoryIndexForTests(rows) {
   _index = new Map();
+  _seq = 1;
   const marks = watermarks({ refresh: true });
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row?.url) continue;
     const space = row.space_id ?? "space-1";
-    _index.set(`${space}\u0000${row.url}`, {
-      ...row,
-      space_id: space,
-      gen: generation(row) || watermarkOf(space, marks),
-    });
+    const entry = indexRow({ ...row, space_id: space, gen: generation(row) || watermarkOf(space, marks) });
+    _index.set(`${space}\u0000${entry.url}`, entry);
   }
 }

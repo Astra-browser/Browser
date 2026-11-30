@@ -274,6 +274,39 @@ function createPlacesBackend(PlacesUtils) {
       return listRows(PlacesUtils, { beginTime, before, limit, search });
     },
 
+    // Page titles for addresses the caller owns; reads page metadata, never a visit.
+    async titles(urls) {
+      const unique = [...new Set((Array.isArray(urls) ? urls : []).filter(isText))].slice(
+        0,
+        MAX_PAGE_LIMIT,
+      );
+      if (!unique.length) return new Map();
+      return PlacesUtils.withConnectionWrapper("Astra.HistoryCall.titles", async (db) => {
+        const map = new Map();
+        for (let at = 0; at < unique.length; at += 400) {
+          const chunk = unique.slice(at, at + 400);
+          const names = chunk.map((_url, index) => `:u${index}`).join(", ");
+          const params = {};
+          chunk.forEach((url, index) => {
+            params[`u${index}`] = url;
+          });
+          const rows = await db.execute(
+            `SELECT p.url AS url, IFNULL(p.title, '') AS title
+               FROM moz_places p
+              WHERE p.url IN (${names})`,
+            params,
+          );
+          for (const row of rows) {
+            map.set(
+              String(row.getResultByName("url")),
+              String(row.getResultByName("title") || ""),
+            );
+          }
+        }
+        return map;
+      });
+    },
+
     async forget(urls) {
       const uris = [];
       for (const url of urls) {
@@ -409,6 +442,21 @@ async function answer(profile, call) {
 }
 
 export const HistoryCall = {
+  /**
+   * Page titles for addresses an owner already holds. An alternate backend
+   * that does not implement `titles` answers an empty map, and the caller
+   * falls back to its own recorded title.
+   */
+  async titles(urls) {
+    const store = await backend();
+    if (!store || typeof store.titles !== "function") return new Map();
+    try {
+      return await store.titles(urls);
+    } catch {
+      return new Map();
+    }
+  },
+
   /**
    * Answer one `history_call`. `profile` is the caller's scope (the wire
    * payload calls it `expected_profile`; both are accepted). The reply is a

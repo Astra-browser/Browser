@@ -1573,6 +1573,9 @@ export const Content = {
         return result;
       },
       onCommit: (id, url) => {
+        // The native location commit is the single place a visit is recorded:
+        // a model `nav.committed` only starts the load this listener commits,
+        // so noting there too would book one navigation twice.
         if (!isPrivateWindow(win)) noteTabVisit(id, url);
       },
       onStop: (id, browser) => {
@@ -1874,7 +1877,6 @@ export const Content = {
         pending.delete(id);
         loadIn(id, event.data.url, true);
         refreshIcon(id);
-        if (!isPrivateWindow(win)) noteTabVisit(id, event.data.url);
         return;
       }
       if (event.type === "nav.hard-reload" && id) {
