@@ -165,6 +165,13 @@ check("a short PIN is refused by policy", short.error === "pin_policy");
 const unknown = host.call({ call: { kind: "not_a_call" } });
 check("an unknown call is a closed error", unknown.error === "unknown_call");
 
+status = { ...status, read_failed: true };
+check(
+  "a vault that cannot be settled reports as unreadable (D-84)",
+  host.call({ call: { kind: "status" } }).status.error === "vault_unreadable",
+);
+status = { ...status, read_failed: false };
+
 const refusedSystemUnlock = host.call({
   call: { kind: "set_system_unlock", enabled: true },
 });

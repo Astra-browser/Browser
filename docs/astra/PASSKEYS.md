@@ -162,7 +162,7 @@ Settings switch is disabled with its reason, `create`/`setSystemUnlock` answer
   and the F-039 invariant: a copied profile is locked, no system-unlock secret
   is written, a legacy device wrapper is removed on read, and a vault that
   cannot be settled reports a failed read instead of reading as absent).
-- `tests/contract/passkeys_model.mjs` — 19 checks on the Settings seam, the
+- `tests/contract/passkeys_model.mjs` — 31 checks on the Settings seam, the
   prompt answers and the private-context refusal.
 - `tests/contract/wire_coverage.mjs` — both new routes and the new channel.
 - `crates/astra-proto/check-drift.sh` — registries, fixtures, TS.
