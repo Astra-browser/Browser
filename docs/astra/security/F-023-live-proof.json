@@ -1,0 +1,54 @@
+{
+  "finding": "F-023",
+  "issue": "https://gitlab.com/kyoiske/astra/-/issues/55",
+  "queue_base": "dbcc7336",
+  "head_commit": "da28cf37",
+  "method": "A scratch root whose upstream.toml points at a local source archive with no .asc. Base and head binaries are built separately (base from git archive dbcc7336, so the branch is never checked out). Each run calls astra-forge fetch, then python ./mach in the extracted engine, exactly as setup.sh does. The head is then run again against a copy signed by a scratch GPG key.",
+  "base": {
+    "fetch_exit": 0,
+    "output": [
+      "fetch: downloading file:///.../firefox-src.tar.xz",
+      "fetch: WARNING no signature (curl failed: curl: (37) Could not open file ...firefox-src.tar.xz.asc); refusing to continue without one in release builds",
+      "fetch: extracting to engine/",
+      "fetch: done (...)"
+    ],
+    "engine_mach_exists": true,
+    "mach_exit": 0,
+    "mach_executed_marker": true
+  },
+  "head": {
+    "fetch_exit": 1,
+    "output": [
+      "fetch: downloading archive file:///.../firefox-src.tar.xz",
+      "fetch: downloading signature file:///.../firefox-src.tar.xz.asc",
+      "astra-forge: error: fetch: cannot download signature ...: curl failed: curl: (37) Could not open file ..."
+    ],
+    "engine_mach_exists": false,
+    "extraction_marker_exists": false,
+    "dist_entries": []
+  },
+  "head_signed": {
+    "fetch_exit": 0,
+    "output": [
+      "fetch: verifying signature",
+      "fetch: signature OK",
+      "fetch: extracting to engine/",
+      "fetch: done (...)"
+    ],
+    "dist_entries": ["firefox-src.tar.xz", "firefox-src.tar.xz.asc"],
+    "mach_exit": 0,
+    "mach_executed_marker": true
+  },
+  "refused_by_head": [
+    "cached tampered archive + valid signature (gpg: BAD signature)",
+    "cached valid archive + garbage cached .asc (no valid OpenPGP data)",
+    "zero-length .asc with no signature_url",
+    "signature_url pointing at the signature of a different file",
+    "source url with no file name (trailing /)",
+    "engine + matching marker extracted by base, then head with a missing signature"
+  ],
+  "checks": {
+    "command": "cargo test --manifest-path forge/astra-forge/Cargo.toml",
+    "result": "14 passed, 0 failed"
+  }
+}

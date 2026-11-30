@@ -229,6 +229,29 @@ foreach ($name in $Contracts) {
     }
 }
 
+# --- forge unit tests --------------------------------------------------------
+echo "== forge unit tests"
+$Cargo = Get-Command cargo -ErrorAction SilentlyContinue
+if (-not $Cargo) {
+    Write-Host "SKIP forge-unit (cargo not installed)"
+    $Skip += 1
+    Add-Result "forge" "unit" "SKIP" "cargo not installed" 0
+} else {
+    $started = Get-Date
+    & cargo test --manifest-path (Join-Path $Root "forge/astra-forge/Cargo.toml") *> (Join-Path $Out "forge-unit.log")
+    $rc = $LASTEXITCODE
+    $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+    if ($rc -eq 0) {
+        Write-Host "PASS forge-unit"
+        $Pass += 1
+        Add-Result "forge" "unit" "PASS" "" $seconds
+    } else {
+        Write-Host "FAIL forge-unit (see $(Join-Path $Out 'forge-unit.log'))"
+        $Fail += 1
+        Add-Result "forge" "unit" "FAIL" "exit $rc" $seconds
+    }
+}
+
 # --- UI checks --------------------------------------------------------------
 echo "== UI checks"
 $Bun = Get-Command bun -ErrorAction SilentlyContinue
@@ -446,7 +469,7 @@ $Summary = @(
     "pass: $Pass  fail: $Fail  skip: $Skip",
     ""
 )
-foreach ($kind in @("contract", "ui", "probe")) {
+foreach ($kind in @("contract", "forge", "ui", "probe")) {
     foreach ($row in $Results) {
         if ($row.kind -eq $kind) {
             $line = "{0,-6} {1,-8} {2}" -f $row.status, $row.kind, $row.name

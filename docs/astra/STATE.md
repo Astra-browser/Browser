@@ -1,4 +1,4 @@
-﻿# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
+# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
 
 Legend: `todo` Â· `doing` (locked) Â· `blocked` Â· `done`. A `doing` row's Agent+Branch
 lock it: no other agent may touch that task, its files, or its branch.
@@ -2869,3 +2869,4 @@ checked only the parent.
 | Finding | Task | Status | Branch | Notes |
 |---|---|---|---|---|
 | F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 917b3b1b. `containers_isolation` 153 checks and `profiles_model` 86; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-69 records the rule. |
+| F-023 | `forge fetch` now requires the configured detached signature to download and verify before an archive is promoted or extracted; `signature_url` is read instead of an inferred `.asc` | open (PR open) | `security/f-023-supply-chain` | Queue `integration/d66-queue` @ dbcc7336. Base repro: unsigned local archive extracted, `python ./mach` ran (`FETCH_EXIT=0`, `MACH_EXIT=0`); head: `FETCH_EXIT=1`, no `engine/mach`. New checks `fetch_refuses_to_extract_without_a_signature`, `fetch_refuses_to_extract_when_the_signature_does_not_verify`, `fetch_reverifies_a_cached_archive_and_refuses_without_a_signature`, `fetch_extracts_only_after_the_signature_verifies`, `archive_name_refuses_a_separator_in_the_last_segment`, `fetch_verifies_a_complete_cache_before_the_extraction_marker`, `fetch_replaces_a_cached_signature_when_the_configured_url_changes`, `fetch_restores_the_previous_signature_when_the_replacement_fails`, `fetch_uses_a_legacy_cached_signature_offline`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 14/14. `setup.sh` now recv-keys the full Mozilla fingerprint (it was missing the last digit), so a fresh keyring can satisfy the mandatory check. Proof: `docs/astra/security/F-023-live-proof.json`. D-70 records the rule. |

@@ -1,5 +1,6 @@
 # Pinned Firefox upstream (D-01, D-58). Edited by hand: `forge fetch` reads
-# `version` and `url` only, and there is no `forge bump` subcommand.
+# `version`, `url` and `signature_url` only, and there is no `forge bump`
+# subcommand.
 channel = "release"        # D-58: off the ESR channel; the pin is channel-agnostic
 version = "160.0.1"        # verified 2026-11-23 via endoflife.date (released 2026-11-10); see docs/astra/UPSTREAM.md
 source = "tarball"         # or "git"
