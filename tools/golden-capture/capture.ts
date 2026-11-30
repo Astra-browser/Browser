@@ -10,34 +10,13 @@
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright";
 import { MATRIX, PINNED_ISO } from "./manifest";
+import { serve } from "./serve";
 
 const HERE = import.meta.dir;
 const ROOT = join(HERE, "..", "..");
 const DIST = join(HERE, "dist");
 const BASELINE = join(ROOT, "tests", "golden", "baseline");
 const PORT = 1421;
-
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".avif": "image/avif",
-  ".webp": "image/webp",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".ico": "image/x-icon",
-  ".txt": "text/plain; charset=utf-8",
-};
-
-function contentType(path: string): string {
-  const dot = path.lastIndexOf(".");
-  return MIME[path.slice(dot)] ?? "application/octet-stream";
-}
 
 async function ensureDist(): Promise<void> {
   if (await Bun.file(join(DIST, "golden.html")).exists()) return;
@@ -48,24 +27,6 @@ async function ensureDist(): Promise<void> {
   );
   const code = await proc.exited;
   if (code !== 0) throw new Error("golden UI build failed");
-}
-
-function serve(): ReturnType<typeof Bun.serve> {
-  return Bun.serve({
-    port: PORT,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      const url = new URL(request.url);
-      let path = decodeURIComponent(url.pathname);
-      if (path === "/") path = "/golden.html";
-      const file = Bun.file(join(DIST, path));
-      if (!(await file.exists()))
-        return new Response("not found", { status: 404 });
-      return new Response(file, {
-        headers: { "content-type": contentType(path) },
-      });
-    },
-  });
 }
 
 interface CaptureResult {
@@ -146,7 +107,7 @@ async function captureOne(
 async function main(): Promise<void> {
   await ensureDist();
   await Bun.$`mkdir -p ${BASELINE}`;
-  const server = serve();
+  const server = serve(DIST, PORT);
   const browser = await chromium.launch({
     args: ["--font-render-hinting=none"],
   });
