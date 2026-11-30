@@ -23,6 +23,13 @@ function raw(source: string): JSONContent {
   return { type: "rawBlock", attrs: { source } };
 }
 
+/** A table the lexer allowed to expand. `table: true` is the lexer's decision,
+ *  recorded once so the view draws a grid without re-lexing and re-budgeting
+ *  each block on its own. */
+function tableBlock(source: string): JSONContent {
+  return { type: "rawBlock", attrs: { source, table: true } };
+}
+
 function rawInline(source: string, marks: MarkJSON[]): JSONContent {
   return { type: "rawInline", attrs: { source }, ...(marks.length ? { marks } : {}) };
 }
@@ -254,7 +261,11 @@ function block(token: Token, nested = false): JSONContent | null {
     case "hr":
       return { type: "horizontalRule", attrs: { marker: token.raw.trim() } };
     default:
-      // Tables, HTML, link and footnote definitions: kept, not rendered.
+      // Tables the lexer allowed to expand are drawn as a grid; tables, HTML,
+      // link and footnote definitions stay raw text.
+      if (token.type === "table") {
+        return nested ? null : tableBlock(token.raw.replace(/\n+$/u, ""));
+      }
       return nested ? null : raw(token.raw.replace(/\n+$/u, ""));
   }
 }
