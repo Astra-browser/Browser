@@ -2892,10 +2892,10 @@ the whole decoded body was allocated before the 512 KiB budget applied.
 Queue base `integration/d66-queue` at `dbcc7336`; issue #37, finding F-005
 (medium DoS in `crates/astra-agents/src/tools/cli.rs`). Phase 1 recorded
 STILL-PRESENT: one allow-listed `gh` read collected 268,435,469 child bytes at
-+1281 MiB peak RSS, and a silent child blocked the call 5,011 ms. The `--jq`
++1281 MiB peak RSS, and its silent child blocked the call 5,011 ms. The `--jq`
 half of the finding was already closed by F-001/D-67; the unbounded collector
 and the missing deadline were not.
 
 | Task | State | Branch | Notes |
 |---|---|---|---|
-| SEC-F005 | done (PR open) | `security/f-005-bounded-cli` | `crates/astra-agents/src/tools/cli.rs`: `LiveCliRunner` now spawns with piped stdio, one pump thread per stream, a polled `try_wait` loop, and a kill on the first of `DEFAULT_TIMEOUT_MS` (30 s) or `MAX_OUTPUT_BYTES` (128 KiB per stream, the same bound as `command.rs`/`handoff.rs`). Overrun is `ToolError::Failed`, deadline is `ToolError::Timeout`; a pump stops reading on overrun and the main thread waits at most 250 ms for it after a kill. Repro on the base: a 4 MiB read returned 4,194,317 bytes and a 3 s silent child blocked 3,071 ms. New checks: `live_runner_caps_child_output_and_kills_the_writer`, `live_runner_kills_a_silent_child_at_the_deadline`. Rationale: `DECISIONS.md` D-74. |
+| SEC-F005 | done (PR open) | `security/f-005-bounded-cli` | `crates/astra-agents/src/tools/cli.rs`: `LiveCliRunner` now spawns with piped stdio, one pump thread per stream, a polled `try_wait` loop, and a kill on the first of `DEFAULT_TIMEOUT_MS` (30 s, shared with `command.rs`) or `MAX_STREAM_BYTES` (128 KiB per stream, 256 KiB per call; `command.rs`/`handoff.rs` cap stdout+stderr at 128 KiB combined). Overrun is `ToolError::Failed` and a fatal read error now fails closed instead of reading as EOF; a deadline is `ToolError::Timeout`. A pump stops reading on overrun and the main thread waits at most 250 ms for it after a kill; a descendant that inherited the pipe may outlive the kill, but cannot block the call. Repro on the base: a 4 MiB read returned 4,194,317 bytes and a 3 s silent child blocked the local probe 3,071 ms. New checks: `live_runner_caps_child_output_and_kills_the_writer`, `live_runner_kills_a_silent_child_at_the_deadline`. Rationale: `DECISIONS.md` D-74. |
