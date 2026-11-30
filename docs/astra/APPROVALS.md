@@ -59,9 +59,9 @@ table owns durable rows, this module owns the portable chain format.
   secrets, page text, HTML, or provider output (trust rule §9.2).
 - `AuditRecord`: `seq`, `prev_hash`, `event_json`, and `hash =
   sha256(version || seq || prev_hash || event_json)`.
-- `verify()` recomputes the whole chain: any edit, deletion, or reorder
-  fails loudly (`ChainBroken`). `write_jsonl` / `read_jsonl` persist one
-  JSON object per line.
+- `verify()` recomputes the whole chain: any edit, any reorder, and any
+  deletion that leaves a gap fails loudly (`ChainBroken`). `write_jsonl` /
+  `read_jsonl` persist one JSON object per line.
 - A chain alone cannot prove completeness: a truncated prefix or a
   wholesale replacement is internally consistent. `AuditCheckpoint`
   (`count` + `terminal_hash`) is the commitment to a complete history, and

@@ -76,8 +76,9 @@ impl AuditEvent {
 }
 
 /// One hash-chained line: `hash = sha256(version || seq || prev_hash ||
-/// event_json)`, hex-encoded. Recomputing the chain detects any edit,
-/// deletion, or reorder.
+/// event_json)`, hex-encoded. Recomputing the chain detects any edit, any
+/// reorder, and any deletion that leaves a gap; a deletion of trailing
+/// records is caught only by an [`AuditCheckpoint`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditRecord {
     pub version: u32,
@@ -195,7 +196,10 @@ impl AuditLog {
 
     /// Recompute the whole chain: contiguous `seq` from zero, each
     /// `prev_hash` equal to the previous `hash`, each `hash` matching a
-    /// recomputation. Any edit, deletion, or reorder fails loudly.
+    /// recomputation. Any edit, any reorder, and any deletion that leaves a
+    /// gap fails loudly. This is consistency, not completeness: a trailing
+    /// deletion is caught only by [`AuditLog::verify_against`] with a
+    /// checkpoint.
     pub fn verify(&self) -> Result<(), AuditError> {
         verify_records(&self.records)
     }
