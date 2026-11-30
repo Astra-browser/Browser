@@ -356,6 +356,35 @@ check(
 );
 check("the refused bulk clear still tried both bounded calls", forgetAttempts === 2);
 restoreRefusedForget();
+forgetChunks = [];
+const restoreLongUrlForget = HistoryCall.__setHistoryCallBackend({
+  async list() {
+    return [];
+  },
+  async forget(urls) {
+    forgetChunks.push(urls.length);
+    return urls.length;
+  },
+  async clear() {
+    return 0;
+  },
+});
+const longUrl = `https://long.example/${"x".repeat(9000)}`;
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://fits.example/", space_id: "space-1", visited_at: 10 },
+    { url: longUrl, space_id: "space-1", visited_at: 11 },
+  ]),
+);
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const longClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check(
+  "an address the forget cannot carry does not block the others",
+  forgetChunks.length === 1 && forgetChunks[0] === 1 && longClear.error?.code === "invalid",
+);
+restoreLongUrlForget();
 restoreBulkForget();
 
 // F-035: a space-scoped page is projected from that space's index rows. The

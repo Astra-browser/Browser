@@ -215,6 +215,25 @@ const reset = __setHistoryCallBackend(store);
   );
   check("a refused chunk does not stop the remaining calls", attempts === 3 && refused.requested === bulk.length);
   resetRefusing();
+
+  const seen = [];
+  const resetLong = __setHistoryCallBackend({
+    list: async () => [],
+    forget: async (urls) => {
+      seen.push(...urls);
+      return urls.length;
+    },
+    clear: async () => 0,
+  });
+  const long = await forgetAll({
+    profile: P,
+    urls: ["https://ok.example/", `https://long.example/${"x".repeat(9000)}`],
+  });
+  check(
+    "an address too long to send is reported, not dropped silently",
+    long.complete === false && long.code === "invalid" && long.removed === 1 && seen.length === 1,
+  );
+  resetLong();
 }
 
 // === Backend failures never escape the reply's vocabulary =================

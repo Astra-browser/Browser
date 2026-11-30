@@ -434,8 +434,15 @@ export async function forgetAll({ profile = "", urls = [] } = {}) {
   let removed = 0;
   let complete = true;
   let code = null;
-  for (let start = 0; start < targets.length; start += MAX_FORGET_URLS) {
-    const chunk = targets.slice(start, start + MAX_FORGET_URLS);
+  const carried = targets.filter(isText);
+  if (carried.length !== targets.length) {
+    // A name this module cannot send is not silently dropped: it is counted
+    // as not removed, and the rest still goes out.
+    complete = false;
+    code = "invalid";
+  }
+  for (let start = 0; start < carried.length; start += MAX_FORGET_URLS) {
+    const chunk = carried.slice(start, start + MAX_FORGET_URLS);
     let reply = null;
     try {
       reply = await answer(profile, { kind: "forget", urls: chunk });
