@@ -266,6 +266,7 @@ fn verify_signature(
             "--status-fd",
             "1",
             "--verify",
+            "--",
             &asc.to_string_lossy(),
             &archive.to_string_lossy(),
         ],
@@ -417,8 +418,14 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
         .get("signing_key_fingerprint")
         .cloned()
         .unwrap_or_default();
-    if approved_fingerprint.is_empty() || approved_fingerprint == "UNVERIFIED" {
-        return Err("upstream.toml: set the approved signing_key_fingerprint first (F-024)".into());
+    let approved = !approved_fingerprint.is_empty()
+        && approved_fingerprint.len() == 40
+        && approved_fingerprint.chars().all(|c| c.is_ascii_hexdigit());
+    if !approved {
+        return Err(format!(
+            "upstream.toml: signing_key_fingerprint must be a full 40-character hex fingerprint \
+             (got {approved_fingerprint:?})"
+        ));
     }
     let engine = root.join("engine");
     let dist = root.join("out").join("dist");
@@ -3029,6 +3036,45 @@ mod tests {
     }
 
     #[test]
+    fn verify_signature_accepts_a_lowercase_pin() {
+        let run_cmd =
+            |_: &str, _: &[&str], _: &Path| -> Result<String, String> { Ok(approved_status()) };
+        verify_signature(
+            Path::new("."),
+            Path::new("release.asc"),
+            Path::new("release.tar.xz"),
+            &APPROVED_FINGERPRINT.to_ascii_lowercase(),
+            &run_cmd,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_a_mistyped_signing_key() {
+        let root = fetch_root(
+            "mistyped-key",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let short = &APPROVED_FINGERPRINT[..39];
+        fs::write(
+            root.join("upstream.toml"),
+            format!(
+                "version = \"160.0.1\"\n\
+                 url = \"https://dist.example/firefox-src.tar.xz\"\n\
+                 signature_url = \"https://dist.example/firefox-src.tar.xz.asc\"\n\
+                 signing_key_fingerprint = \"{short}\"\n"
+            ),
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, _args: &[&str], _dir: &Path| -> Result<String, String> {
+            panic!("nothing may run with a short fingerprint: {prog}")
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(err.contains("40-character"), "{err}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn fetch_refuses_without_a_configured_signing_key() {
         let root = fetch_root(
             "no-pinned-key",
@@ -3068,9 +3114,15 @@ mod tests {
         );
         for script in ["setup.sh", "tools/bootstrap.sh"] {
             let text = fs::read_to_string(repo.join(script)).unwrap();
+            let spelled = |flag: &str| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.starts_with('#'))
+                    .any(|line| line.contains(flag) && line.contains(&configured))
+            };
             assert!(
-                text.contains(&configured),
-                "{script} must import the configured key {configured}"
+                spelled("--list-keys") && spelled("--recv-keys"),
+                "{script} must both check and import the configured key {configured}"
             );
         }
     }
