@@ -19,14 +19,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::command::DEFAULT_TIMEOUT_MS;
 use super::{parse_args, AgentTool, ToolCall, ToolError, ToolResult};
 
-/// Maximum bytes captured from one child stream (stdout or stderr).
-/// A child that writes past it is killed, not drained.
-pub const MAX_OUTPUT_BYTES: usize = 128 * 1024;
-
-/// Default deadline for one wrapped CLI child.
-pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+/// Maximum bytes captured from one child stream (stdout or stderr). The
+/// combined ceiling per call is twice this. A child that writes past it is
+/// killed, not drained.
+pub const MAX_STREAM_BYTES: usize = 128 * 1024;
 
 /// Read chunk size for the pump threads.
 const READ_CHUNK_BYTES: usize = 8 * 1024;
@@ -210,7 +209,7 @@ pub trait CliRunner: Send + Sync {
 pub struct LiveCliRunner {
     program: String,
     timeout: Duration,
-    max_output_bytes: usize,
+    max_stream_bytes: usize,
 }
 
 impl LiveCliRunner {
@@ -220,30 +219,59 @@ impl LiveCliRunner {
         Self::with_limits(
             program,
             Duration::from_millis(DEFAULT_TIMEOUT_MS),
-            MAX_OUTPUT_BYTES,
+            MAX_STREAM_BYTES,
         )
     }
 
     /// Runner with explicit budgets. Private: production callers cannot
     /// widen the bounds; tests use it to keep their probes fast.
-    fn with_limits(program: impl Into<String>, timeout: Duration, max_output_bytes: usize) -> Self {
+    fn with_limits(program: impl Into<String>, timeout: Duration, max_stream_bytes: usize) -> Self {
         Self {
             program: program.into(),
             timeout,
-            max_output_bytes,
+            max_stream_bytes,
+        }
+    }
+}
+
+/// One child stream pump: the data channel and the overrun flag the wait
+/// loop watches. Both travel together, so they live in one type.
+struct Pump {
+    receiver: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+    overrun: Arc<AtomicBool>,
+}
+
+impl Pump {
+    /// True once the stream wrote past the cap.
+    fn overran(&self) -> bool {
+        self.overrun.load(Ordering::Relaxed)
+    }
+
+    /// Wait up to `PUMP_GRACE_MS` for the pump, failing closed on a read
+    /// error, a stuck reader or a panicked thread.
+    fn collect(&self) -> Result<Vec<u8>, ToolError> {
+        match self
+            .receiver
+            .recv_timeout(Duration::from_millis(PUMP_GRACE_MS))
+        {
+            Ok(Ok(data)) => Ok(data),
+            Ok(Err(reason)) => Err(ToolError::Failed(reason)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(ToolError::Failed(
+                "CLI output reader did not finish".to_owned(),
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(ToolError::Failed("CLI output reader panicked".to_owned()))
+            }
         }
     }
 }
 
 /// Drain one child stream into at most `cap` bytes.
 ///
-/// Returns the receiving end and a flag set when the child wrote past the cap.
 /// A pump stops reading the moment it overruns so the wait loop can kill the
-/// child instead of letting it fill memory or block on a full pipe.
-fn pump_stream(
-    mut reader: impl Read + Send + 'static,
-    cap: usize,
-) -> (std::sync::mpsc::Receiver<Vec<u8>>, Arc<AtomicBool>) {
+/// child instead of letting it fill memory or block on a full pipe. A fatal
+/// read error is reported as such; only EOF ends collection cleanly.
+fn pump_stream(mut reader: impl Read + Send + 'static, cap: usize) -> Pump {
     let (sender, receiver) = std::sync::mpsc::channel();
     let overrun = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&overrun);
@@ -262,24 +290,27 @@ fn pump_stream(
                     }
                     collected.extend_from_slice(&chunk[..read]);
                 }
-                Err(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    let _ = sender.send(Err(format!("CLI output read failed: {e}")));
+                    return;
+                }
             }
         }
-        let _ = sender.send(collected);
+        let _ = sender.send(Ok(collected));
     });
-    (receiver, overrun)
+    Pump { receiver, overrun }
 }
 
-/// Wait up to `PUMP_GRACE_MS` for a pump, mapping a dead reader to a failure.
-fn pump_result(receiver: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<Vec<u8>, ToolError> {
-    match receiver.recv_timeout(Duration::from_millis(PUMP_GRACE_MS)) {
-        Ok(data) => Ok(data),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(ToolError::Failed(
-            "CLI output reader did not finish".to_owned(),
-        )),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(ToolError::Failed("CLI output reader panicked".to_owned()))
-        }
+/// Kill the child, reap it, and let both pumps settle before an error is
+/// returned. A descendant that inherited a pipe can hold it open past the
+/// kill, so each pump is given only `PUMP_GRACE_MS`; the call fails closed
+/// either way.
+fn terminate(child: &mut std::process::Child, pumps: [&Pump; 2]) {
+    let _ = child.kill();
+    let _ = child.wait();
+    for pump in pumps {
+        let _ = pump.collect();
     }
 }
 
@@ -308,8 +339,8 @@ impl CliRunner for LiveCliRunner {
             .stderr
             .take()
             .ok_or_else(|| ToolError::Failed("CLI stderr is not piped".to_owned()))?;
-        let (stdout_pump, stdout_overrun) = pump_stream(stdout, self.max_output_bytes);
-        let (stderr_pump, stderr_overrun) = pump_stream(stderr, self.max_output_bytes);
+        let stdout_pump = pump_stream(stdout, self.max_stream_bytes);
+        let stderr_pump = pump_stream(stderr, self.max_stream_bytes);
 
         let start = Instant::now();
         let status = loop {
@@ -319,34 +350,26 @@ impl CliRunner for LiveCliRunner {
             if let Some(status) = done {
                 break status;
             }
-            let overran =
-                || stdout_overrun.load(Ordering::Relaxed) || stderr_overrun.load(Ordering::Relaxed);
-            if overran() {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = pump_result(&stdout_pump);
-                let _ = pump_result(&stderr_pump);
+            if stdout_pump.overran() || stderr_pump.overran() {
+                terminate(&mut child, [&stdout_pump, &stderr_pump]);
                 return Err(ToolError::Failed(format!(
-                    "{} output exceeded {} bytes; child terminated",
-                    self.program, self.max_output_bytes
+                    "{} output exceeded {} bytes per stream; child terminated",
+                    self.program, self.max_stream_bytes
                 )));
             }
             if start.elapsed() >= self.timeout {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = pump_result(&stdout_pump);
-                let _ = pump_result(&stderr_pump);
+                terminate(&mut child, [&stdout_pump, &stderr_pump]);
                 return Err(ToolError::Timeout(self.timeout.as_millis() as u64));
             }
             std::thread::sleep(Duration::from_millis(5));
         };
 
-        let stdout = pump_result(&stdout_pump)?;
-        let stderr = pump_result(&stderr_pump)?;
-        if stdout_overrun.load(Ordering::Relaxed) || stderr_overrun.load(Ordering::Relaxed) {
+        let stdout = stdout_pump.collect()?;
+        let stderr = stderr_pump.collect()?;
+        if stdout_pump.overran() || stderr_pump.overran() {
             return Err(ToolError::Failed(format!(
-                "{} output exceeded {} bytes; child terminated",
-                self.program, self.max_output_bytes
+                "{} output exceeded {} bytes per stream; child terminated",
+                self.program, self.max_stream_bytes
             )));
         }
         if !status.success() {
@@ -826,13 +849,13 @@ mod tests {
     // Encodes F-005: the live runner used `Command::output`, so one
     // allow-listed read collected a child's stdout without a byte budget and
     // grew the parent's memory with it (268 MB at +1281 MiB RSS in the
-    // finding). A child that writes past `MAX_OUTPUT_BYTES` is now killed and
+    // finding). A child that writes past `MAX_STREAM_BYTES` is now killed and
     // the call fails, rather than returning the unbounded body.
     #[test]
     fn live_runner_caps_child_output_and_kills_the_writer() {
         let dir = probe_dir("output-cap");
         let payload = dir.join("payload.bin");
-        std::fs::write(&payload, "A".repeat(MAX_OUTPUT_BYTES + 1024)).expect("payload");
+        std::fs::write(&payload, "A".repeat(MAX_STREAM_BYTES + 1024)).expect("payload");
         let bin = mock_gh(
             &dir,
             &format!("@echo off\r\ntype \"{}\"\r\n", payload.display()),
@@ -867,7 +890,7 @@ mod tests {
         let tool = GhTool::new(LiveCliRunner::with_limits(
             bin.to_string_lossy().to_string(),
             limit,
-            MAX_OUTPUT_BYTES,
+            MAX_STREAM_BYTES,
         ));
         let started = Instant::now();
         let result = tool.execute(&ToolCall::new("gh", "c1", r#"{"args":["issue","list"]}"#));
