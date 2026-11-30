@@ -187,6 +187,14 @@ fn archive_name(url: &str) -> Result<String, String> {
     Ok(segment.to_string())
 }
 
+fn signature_source_path(asc: &Path) -> PathBuf {
+    let name = asc
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    asc.with_file_name(format!("{name}.url"))
+}
+
 fn download_missing(
     root: &Path,
     dest: &Path,
@@ -233,6 +241,12 @@ fn fetch_verified_archive(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let asc_final = tarball.with_file_name(format!("{asc_name}.asc"));
+    let asc_source = signature_source_path(&asc_final);
+    let recorded_source = fs::read_to_string(&asc_source).unwrap_or_default();
+    if asc_final.exists() && recorded_source.trim() != signature_url {
+        let _ = fs::remove_file(&asc_final);
+        let _ = fs::remove_file(&asc_source);
+    }
     let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
     let new_asc = match download_missing(root, &asc_final, signature_url, "signature", run_cmd) {
         Ok(downloaded) => downloaded,
@@ -255,14 +269,24 @@ fn fetch_verified_archive(
         ],
         root,
     ) {
-        let _ = fs::remove_file(asc);
+        let kept = if new_archive.is_none() && new_asc.is_none() {
+            format!(
+                "  cached evidence kept (remove either file to force a fresh download):\n  {}\n  {}",
+                archive.display(),
+                asc.display()
+            )
+        } else {
+            "  the files downloaded by this run were discarded".to_string()
+        };
         if let Some(p) = &new_archive {
+            let _ = fs::remove_file(p);
+        }
+        if let Some(p) = &new_asc {
             let _ = fs::remove_file(p);
         }
         return Err(format!(
             "fetch: refusing to use {url} without a valid detached signature from \
-             {signature_url}: {e}\n  the cached signature was discarded; the next fetch \
-             downloads it again\n  hint: import Mozilla's release key, then retry:\n  \
+             {signature_url}: {e}\n{kept}\n  hint: import Mozilla's release key, then retry:\n  \
              gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys \
              14F26682D0916CDD81E37B6D61B7B526D98F0353"
         ));
@@ -271,6 +295,7 @@ fn fetch_verified_archive(
     if let Some(p) = &new_asc {
         fs::rename(p, &asc_final).map_err(|e| e.to_string())?;
     }
+    fs::write(&asc_source, signature_url).map_err(|e| e.to_string())?;
     if let Some(p) = &new_archive {
         fs::rename(p, tarball).map_err(|e| e.to_string())?;
     }
@@ -2464,7 +2489,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_verifies_a_complete_cache_and_discards_a_bad_signature() {
+    fn fetch_verifies_a_complete_cache_before_the_extraction_marker() {
         let root = fetch_root(
             "complete-cache",
             "https://dist.example/firefox-src.tar.xz.asc",
@@ -2473,6 +2498,11 @@ mod tests {
         fs::create_dir_all(&dist).unwrap();
         fs::write(dist.join("firefox-src.tar.xz"), b"cached archive").unwrap();
         fs::write(dist.join("firefox-src.tar.xz.asc"), b"cached signature").unwrap();
+        fs::write(
+            dist.join("firefox-src.tar.xz.asc.url"),
+            "https://dist.example/firefox-src.tar.xz.asc",
+        )
+        .unwrap();
         let engine = root.join("engine");
         fs::create_dir_all(&engine).unwrap();
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
@@ -2503,12 +2533,70 @@ mod tests {
         );
         assert!(!calls.iter().any(|c| c.starts_with("tar ")), "{calls:?}");
         assert!(
-            !dist.join("firefox-src.tar.xz.asc").exists(),
-            "a cached signature that does not verify is discarded"
+            dist.join("firefox-src.tar.xz.asc").exists(),
+            "cached evidence survives a local verification failure"
         );
         assert!(
             dist.join("firefox-src.tar.xz").exists(),
             "the cached archive is kept"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_replaces_a_cached_signature_when_the_configured_url_changes() {
+        let root = fetch_root(
+            "changed-sig-url",
+            "https://dist.example/new/firefox-src.tar.xz.asc",
+        );
+        let dist = root.join("out/dist");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(dist.join("firefox-src.tar.xz"), b"cached archive").unwrap();
+        fs::write(dist.join("firefox-src.tar.xz.asc"), b"stale signature").unwrap();
+        fs::write(
+            dist.join("firefox-src.tar.xz.asc.url"),
+            "https://dist.example/old/firefox-src.tar.xz.asc",
+        )
+        .unwrap();
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"fresh signature").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        let calls = calls.borrow();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("https://dist.example/new/firefox-src.tar.xz.asc")),
+            "the configured signature url is fetched: {calls:?}"
+        );
+        assert!(!calls.iter().any(|c| c.starts_with("tar ")), "{calls:?}");
+        assert_eq!(
+            fs::read(dist.join("firefox-src.tar.xz.asc")).unwrap(),
+            b"fresh signature"
+        );
+        assert_eq!(
+            fs::read_to_string(dist.join("firefox-src.tar.xz.asc.url")).unwrap(),
+            "https://dist.example/new/firefox-src.tar.xz.asc"
         );
         fs::remove_dir_all(&root).unwrap();
     }
