@@ -404,8 +404,8 @@ historyPrefs.delete(HISTORY_WATERMARK_PREF);
 SpaceHistory.__resetSpaceHistoryForTests();
 const longClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
 check(
-  "an address the forget cannot carry does not block the others",
-  forgetChunks.length === 1 && forgetChunks[0] === 1 && longClear.error?.code === "invalid",
+  "an address longer than a wire call may name is still forgotten",
+  forgetChunks.length === 1 && forgetChunks[0] === 2 && longClear.cleared === 2 && longClear.removed === 2,
 );
 restoreLongUrlForget();
 restoreBulkForget();

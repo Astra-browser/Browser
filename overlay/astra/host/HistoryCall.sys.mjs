@@ -416,11 +416,12 @@ async function answer(profile, call) {
 }
 
 /**
- * Forget every named address in calls no larger than `MAX_FORGET_URLS`, each
- * answered through the same validator and `forget` reply as the wire. A chunk
- * the validator or the store refuses is not ignored: `complete` stays false,
- * `code` names the refusal, `failed` lists the addresses no call carried, and
- * the remaining chunks still run.
+ * Forget every named address in calls no larger than `MAX_FORGET_URLS`. The
+ * count bound is the wire's; the per-address text bound is not, because the
+ * index can hold a visited address longer than one wire call may name and a
+ * clear must still be able to remove it. A chunk the store refuses is not
+ * ignored: `complete` stays false, `code` names the refusal, `failed` lists
+ * the addresses no call carried, and the remaining chunks still run.
  */
 export async function forgetAll({ profile = "", urls = [] } = {}) {
   const targets = Array.isArray(urls) ? urls : [];
@@ -436,19 +437,19 @@ export async function forgetAll({ profile = "", urls = [] } = {}) {
   let complete = true;
   let code = null;
   const failed = [];
-  const carried = targets.filter(isText);
+  const carried = targets.filter((url) => typeof url === "string" && url !== "");
   if (carried.length !== targets.length) {
-    // A name this module cannot send is reported as not removed rather than
-    // dropped, and the rest still goes out.
+    // A name no address can be built from is reported as not removed rather
+    // than dropped, and the rest still goes out.
     complete = false;
     code = "invalid";
-    failed.push(...targets.filter((url) => !isText(url)));
+    failed.push(...targets.filter((url) => typeof url !== "string" || url === ""));
   }
   for (let start = 0; start < carried.length; start += MAX_FORGET_URLS) {
     const chunk = carried.slice(start, start + MAX_FORGET_URLS);
     let reply = null;
     try {
-      reply = await answer(profile, { kind: "forget", urls: chunk });
+      reply = await forgetReply(profile, chunk);
     } catch {
       reply = null;
     }

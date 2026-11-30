@@ -244,8 +244,8 @@ const reset = __setHistoryCallBackend(store);
     urls: ["https://ok.example/", `https://long.example/${"x".repeat(9000)}`],
   });
   check(
-    "an address too long to send is reported, not dropped silently",
-    long.complete === false && long.code === "invalid" && long.removed === 1 && seen.length === 1,
+    "a bulk forget carries an address longer than a wire call may name",
+    long.complete === true && long.removed === 2 && seen.length === 2,
   );
   resetLong();
 }
