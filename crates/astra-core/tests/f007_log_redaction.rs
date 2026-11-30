@@ -75,6 +75,21 @@ fn an_escaped_quote_keeps_the_redacted_json_parseable() {
 }
 
 #[test]
+fn a_bare_bearer_without_a_token_keeps_the_json_parseable() {
+    for input in [
+        "{\"message\":\"Authorization: Bearer\"}",
+        "İ {\"message\":\"Authorization: Bearer\"}",
+    ] {
+        let out = redact_text(input);
+        let json = out.trim_start_matches("İ ");
+        serde_json::from_str::<serde_json::Value>(json)
+            .unwrap_or_else(|e| panic!("redacted output must stay valid JSON: {out:?}: {e}"));
+    }
+    let out = redact_text("Bearer \"abc123\"");
+    assert!(!out.contains("abc123"), "quoted token survived: {out:?}");
+}
+
+#[test]
 fn the_real_daily_log_never_receives_the_shifted_secret() {
     for prefix in PREFIXES {
         let dir = tempfile::tempdir().expect("temp log dir");

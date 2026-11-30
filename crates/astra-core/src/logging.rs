@@ -186,9 +186,18 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
         {
             k += 1;
         }
-        // `Bearer <token>` carries its value bare, without a separator.
-        let bare_bearer =
-            marker == "bearer" && k < bytes.len() && bytes[k] != b'=' && bytes[k] != b':';
+        // `Bearer <token>` carries its value bare, without a separator. A
+        // closing quote or structural delimiter after the scheme means there
+        // is no token, so the marker is left alone instead of swallowing the
+        // quote and corrupting the surrounding record.
+        let bare_bearer = marker == "bearer"
+            && k < bytes.len()
+            && bytes[k] != b'='
+            && bytes[k] != b':'
+            && !matches!(
+                bytes[k],
+                b',' | b'}' | b']' | b';' | b'"' | b'\'' | b'\n' | b'\r'
+            );
         if !bare_bearer && (k >= bytes.len() || (bytes[k] != b'=' && bytes[k] != b':')) {
             out.extend_from_slice(&bytes[i..i + ch_len]);
             i += ch_len;
@@ -224,9 +233,19 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
                 .next()
                 .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
             {
-                j = scheme_end;
-                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                    j += 1;
+                let mut next = scheme_end;
+                while next < bytes.len() && (bytes[next] == b' ' || bytes[next] == b'\t') {
+                    next += 1;
+                }
+                // No credential follows the scheme word: mask the word itself
+                // and leave the closing quote or delimiter where it is.
+                let no_token = next >= bytes.len()
+                    || matches!(
+                        bytes[next],
+                        b'"' | b'\'' | b',' | b'}' | b']' | b';' | b'\n' | b'\r'
+                    );
+                if !no_token {
+                    j = next;
                 }
             }
         }
