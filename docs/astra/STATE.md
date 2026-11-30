@@ -2886,3 +2886,16 @@ the whole decoded body was allocated before the 512 KiB budget applied.
 | Task | State | Notes |
 |---|---|---|
 | SEC-F031 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: the fallback page body is read through `readBoundedText`, which counts decoded bytes per chunk, stops at 512 KiB and cancels the reader; the request is armed with a 10 s `AbortController` deadline cleared in `finally`. `response.text()` is gone and a body that cannot be streamed is refused. New checks in `favicons_model` drive an 8 MiB stream (streaming, budget, cancel, no whole-body pull), a stalled body (deadline armed, aborts, timer cleared) and a normal page. Base harness: +241.1 MB RSS, peak 723.4 MB, 475-636 ms; head: +17.3-18 MB, peak 459.8 MB, 4-23 ms for the same 204 KB gzip page. `favicons_model` 49/49; the full gate has no failure outside `BASELINE_FAILURES.md`. |
+
+## Security remediation: F-005 bounded `gh` child (2026-11-30)
+
+Queue base `integration/d66-queue` at `dbcc7336`; issue #37, finding F-005
+(medium DoS in `crates/astra-agents/src/tools/cli.rs`). Phase 1 recorded
+STILL-PRESENT: one allow-listed `gh` read collected 268,435,469 child bytes at
++1281 MiB peak RSS, and a silent child blocked the call 5,011 ms. The `--jq`
+half of the finding was already closed by F-001/D-67; the unbounded collector
+and the missing deadline were not.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F005 | done (PR open) | `security/f-005-bounded-cli` | `crates/astra-agents/src/tools/cli.rs`: `LiveCliRunner` now spawns with piped stdio, one pump thread per stream, a polled `try_wait` loop, and a kill on the first of `DEFAULT_TIMEOUT_MS` (30 s) or `MAX_OUTPUT_BYTES` (128 KiB per stream, the same bound as `command.rs`/`handoff.rs`). Overrun is `ToolError::Failed`, deadline is `ToolError::Timeout`; a pump stops reading on overrun and the main thread waits at most 250 ms for it after a kill. Repro on the base: a 4 MiB read returned 4,194,317 bytes and a 3 s silent child blocked 3,071 ms. New checks: `live_runner_caps_child_output_and_kills_the_writer`, `live_runner_kills_a_silent_child_at_the_deadline`. Rationale: `DECISIONS.md` D-74. |
