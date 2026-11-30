@@ -229,6 +229,25 @@ fn download_missing(
     Ok(Some(partial))
 }
 
+fn verify_signature(
+    root: &Path,
+    asc: &Path,
+    archive: &Path,
+    run_cmd: CommandRunner<'_>,
+) -> Result<(), String> {
+    println!("fetch: verifying signature");
+    run_cmd(
+        "gpg",
+        &[
+            "--verify",
+            &asc.to_string_lossy(),
+            &archive.to_string_lossy(),
+        ],
+        root,
+    )
+    .map(|_| ())
+}
+
 fn fetch_verified_archive(
     root: &Path,
     tarball: &Path,
@@ -245,17 +264,41 @@ fn fetch_verified_archive(
     let asc_source = signature_source_path(&asc_final);
     if !asc_final.exists() && asc_prev.exists() {
         let _ = fs::rename(&asc_prev, &asc_final);
+    } else if asc_final.exists() && asc_prev.exists() {
+        let _ = fs::remove_file(&asc_prev);
     }
-    let recorded_source = fs::read_to_string(&asc_source).unwrap_or_default();
-    let replacing = asc_final.exists() && recorded_source.trim() != signature_url;
+    let recorded = fs::read_to_string(&asc_source).ok();
+    let cached = fs::metadata(&asc_final)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    let url_changed = cached
+        && recorded
+            .as_deref()
+            .map(|r| r.trim() != signature_url)
+            .unwrap_or(false);
+    let legacy = cached && recorded.is_none();
+
+    let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
+    let archive = new_archive.as_deref().unwrap_or(tarball);
+
+    if legacy && verify_signature(root, &asc_final, archive, run_cmd).is_ok() {
+        println!("fetch: signature OK");
+        if let Some(p) = &new_archive {
+            fs::rename(p, tarball).map_err(|e| e.to_string())?;
+        }
+        fs::write(&asc_source, signature_url).map_err(|e| e.to_string())?;
+        if asc_prev.exists() {
+            let _ = fs::remove_file(&asc_prev);
+        }
+        return Ok(());
+    }
+
+    let replacing = url_changed || legacy;
     if replacing {
         let _ = fs::remove_file(&asc_prev);
         fs::rename(&asc_final, &asc_prev)
             .map_err(|e| format!("fetch: cannot stage the cached signature: {e}"))?;
-    } else if asc_prev.exists() {
-        let _ = fs::remove_file(&asc_prev);
     }
-    let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
     let new_asc = match download_missing(root, &asc_final, signature_url, "signature", run_cmd) {
         Ok(downloaded) => downloaded,
         Err(e) => {
@@ -268,18 +311,8 @@ fn fetch_verified_archive(
             return Err(e);
         }
     };
-    let archive = new_archive.as_deref().unwrap_or(tarball);
     let asc = new_asc.as_deref().unwrap_or(&asc_final);
-    println!("fetch: verifying signature");
-    if let Err(e) = run_cmd(
-        "gpg",
-        &[
-            "--verify",
-            &asc.to_string_lossy(),
-            &archive.to_string_lossy(),
-        ],
-        root,
-    ) {
+    if let Err(e) = verify_signature(root, asc, archive, run_cmd) {
         let kept = if new_archive.is_none() && new_asc.is_none() {
             format!(
                 "  cached evidence kept (remove either file to force a fresh download):\n  {}\n  {}",
@@ -309,12 +342,12 @@ fn fetch_verified_archive(
     if let Some(p) = &new_asc {
         fs::rename(p, &asc_final).map_err(|e| e.to_string())?;
     }
-    if asc_prev.exists() {
-        let _ = fs::remove_file(&asc_prev);
-    }
-    fs::write(&asc_source, signature_url).map_err(|e| e.to_string())?;
     if let Some(p) = &new_archive {
         fs::rename(p, tarball).map_err(|e| e.to_string())?;
+    }
+    fs::write(&asc_source, signature_url).map_err(|e| e.to_string())?;
+    if asc_prev.exists() {
+        let _ = fs::remove_file(&asc_prev);
     }
     Ok(())
 }
@@ -2656,6 +2689,49 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dist.join("firefox-src.tar.xz.asc.url")).unwrap(),
             "https://dist.example/old/firefox-src.tar.xz.asc"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_uses_a_legacy_cached_signature_offline() {
+        let root = fetch_root(
+            "legacy-cache",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let dist = root.join("out/dist");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(dist.join("firefox-src.tar.xz"), b"cached archive").unwrap();
+        fs::write(dist.join("firefox-src.tar.xz.asc"), b"cached signature").unwrap();
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "gpg" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        let calls = calls.borrow();
+        assert_eq!(calls.len(), 1, "no download: {calls:?}");
+        assert!(calls[0].starts_with("gpg --verify "), "{calls:?}");
+        assert_eq!(
+            fs::read(dist.join("firefox-src.tar.xz.asc")).unwrap(),
+            b"cached signature"
+        );
+        assert_eq!(
+            fs::read_to_string(dist.join("firefox-src.tar.xz.asc.url")).unwrap(),
+            "https://dist.example/firefox-src.tar.xz.asc"
         );
         fs::remove_dir_all(&root).unwrap();
     }
