@@ -239,7 +239,15 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
         out.extend_from_slice(REDACTED.as_bytes());
         count += 1;
         if quoted {
-            while j < bytes.len() && bytes[j] != quote {
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    // An escaped delimiter belongs to the value being masked.
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == quote {
+                    break;
+                }
                 j += 1;
             }
             out.push(quote);
@@ -256,12 +264,19 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
                 j += 1; // consume `]`
             }
         } else {
-            while j < bytes.len()
-                && !matches!(
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    // Keep an escaped delimiter inside the masked value so the
+                    // backslash is not removed while its quote survives.
+                    j += 2;
+                    continue;
+                }
+                if matches!(
                     bytes[j],
                     b' ' | b'\t' | b'\n' | b'\r' | b',' | b'}' | b']' | b';' | b'"' | b'\''
-                )
-            {
+                ) {
+                    break;
+                }
                 j += 1;
             }
         }

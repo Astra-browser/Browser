@@ -62,6 +62,19 @@ fn unicode_case_variant_markers_are_still_masked() {
 }
 
 #[test]
+fn an_escaped_quote_keeps_the_redacted_json_parseable() {
+    // The base skipped this assignment after the U+0130 and left valid JSON
+    // that leaked the value. The head masks it; the escaped quote inside the
+    // value must stay part of the masked span, not lose its backslash.
+    let input = "İ {\"message\":\"password=abc\\\"tail\"}";
+    let out = redact_text(input);
+    assert!(!out.contains("abc"), "secret survived: {out:?}");
+    assert!(out.contains(REDACTED), "no redaction: {out:?}");
+    let json = out.trim_start_matches("İ ");
+    serde_json::from_str::<serde_json::Value>(json).expect("redacted output must stay valid JSON");
+}
+
+#[test]
 fn the_real_daily_log_never_receives_the_shifted_secret() {
     for prefix in PREFIXES {
         let dir = tempfile::tempdir().expect("temp log dir");
