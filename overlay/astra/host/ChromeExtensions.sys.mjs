@@ -282,6 +282,74 @@ function root() {
   return `${profD()}/astra/extensions/chrome`;
 }
 
+const MAX_STORE_COMPONENT = 128;
+// C0, DEL and C1: the same set Rust's `char::is_control` covers, so the two
+// enforcement points refuse the same values.
+const STORE_UNSAFE = /[/\\\u0000-\u001f\u007f-\u009f]/u;
+
+/**
+ * Pure: one name inside the package store. A store path is built from names,
+ * never from a value that can contain a separator or be a traversal component.
+ * A trailing dot or space is refused because Windows drops it while resolving
+ * the path, so `<id>.` would name another identity's directory.
+ */
+function isStoreComponent(value) {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MAX_STORE_COMPONENT &&
+    value !== "." &&
+    value !== ".." &&
+    !/[. ]$/u.test(value) &&
+    !STORE_UNSAFE.test(value)
+  );
+}
+
+/**
+ * Pure: the directory name a package version is stored under, or null when the
+ * version cannot be exactly one name. A value carrying a separator or a control
+ * character, or one longer than a name, is refused; the characters the store
+ * cannot use at all are replaced, and the result must still be one non-dot name
+ * with no empty dot-separated component (`.` and `..` are all empty parts).
+ *
+ * The refused set is shared with `crates/astra-extensions/src/manifest.rs` as
+ * `tests/fixtures/version-rules.json`, so the two cannot drift apart.
+ */
+export function packageVersionDirectory(version) {
+  const raw = String(version ?? "");
+  if (raw.length > MAX_STORE_COMPONENT || STORE_UNSAFE.test(raw)) return null;
+  const name = raw.replace(/[^0-9A-Za-z._-]/gu, "_");
+  if (!isStoreComponent(name)) return null;
+  const components = name.split(".");
+  return components.every((part) => part !== "") ? name : null;
+}
+
+/**
+ * Pure: `<packagesRoot>/<installId>`, or null when the identity cannot be one
+ * name (an imported package's own id is not trusted).
+ */
+export function packageIdentityDirectory(packagesRoot, installId) {
+  if (typeof packagesRoot !== "string" || packagesRoot === "") return null;
+  const base = packagesRoot.endsWith("/") ? packagesRoot.slice(0, -1) : packagesRoot;
+  if (!isStoreComponent(installId)) return null;
+  return `${base}/${installId}`;
+}
+
+/**
+ * Pure: `<packagesRoot>/<installId>/<version>`, or null when either name is not
+ * one name. Containment is the component rule above, not a second path check.
+ */
+export function packageStoreDirectory(packagesRoot, installId, version) {
+  const base = packageIdentityDirectory(packagesRoot, installId);
+  const name = packageVersionDirectory(version);
+  if (base === null || name === null) return null;
+  return `${base}/${name}`;
+}
+
+function packagesRoot() {
+  return `${root()}/packages`;
+}
+
 async function readRecords() {
   if (_recordsCache) return _recordsCache;
   const ioUtils = io();
@@ -541,13 +609,21 @@ async function installStaged(staged, report) {
 }
 
 async function moveStaged(staged, installId, version) {
+  // Validate before the recursive delete below: a version or identity that is
+  // not one name would make `packages/<id>/<version>` escape the store.
+  const identityRoot = packageIdentityDirectory(packagesRoot(), installId);
+  if (identityRoot === null) {
+    throw fail("invalid_identity", "the package identity is not a safe directory name, so Astra refused it");
+  }
+  const destination = packageStoreDirectory(packagesRoot(), installId, version);
+  if (destination === null) {
+    throw fail("invalid_version", "the package version is not a safe directory name, so Astra refused it");
+  }
   const ioUtils = io();
   if (!ioUtils) return { work_dir: staged.work_dir, xpi_path: staged.xpi_path };
-  const safeVersion = String(version).replace(/[^0-9A-Za-z._-]/gu, "_");
-  const destination = `${root()}/packages/${installId}/${safeVersion}`;
   try {
     await ioUtils.remove(destination, { recursive: true, ignoreAbsent: true });
-    await ioUtils.makeDirectory(`${root()}/packages/${installId}`, {
+    await ioUtils.makeDirectory(identityRoot, {
       createAncestors: true,
       ignoreExisting: true,
     });
@@ -579,8 +655,12 @@ async function discardStaging(...dirs) {
 async function removePackageDir(installId) {
   const ioUtils = io();
   if (!ioUtils) return;
+  // A record written before the store validated its names can still hold an
+  // unsafe id; deleting its directory would escape the store.
+  const base = packageIdentityDirectory(packagesRoot(), installId);
+  if (base === null) return;
   try {
-    await ioUtils.remove(`${root()}/packages/${installId}`, { recursive: true, ignoreAbsent: true });
+    await ioUtils.remove(base, { recursive: true, ignoreAbsent: true });
   } catch {
     // A leftover package is harmless and is retried on the next uninstall.
   }
@@ -678,7 +758,13 @@ export const ChromeExtensions = {
     // Move the staged package into its stable home *before* installing: a
     // temporary add-on keeps reading the XPI it was installed from, so moving
     // it afterwards makes its background and content scripts unloadable.
-    const placed = await moveStaged(staged, report.identity.install_id, report.manifest.version);
+    let placed;
+    try {
+      placed = await moveStaged(staged, report.identity.install_id, report.manifest.version);
+    } catch (error) {
+      await discardStaging(destination);
+      throw error;
+    }
     staged.work_dir = placed.work_dir;
     staged.xpi_path = placed.xpi_path;
 
@@ -714,12 +800,14 @@ export const ChromeExtensions = {
     // accumulate on every update.
     try {
       const ioUtils = io();
-      const base = `${root()}/packages/${record.install_id}`;
-      const children = await ioUtils.getChildren(base);
-      const current = placed.work_dir.split("/").pop();
-      for (const child of children) {
-        if (child.split("/").pop() !== current) {
-          await ioUtils.remove(child, { recursive: true, ignoreAbsent: true });
+      const base = packageIdentityDirectory(packagesRoot(), record.install_id);
+      if (ioUtils && base !== null) {
+        const children = await ioUtils.getChildren(base);
+        const current = placed.work_dir.split("/").pop();
+        for (const child of children) {
+          if (child.split("/").pop() !== current) {
+            await ioUtils.remove(child, { recursive: true, ignoreAbsent: true });
+          }
         }
       }
     } catch {

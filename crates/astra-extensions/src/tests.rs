@@ -288,6 +288,47 @@ fn arbitrary_bytes_never_panic_the_parsers() {
 }
 
 #[test]
+fn a_traversal_version_is_refused_at_intake() {
+    // F-025: the version becomes a directory name in the Host API's package
+    // store and that directory is recursively deleted, so a dot-only version
+    // must not survive intake. The accepted/refused table is shared with the
+    // Host API's `packageVersionDirectory`, so both enforcement points answer
+    // the same question the same way.
+    let rules: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/version-rules.json"))
+            .expect("the shared version rules are JSON");
+    let manifest = |version: &str| {
+        format!(
+            r#"{{"manifest_version":3,"name":"Probe","version":{}}}"#,
+            serde_json::json!(version)
+        )
+    };
+    for version in rules["accepted"].as_array().expect("accepted rows") {
+        let version = version.as_str().expect("a version string");
+        let parsed = crate::manifest::parse(manifest(version).as_bytes(), Source::Chrome);
+        assert!(
+            parsed.is_ok(),
+            "the version {version:?} must stay installable"
+        );
+        assert_eq!(parsed.expect("parsed").summary.version, version);
+    }
+    for version in rules["refused"].as_array().expect("refused rows") {
+        let version = version.as_str().expect("a version string");
+        let refused = crate::manifest::parse(manifest(version).as_bytes(), Source::Chrome);
+        assert!(refused.is_err(), "the version {version:?} must be refused");
+        if !version.is_empty() {
+            assert!(
+                matches!(
+                    refused,
+                    Err(crate::manifest::ManifestError::InvalidVersion(_))
+                ),
+                "the version {version:?} must be refused as unsafe, not as missing"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_tampered_signature_is_refused() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("bad.crx");

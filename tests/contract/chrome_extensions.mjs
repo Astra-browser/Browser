@@ -7,7 +7,8 @@
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import { HOST, check, passed, failed } from "./lib/harness.mjs";
+import { readFileSync } from "node:fs";
+import { ROOT, HOST, check, passed, failed } from "./lib/harness.mjs";
 
 const mod = await import(pathToFileURL(path.join(HOST, "ChromeExtensions.sys.mjs")).href);
 const { WebExtensions } = await import(pathToFileURL(path.join(HOST, "WebExtensions.sys.mjs")).href);
@@ -310,6 +311,142 @@ check("staging runs once for two confirms", stageCalls === 1);
 releaseStage();
 const firstResult = await firstConfirm;
 check("the first confirm still reaches the install boundary", String(firstResult?.code) === "unavailable", firstResult);
+// --- a package version cannot leave the package store (F-025) --------------
+// The version and identity of an imported package are attacker-authored. The
+// store path is `packages/<id>/<version>` and is recursively deleted before the
+// package is moved into it, so a version or id that is a traversal component
+// ("." / "..") would delete the identity's or the store's contents. The
+// accepted/refused versions are the same table the Rust intake test reads.
+const versionRules = JSON.parse(
+  readFileSync(path.join(ROOT, "crates", "astra-extensions", "tests", "fixtures", "version-rules.json"), "utf8"),
+);
+const profilePath = globalThis.Services.dirsvc.get("ProfD", globalThis.Ci.nsIFile).path;
+const PACKAGES = `${profilePath}/astra/extensions/chrome/packages`;
+const STAGING_ROOT = `${profilePath}/astra/extensions/chrome/staging`;
+check("an ordinary version is its own directory", mod.packageVersionDirectory("1.2.3") === "1.2.3");
+check("a version with a letter suffix is kept", mod.packageVersionDirectory("1.0.0b1") === "1.0.0b1");
+for (const version of versionRules.accepted) {
+  check(`the version ${JSON.stringify(version)} is stored`, mod.packageVersionDirectory(version) !== null);
+}
+for (const version of versionRules.refused) {
+  check(`the version ${JSON.stringify(version)} is refused`, mod.packageVersionDirectory(version) === null);
+}
+const SAFE_ID = "ddkjiahejlhfcafbddmgiahcphecmpfh@chrome.astra";
+check(
+  "the store path is the identity plus the version",
+  mod.packageStoreDirectory(PACKAGES, SAFE_ID, "1.0") === `${PACKAGES}/${SAFE_ID}/1.0`,
+);
+check(
+  "a trailing slash on the store root does not widen the path",
+  mod.packageStoreDirectory(`${PACKAGES}/`, SAFE_ID, "1.0") === `${PACKAGES}/${SAFE_ID}/1.0`,
+);
+for (const unsafeId of ["..", "../..", "a/b", "a\\b", "", "\u0000", "victim@chrome.astra.", "victim@chrome.astra "]) {
+  check(`the identity ${JSON.stringify(unsafeId)} is refused`, mod.packageIdentityDirectory(PACKAGES, unsafeId) === null);
+  check(
+    `no store path is built for the identity ${JSON.stringify(unsafeId)}`,
+    mod.packageStoreDirectory(PACKAGES, unsafeId, "1.0") === null,
+  );
+}
+
+// The sink itself: drive confirm with a forged version and watch every path
+// IOUtils is asked to delete recursively.
+const removeCalls = [];
+const packagesDeletes = () =>
+  removeCalls.filter((call) => call.target.startsWith(`${PACKAGES}/`));
+globalThis.Cc = {};
+globalThis.IOUtils = {
+  async write() {},
+  async readJSON() {
+    throw new Error("absent");
+  },
+  async writeJSON() {},
+  async makeDirectory() {},
+  async move() {},
+  async getChildren() {
+    return [];
+  },
+  async stat() {
+    throw new Error("absent");
+  },
+  async remove(target, options) {
+    removeCalls.push({ target: String(target), recursive: options?.recursive === true });
+  },
+};
+async function confirmForged(version, installId) {
+  const forged = {
+    ...reviewed,
+    identity: { ...reviewed.identity, install_id: installId },
+    manifest: { ...reviewed.manifest, version },
+    adapted_manifest: { ...reviewed.adapted_manifest, version },
+  };
+  mod.__setCoreCallForTests((name) => {
+    if (name === "extensions.inspect") return { report: forged };
+    if (name === "extensions.stage") {
+      return {
+        staged: {
+          report: forged,
+          xpi_path: `${PACKAGES}/staging/forged/package.xpi`,
+          xpi_sha256: forged.package_sha256,
+          work_dir: `${PACKAGES}/staging/forged`,
+        },
+      };
+    }
+    throw new Error(`unexpected core call ${name}`);
+  });
+  const review = await mod.ChromeExtensions.prepareFile({ path: "/tmp/forged.zip", source: "chrome" });
+  try {
+    await mod.ChromeExtensions.confirm({ review_id: review.review_id });
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+for (const version of [".", ".."]) {
+  removeCalls.length = 0;
+  const error = await confirmForged(version, SAFE_ID);
+  check(`confirm refuses the version ${JSON.stringify(version)}`, String(error?.code) === "invalid_version", error);
+  check(`the version ${JSON.stringify(version)} is refused before any package delete`, packagesDeletes().length === 0, removeCalls);
+  check(
+    `the version ${JSON.stringify(version)} only removes its own staging`,
+    removeCalls.every((call) => call.target.startsWith(STAGING_ROOT)),
+    removeCalls,
+  );
+}
+removeCalls.length = 0;
+const forgedId = await confirmForged("1.0", "../../escape@chrome.astra");
+check("confirm refuses a traversal identity", String(forgedId?.code) === "invalid_identity", forgedId);
+check("a traversal identity is refused before any package delete", packagesDeletes().length === 0, removeCalls);
+check(
+  "a traversal identity only removes its own staging",
+  removeCalls.every((call) => call.target.startsWith(STAGING_ROOT)),
+  removeCalls,
+);
+removeCalls.length = 0;
+const dottedId = await confirmForged("1.0", `${SAFE_ID}.`);
+check("confirm refuses an identity with a trailing dot", String(dottedId?.code) === "invalid_identity", dottedId);
+check("a trailing-dot identity is refused before any package delete", packagesDeletes().length === 0, removeCalls);
+
+// A safe version still reaches the sink, and the sink stays inside the store.
+removeCalls.length = 0;
+const safeError = await confirmForged("1.0", SAFE_ID);
+check("a safe version reaches the install boundary", String(safeError?.code) === "unavailable", safeError);
+check(
+  "the safe install deletes only its own package directory",
+  packagesDeletes().length > 0 &&
+    packagesDeletes().every((call) => call.recursive && call.target === `${PACKAGES}/${SAFE_ID}/1.0`),
+  removeCalls,
+);
+check(
+  "no recursive delete leaves the package store or the staging area",
+  removeCalls.every(
+    (call) =>
+      call.target === `${PACKAGES}/${SAFE_ID}/1.0` || call.target.startsWith(STAGING_ROOT),
+  ),
+  removeCalls,
+);
+
+delete globalThis.IOUtils;
+delete globalThis.Cc;
 if (stubProfile) {
   delete globalThis.Services;
   delete globalThis.Ci;
