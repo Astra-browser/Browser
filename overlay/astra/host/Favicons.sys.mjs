@@ -237,18 +237,14 @@ function drawRaster(doc, src) {
   })();
 }
 
-function blobToDataUrl(win, blob) {
-  return new Promise((resolve) => {
-    try {
-      const reader = new win.FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    } catch {
-      resolve(null);
-    }
-  });
-}
+/** One icon candidate, and every candidate for one page, consumed in bytes. */
+const ICON_BYTE_LIMIT = 1_000_000;
+const ICON_TOTAL_BUDGET = 2_000_000;
+/** Declared candidates attempted per page; the first acceptable one wins. */
+const ICON_CANDIDATE_LIMIT = 8;
+
+/** Returned when the tab closed mid-read: not a miss, so it is never cached. */
+export const SOURCE_CLOSED = Symbol("favicon-source-closed");
 
 /** The page HTML budget, counted on decoded bytes while the body is read. */
 const PAGE_TEXT_LIMIT = 512 * 1024;
@@ -302,6 +298,72 @@ async function readBoundedText(body, limit) {
 }
 
 /**
+ * Consume at most `limits.byteLimit` decoded bytes of an icon body and at most
+ * `limits.budget.remaining` overall, then cancel. Returns null when the body
+ * cannot be streamed, is empty, or exceeds either limit: a response is rejected
+ * while it streams, so an oversized icon is never buffered whole.
+ */
+async function readBoundedBytes(body, limits) {
+  if (!body || typeof body.getReader !== "function") {
+    return null;
+  }
+  const reader = body.getReader();
+  const parts = [];
+  let used = 0;
+  let overflow = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.length === 0) {
+        continue;
+      }
+      const room = Math.min(
+        limits.byteLimit - used,
+        limits.budget.remaining - used,
+      );
+      if (room <= 0) {
+        overflow = true;
+        break;
+      }
+      if (value.length > room) {
+        parts.push(value.subarray(0, room));
+        used += room;
+        overflow = true;
+        break;
+      }
+      parts.push(value);
+      used += value.length;
+    }
+  } finally {
+    // Charged even when the read throws, so an aborted body still spends its bytes.
+    limits.budget.remaining -= used;
+    try {
+      await reader.cancel();
+    } catch {
+      // Already closed or aborted.
+    }
+  }
+  if (overflow || used === 0) {
+    return null;
+  }
+  const bytes = new Uint8Array(used);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
+
+/** Base64 of the bytes as a data URL; no Blob or FileReader needed. */
+function bytesToDataUrl(bytes, type) {
+  return `data:${type || "image/x-icon"};base64,${btoa(binaryString(bytes))}`;
+}
+
+/**
  * The engine only stores an icon for a browser it recognises as a tab
  * (`LinkHandlerParent` bails when `gBrowser.getTabForBrowser` has nothing).
  * The Astra stage owns standalone browsers, so Places is often empty even
@@ -316,30 +378,6 @@ async function fetchIconSource(doc, pageUrl) {
   if (!win || !origin || typeof win.fetch !== "function") {
     return null;
   }
-  const grab = async (src) => {
-    try {
-      const response = await win.fetch(src, { credentials: "include" });
-      if (!response.ok) {
-        return null;
-      }
-      const type = response.headers.get("content-type") || "";
-      if (type.startsWith("text/html")) {
-        return null;
-      }
-      const blob = await response.blob();
-      // An icon larger than this is not an icon; it is a page or a trap.
-      if (!blob || blob.size === 0 || blob.size > 1_000_000) {
-        return null;
-      }
-      return await blobToDataUrl(win, blob);
-    } catch {
-      return null;
-    }
-  };
-  const conventional = await grab(`${origin}/favicon.ico`);
-  if (conventional) {
-    return conventional;
-  }
   const AbortCtor =
     typeof win.AbortController === "function"
       ? win.AbortController
@@ -353,10 +391,60 @@ async function fetchIconSource(doc, pageUrl) {
     typeof win.clearTimeout === "function"
       ? win.clearTimeout.bind(win)
       : clearTimeout;
+  // One deadline covers the page and every icon candidate it declares.
   const deadline = controller
     ? schedule(() => controller.abort(), PAGE_FETCH_DEADLINE_MS)
     : null;
+  // One cumulative budget covers every candidate read for this page.
+  const budget = { remaining: ICON_TOTAL_BUDGET };
+  // The tab can go away between candidates; the job then has no consumer.
+  const tabGone = () => {
+    try {
+      return win.closed === true;
+    } catch {
+      return true;
+    }
+  };
+  const grab = async (src) => {
+    if (budget.remaining <= 0) {
+      return null;
+    }
+    if (tabGone()) {
+      return SOURCE_CLOSED;
+    }
+    try {
+      const response = await win.fetch(src, {
+        credentials: "include",
+        signal: controller?.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const type = response.headers.get("content-type") || "";
+      if (type.startsWith("text/html")) {
+        return null;
+      }
+      const bytes = await readBoundedBytes(response.body, {
+        byteLimit: ICON_BYTE_LIMIT,
+        budget,
+      });
+      // A body that cannot be streamed cannot be bounded, so it is refused.
+      if (!bytes) {
+        return null;
+      }
+      return bytesToDataUrl(bytes, type.split(";")[0].trim());
+    } catch {
+      return null;
+    }
+  };
   try {
+    const conventional = await grab(`${origin}/favicon.ico`);
+    if (conventional) {
+      return conventional;
+    }
+    if (tabGone()) {
+      return SOURCE_CLOSED;
+    }
     const response = await win.fetch(pageUrl, {
       credentials: "include",
       signal: controller?.signal,
@@ -374,6 +462,8 @@ async function fetchIconSource(doc, pageUrl) {
       return null;
     }
     const parsed = new win.DOMParser().parseFromString(text, "text/html");
+    // Repeated or numerous hrefs cannot multiply the read.
+    const declared = new Set();
     for (const link of parsed.querySelectorAll("link[rel]")) {
       const rel = (link.getAttribute("rel") || "").toLowerCase();
       if (!/(^|\s)(icon|apple-touch-icon)(\s|$)/u.test(rel)) {
@@ -389,10 +479,22 @@ async function fetchIconSource(doc, pageUrl) {
       } catch {
         continue;
       }
+      if (declared.has(absolute)) {
+        continue;
+      }
+      if (declared.size >= ICON_CANDIDATE_LIMIT) {
+        break;
+      }
+      declared.add(absolute);
       const data = await grab(absolute);
       if (data) {
         return data;
       }
+    }
+    // The last candidate can reject after the window closed; that is still not
+    // a miss, so it must not be cached as one.
+    if (tabGone()) {
+      return SOURCE_CLOSED;
     }
   } catch {
     // A page that will not be read again keeps its letter tile.
@@ -482,7 +584,9 @@ function createPlacesBackend(PlacesUtils) {
       let pending = origin ? _sourceInflight.get(origin) : null;
       if (!pending) {
         pending = fetchIconSource(doc, url).then((source) => {
-          if (origin) rememberSource(origin, source);
+          // A closed tab is not a miss: caching it would hide the icon from a
+          // later visit to the same origin for the whole cache window.
+          if (origin && source !== SOURCE_CLOSED) rememberSource(origin, source);
           return source;
         });
         if (origin) {
@@ -493,7 +597,7 @@ function createPlacesBackend(PlacesUtils) {
         }
       }
       const source = await pending;
-      if (!source) {
+      if (!source || source === SOURCE_CLOSED) {
         return null;
       }
       persist(url, source);
