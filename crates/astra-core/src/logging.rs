@@ -58,10 +58,50 @@ pub enum LoggingError {
     AlreadyInitialised,
 }
 
+/// A lowercased copy of `text` that can be mapped back to source offsets.
+///
+/// Full Unicode lowercasing can change a character's byte length (`İ` becomes
+/// `i` plus a combining dot), so a folded byte never names a source byte by the
+/// same index. `source_end` gives the source offset just past the character
+/// that produced each folded byte, and `folded_at` gives the folded offset of
+/// each source character start.
+struct FoldedText {
+    bytes: Vec<u8>,
+    source_end: Vec<usize>,
+    folded_at: Vec<usize>,
+}
+
+fn fold_case(text: &str) -> FoldedText {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut source_end = Vec::with_capacity(text.len());
+    let mut folded_at = vec![0usize; text.len() + 1];
+    for (start, ch) in text.char_indices() {
+        folded_at[start] = bytes.len();
+        let end = start + ch.len_utf8();
+        let mut buf = [0u8; 4];
+        for lower in ch.to_lowercase() {
+            let encoded = lower.encode_utf8(&mut buf);
+            bytes.extend_from_slice(encoded.as_bytes());
+            for _ in 0..encoded.len() {
+                source_end.push(end);
+            }
+        }
+    }
+    folded_at[text.len()] = bytes.len();
+    FoldedText {
+        bytes,
+        source_end,
+        folded_at,
+    }
+}
+
 /// Returns `true` when `key` looks like it holds a secret (case-insensitive).
 ///
 /// Matches whole markers on ASCII-alphanumeric boundaries, so `tokenizer`
-/// is benign while `db_password` and `x-api-key` are secret.
+/// is benign while `db_password` and `x-api-key` are secret. Unlike
+/// [`mask_marker`], this returns only a decision and never maps a folded
+/// offset back to the source, so full Unicode lowercasing is safe here and
+/// keeps the keys the base already treated as secret.
 pub fn is_secret_key(key: &str) -> bool {
     let lower = key.to_lowercase();
     let bytes = lower.as_bytes();
@@ -97,57 +137,73 @@ pub fn redact_pair(key: &str, value: &str) -> String {
 
 /// Mask one `key = value` / `key: value` / `Bearer <token>` occurrence.
 ///
-/// Scans `text` for `marker` (already lowercased search), masks the value that
-/// follows an `=`/`:` separator, and returns the new string with the number of
-/// redactions applied.
+/// Scans a lowercased copy of `text` for `marker`, maps the match back to
+/// source offsets, masks the value that follows an `=`/`:` separator, and
+/// returns the new string with the number of redactions applied.
 fn mask_marker(text: &str, marker: &str) -> (String, usize) {
-    let lower = text.to_lowercase();
     let marker_bytes = marker.as_bytes();
     let bytes = text.as_bytes();
-    let lower_bytes = lower.as_bytes();
+    let folded = fold_case(text);
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
     let mut count = 0usize;
 
     while i < bytes.len() {
-        let hits = lower_bytes[i..].starts_with(marker_bytes)
+        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+        let f = folded.folded_at[i];
+        let hits = folded.bytes[f..].starts_with(marker_bytes)
             && (i == 0 || {
                 // Snakes (`db_password`) and kebabs (`x-api-key`) count as
                 // boundaries; only ASCII alphanumerics glue to a longer word.
-                !lower_bytes[i - 1].is_ascii_alphanumeric()
+                text[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric())
             });
         if !hits {
-            out.push(bytes[i]);
-            i += 1;
+            out.extend_from_slice(&bytes[i..i + ch_len]);
+            i += ch_len;
+            continue;
+        }
+        // The marker ends at the source end of its last folded byte.
+        let last = f + marker_bytes.len() - 1;
+        let se = folded.source_end[last];
+        // Reject if the marker is glued to a longer source word on the right
+        // (e.g. `tokenizer`, `tokens`).
+        if text[se..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            out.extend_from_slice(&bytes[i..i + ch_len]);
+            i += ch_len;
             continue;
         }
         // Peek past the marker: allow spaces/quotes, then require `=`/`:`.
-        let mut j = i + marker_bytes.len();
-        // Reject if the marker is glued to a longer word on the right
-        // (e.g. `tokenizer`, `tokens`): copy one byte and move on.
-        if j < bytes.len()
-            && (lower_bytes[j].is_ascii_alphanumeric()
-                || lower_bytes[j] == b'_'
-                || lower_bytes[j] == b'-')
-        {
-            out.push(bytes[i]);
-            i += 1;
-            continue;
-        }
-        let mut k = j;
+        let mut k = se;
         while k < bytes.len()
             && (bytes[k] == b' ' || bytes[k] == b'\t' || bytes[k] == b'"' || bytes[k] == b'\'')
         {
             k += 1;
         }
-        // `Bearer <token>` carries its value bare, without a separator.
-        let bare_bearer =
-            marker == "bearer" && k < bytes.len() && bytes[k] != b'=' && bytes[k] != b':';
+        // `Bearer <token>` carries its value bare, without a separator. A
+        // closing quote or structural delimiter after the scheme means there
+        // is no token, so the marker is left alone instead of swallowing the
+        // quote and corrupting the surrounding record.
+        let bare_bearer = marker == "bearer"
+            && k < bytes.len()
+            && bytes[k] != b'='
+            && bytes[k] != b':'
+            && !matches!(
+                bytes[k],
+                b',' | b'}' | b']' | b';' | b'"' | b'\'' | b'\n' | b'\r'
+            );
         if !bare_bearer && (k >= bytes.len() || (bytes[k] != b'=' && bytes[k] != b':')) {
-            out.push(bytes[i]);
-            i += 1;
+            out.extend_from_slice(&bytes[i..i + ch_len]);
+            i += ch_len;
             continue;
         }
+        let mut j;
         if bare_bearer {
             // Copy the marker itself, then mask the token that follows.
             out.extend_from_slice(&bytes[i..k]);
@@ -165,16 +221,32 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
         // belongs to the secret: skip it and mask what follows.
         // (`"Authorization": "Bearer abc"` masks the whole quoted string
         // anyway; this covers the unquoted `key: Bearer abc` shape.)
-        if lower.get(j..).is_some_and(|rest| {
-            rest.starts_with("bearer")
-                && rest[6..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
-        }) {
-            j += 6;
-            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                j += 1;
+        let scheme = folded
+            .folded_at
+            .get(j)
+            .copied()
+            .unwrap_or(folded.bytes.len());
+        if folded.bytes[scheme..].starts_with(b"bearer") {
+            let scheme_end = folded.source_end[scheme + 5];
+            if text[scheme_end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            {
+                let mut next = scheme_end;
+                while next < bytes.len() && (bytes[next] == b' ' || bytes[next] == b'\t') {
+                    next += 1;
+                }
+                // No credential follows the scheme word: mask the word itself
+                // and leave the closing quote or delimiter where it is.
+                let no_token = next >= bytes.len()
+                    || matches!(
+                        bytes[next],
+                        b'"' | b'\'' | b',' | b'}' | b']' | b';' | b'\n' | b'\r'
+                    );
+                if !no_token {
+                    j = next;
+                }
             }
         }
         let quoted = j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'');
@@ -186,7 +258,15 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
         out.extend_from_slice(REDACTED.as_bytes());
         count += 1;
         if quoted {
-            while j < bytes.len() && bytes[j] != quote {
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    // An escaped delimiter belongs to the value being masked.
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == quote {
+                    break;
+                }
                 j += 1;
             }
             out.push(quote);
@@ -203,12 +283,19 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
                 j += 1; // consume `]`
             }
         } else {
-            while j < bytes.len()
-                && !matches!(
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    // Keep an escaped delimiter inside the masked value so the
+                    // backslash is not removed while its quote survives.
+                    j += 2;
+                    continue;
+                }
+                if matches!(
                     bytes[j],
                     b' ' | b'\t' | b'\n' | b'\r' | b',' | b'}' | b']' | b';' | b'"' | b'\''
-                )
-            {
+                ) {
+                    break;
+                }
                 j += 1;
             }
         }
@@ -417,6 +504,10 @@ mod tests {
         assert!(is_secret_key("db_PASSWORD"));
         assert!(!is_secret_key("appearance.theme"));
         assert!(!is_secret_key("tokenizer"));
+        // A key whose full lowercase maps a non-ASCII character onto an ASCII
+        // marker still counts, as it did before the offset fix.
+        assert!(is_secret_key("api_\u{212A}ey"));
+        assert_eq!(redact_pair("api_\u{212A}ey", "hunter2"), REDACTED);
     }
 
     #[test]
