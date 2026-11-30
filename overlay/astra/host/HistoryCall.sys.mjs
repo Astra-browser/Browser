@@ -418,8 +418,9 @@ async function answer(profile, call) {
 /**
  * Forget every named address in calls no larger than `MAX_FORGET_URLS`, each
  * answered through the same validator and `forget` reply as the wire. A chunk
- * the validator or the store refuses is not ignored: `complete` stays false
- * and `code` names the refusal, while the remaining chunks still run.
+ * the validator or the store refuses is not ignored: `complete` stays false,
+ * `code` names the refusal, `failed` lists the addresses no call carried, and
+ * the remaining chunks still run.
  */
 export async function forgetAll({ profile = "", urls = [] } = {}) {
   const targets = Array.isArray(urls) ? urls : [];
@@ -428,18 +429,20 @@ export async function forgetAll({ profile = "", urls = [] } = {}) {
     // Outside Chrome there is no Places database: the index is the whole
     // store. Inside Chrome a missing store is a failed import, not a clear.
     return inChrome()
-      ? { removed: 0, requested: targets.length, complete: false, code: "unavailable" }
-      : { removed: 0, requested: targets.length, complete: true, code: null };
+      ? { removed: 0, requested: targets.length, complete: false, code: "unavailable", failed: targets.slice() }
+      : { removed: 0, requested: targets.length, complete: true, code: null, failed: [] };
   }
   let removed = 0;
   let complete = true;
   let code = null;
+  const failed = [];
   const carried = targets.filter(isText);
   if (carried.length !== targets.length) {
-    // A name this module cannot send is not silently dropped: it is counted
-    // as not removed, and the rest still goes out.
+    // A name this module cannot send is reported as not removed rather than
+    // dropped, and the rest still goes out.
     complete = false;
     code = "invalid";
+    failed.push(...targets.filter((url) => !isText(url)));
   }
   for (let start = 0; start < carried.length; start += MAX_FORGET_URLS) {
     const chunk = carried.slice(start, start + MAX_FORGET_URLS);
@@ -455,8 +458,9 @@ export async function forgetAll({ profile = "", urls = [] } = {}) {
     }
     complete = false;
     code ??= typeof reply?.error === "string" ? reply.error : "unavailable";
+    failed.push(...chunk);
   }
-  return { removed, requested: targets.length, complete, code };
+  return { removed, requested: targets.length, complete, code, failed };
 }
 
 export const HistoryCall = {

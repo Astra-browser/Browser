@@ -194,8 +194,19 @@ const reset = __setHistoryCallBackend(store);
   check("forgetAll asks inside the single-call bound", chunks.length === 3 && chunks.every((c) => c.length <= 1024));
   check("forgetAll covers every address once", chunks.flat().length === bulk.length && new Set(chunks.flat()).size === bulk.length);
   check("forgetAll counts what the store removed", result.removed === bulk.length && result.complete === true);
+  const beforeRefusal = chunks.length;
   const single = await call({ kind: "forget", urls: bulk });
-  check("one wire forget still refuses more than the bound", single.error === "invalid" && chunks.length === 3);
+  check(
+    "one wire forget still refuses more than the bound",
+    single.error === "invalid" && chunks.length === beforeRefusal,
+  );
+  chunks.length = 0;
+  const exact = await forgetAll({ profile: P, urls: bulk.slice(0, 1024) });
+  check("exactly the bound is one accepted call", chunks.length === 1 && exact.removed === 1024 && exact.complete === true);
+  chunks.length = 0;
+  const none = await forgetAll({ profile: P, urls: [] });
+  check("nothing to forget asks the store nothing", chunks.length === 0 && none.removed === 0 && none.complete === true);
+  chunks.length = 0;
   reset();
 
   let attempts = 0;
@@ -211,7 +222,10 @@ const reset = __setHistoryCallBackend(store);
   const refused = await forgetAll({ profile: P, urls: bulk });
   check(
     "a refused chunk leaves the bulk forget incomplete",
-    refused.complete === false && refused.code === "unavailable" && refused.removed === 1025,
+    refused.complete === false &&
+      refused.code === "unavailable" &&
+      refused.removed === 1025 &&
+      refused.failed.length === 1024,
   );
   check("a refused chunk does not stop the remaining calls", attempts === 3 && refused.requested === bulk.length);
   resetRefusing();

@@ -125,8 +125,13 @@ export interface SpaceHistoryStatus {
   scope: string;
 }
 
+/** Status answers either the count or a failure envelope; see the clear type. */
+export type SpaceHistoryStatusReply =
+  | SpaceHistoryStatus
+  | { error: { code: string; message: string } };
+
 export const spaceHistoryStatus = (spaceId = "") =>
-  invoke<SpaceHistoryStatus>("space_history_status", { spaceId });
+  invoke<SpaceHistoryStatusReply>("space_history_status", { spaceId });
 
 /**
  * The clear answers either a completed deletion or a failure envelope. The two

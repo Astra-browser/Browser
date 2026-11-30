@@ -13,7 +13,7 @@
   async function read(): Promise<void> {
     try {
       const reply = await spaceHistoryStatus(space());
-      entries = typeof reply?.entries === "number" ? reply.entries : 0;
+      entries = "error" in reply ? 0 : reply.entries;
     } catch {
       entries = 0;
     }

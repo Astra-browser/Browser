@@ -355,6 +355,29 @@ check(
   refusedClear.error?.code === "unavailable" && refusedClear.cleared === undefined,
 );
 check("the refused bulk clear still tried both bounded calls", forgetAttempts === 2);
+const strandedStatus = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check(
+  "a refused clear keeps the address Places still holds on the list",
+  strandedStatus.entries === 1,
+);
+const restoreRetryForget = HistoryCall.__setHistoryCallBackend({
+  async list() {
+    return [];
+  },
+  async forget(urls) {
+    forgetChunks.push(urls.length);
+    return urls.length;
+  },
+  async clear() {
+    return 0;
+  },
+});
+const retryClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check(
+  "a retry clears what the refused clear left",
+  retryClear.cleared === 1 && retryClear.removed === 1,
+);
+restoreRetryForget();
 restoreRefusedForget();
 forgetChunks = [];
 const restoreLongUrlForget = HistoryCall.__setHistoryCallBackend({
