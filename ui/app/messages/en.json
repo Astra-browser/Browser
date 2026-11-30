@@ -4032,7 +4032,7 @@
   "passkey_pin_label": "Passkey PIN",
   "passkey_pin_help": "6 to 63 characters. It unlocks your saved passkeys on this device.",
   "passkey_system_auth": "Use system authentication when available",
-  "passkey_system_auth_unavailable": "No fingerprint device found; the PIN is used.",
+  "passkey_system_auth_unavailable": "No OS key store is available, so the PIN is always required.",
   "passkey_create": "Create passkey vault",
   "passkey_unlock": "Unlock",
   "passkey_lock": "Lock",
