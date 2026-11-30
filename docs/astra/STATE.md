@@ -2939,3 +2939,18 @@ already assumes.
 | Task | State | Notes |
 |---|---|---|
 | SEC-F032 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: icon bodies are read through `readBoundedBytes`, which counts decoded bytes per chunk, refuses a body past the 1,000,000-byte per-icon limit (an icon ending exactly at it is still accepted, as on the base) and cancels the reader, and charges one `ICON_TOTAL_BUDGET` of 2,000,000 bytes shared by every candidate for the page, including bytes delivered before a stream throws; declared hrefs are deduped and at most 8 distinct candidates are attempted; the 10 s deadline now covers the conventional icon and every declared candidate, a window that closes ends the job, and a body without a readable stream is refused instead of falling back to `blob()`. New checks in `favicons_model` cover 1000 distinct declared icons (attempt count, cumulative budget, reader cancelled), 1000 repeated hrefs (one fetch), one 5 MB icon (refused under the per-icon limit), exact-cap and cap-plus-one bodies, a throwing stream (charged, then budget exhausted), a closed window (no candidate), a small icon still decoding to a typed data URL, and an unstreamable body (never buffered as a blob). Base: `favicons_model` 57 passed / 13 failed, repro 1002 fetches and 1,101,100,000 bytes buffered; head: 70 passed / 0 failed, 3 fetches and 2,097,152 bytes. `node tests/contract/run-all.mjs`: 75 passed, 1 skipped, 1 failed, the `upstream_pin` failure being identical on the untouched base (this checkout's untracked `engine/` is 153.6.0 against the 160.0.1 pin); no other failure outside `BASELINE_FAILURES.md`. D-76 records the rule. |
+
+## Security F-007 - log redaction keeps one byte coordinate system (2026-11-30, `security/f-007-log-redaction`)
+
+Finding F-007 (https://gitlab.com/kyoiske/astra/-/issues/39, medium, CWE-532 in
+`crates/astra-core/src/logging.rs`). Phase 1 recorded STILL-PRESENT on
+`2c7637c7`: `mask_marker` searched a full `to_lowercase` copy while indexing the
+original bytes, so a U+0130 (`İ`, two bytes, lowercases to `i` + U+0307, three
+bytes) before `password=` shifted the marker one byte off its value; the
+separator check read `P` instead of `=`, and `password=PW7-secret` reached the
+real daily log file unredacted. The length-preserving `🌟` control was masked.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F007 | done (PR open) | `security/f-007-log-redaction` | `crates/astra-core/src/logging.rs`: `mask_marker` now lowercases into a `FoldedText` that maps every folded byte back to its source character range, so the marker search keeps full Unicode folding while boundaries, the `Bearer` peek and value extraction use source offsets; a marker after a length-changing character and a homoglyph marker (`api_Key`, `toKen`) both mask. `is_secret_key` keeps full Unicode lowercasing because it returns only a decision. Base: `redact_text("İ password=PW7-secret")` returned the input unchanged, the real daily file held the value, and `DiagnosticsBundle::to_redacted_json` leaked the same line; head: `İ password=[REDACTED]` in all three. New checks `crates/astra-core/tests/f007_log_redaction.rs` (6 tests: five fail on `2c7637c7`, the homoglyph check fails on the ASCII-only intermediate `c8d5f023` and passes on base and head). `cargo test -p astra-core` 135 passed; clippy clean apart from three pre-existing doc-list warnings in `src/bin/astra_core.rs`; `cargo fmt --check` only pre-existing `astra_core.rs`/`core_binary.rs` diffs. Evidence: `.scratch/security-verify/f007-repro.txt`; proof `docs/astra/security/F-007-live-proof.json`; rationale `DECISIONS.md` D-79. |
+
