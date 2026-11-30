@@ -1,0 +1,23 @@
+{
+  "finding": "F-034",
+  "issue": "https://gitlab.com/kyoiske/astra/-/issues/66",
+  "surface": "overlay/astra/host/SpaceHistory.sys.mjs",
+  "command": "node tests/contract/native_surfaces.mjs",
+  "method": "Drive the real module through a fake profile pref store: seed astra.history.spaces.v1 with one visit, clear the space, then discard the module cache with __resetSpaceHistoryForTests and read status again, which re-reads the persisted pref store exactly as a restart does. The third check writes the pre-clear row back into the store, as a second window that cached it would on its next flush, and requires the watermark to reject it. No packaged Windows build exists in this worktree, so this is the persistence path rather than a live browser probe.",
+  "base": {
+    "commit": "a259dad3",
+    "exit": 1,
+    "checks": "145/148",
+    "failed": [
+      "the persisted index no longer holds the cleared url",
+      "a cleared visit does not survive a restart",
+      "a stale merge does not resurrect a cleared visit"
+    ]
+  },
+  "head": {
+    "branch": "security/f-034-spacehistory-clear",
+    "exit": 0,
+    "checks": "148/148",
+    "failed": []
+  }
+}
