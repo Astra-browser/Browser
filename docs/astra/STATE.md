@@ -994,7 +994,7 @@ fixes `fix/webrtc-dismiss-probe`, `fix/webext-action-probe`,
 | Second normal window | Metadata refuses a non-owner's dispose/release and does not reload the snapshot over the owner's. | `metadata_restore` secondary-window checks |
 | Downloads | pause = cancel, resume = start (with one retry for the canceled attempt), keep = unblock, discard = confirmBlock/remove. | `downloads_model` 126/126; live `downloads-lifecycle-probe.py` 15/15 (pause, paused, resume, full-size file, cancel, discard) |
 | Tabs | a moved row now reorders `gBrowser`; a restored tab seeds the model from SessionStore history; native close restores the closing tab without polluting MRU. | `window_scope` 17/17; live `tab-order-probe.py` 6/6; `sessionstore_probe.py` PASS with `canGoBack` |
-| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit. | `favicons_model` 49/49; edge matrix doc-request counts |
+| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit; one cumulative byte budget and one candidate limit per page bound declared icons. | `favicons_model` 70/70; edge matrix doc-request counts |
 | Edge matrix | reads the native stage, waits for the bar inset, counts document requests, treats Work as off (D-48), closes a second window rather than the last. | live 21/21 |
 
 **Limits still open:** multi-window spaces/pins are merged into one store
@@ -2911,6 +2911,20 @@ in `tools/golden-capture/capture.ts`). Phase 1 recorded STILL-PRESENT on
 |---|---|---|
 | SEC-F003 | done (PR open) | `tools/golden-capture/serve.ts` now owns the server: `resolveAssetPath` decodes the pathname, resolves it beneath the canonical dist root, and refuses anything whose lexical or real (symlink-resolved) path escapes; malformed escapes, NUL bytes and non-files are refused too. `capture.ts` calls `serve(DIST, PORT)` and does no path work. Live base repro: `GET /%2e%2e%2fcapture.ts` returned 200 with 6,457 bytes of the server's own source; head: 404 (and the scan's `/%2e%2e/` form stays 404). New contract suite `golden_capture_containment` 19/19. Rationale: `DECISIONS.md` D-75; proof: `docs/astra/security/F-003-live-proof.json`. |
 
+
+## Security F-032 - favicon candidates are deduped and budgeted (2026-11-30, `security/f-032-favicons-budget`)
+
+Finding F-032 (https://gitlab.com/kyoiske/astra/-/issues/64, high, CWE-400). Phase 1 recorded
+STILL-PRESENT on `36863020`: a 39 KB page declaring 1000 icons made the
+fallback download all 1000 fully (1.1 GB wire, +1.03 GB working set).
+`fetchIconSource` called `response.blob()` before the per-icon size check, so
+every oversized icon was buffered whole, and nothing deduped or capped the
+candidates. Reachability needs the page to miss Places, which the fallback
+already assumes.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F032 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: icon bodies are read through `readBoundedBytes`, which counts decoded bytes per chunk, refuses a body past the 1,000,000-byte per-icon limit (an icon ending exactly at it is still accepted, as on the base) and cancels the reader, and charges one `ICON_TOTAL_BUDGET` of 2,000,000 bytes shared by every candidate for the page, including bytes delivered before a stream throws; declared hrefs are deduped and at most 8 distinct candidates are attempted; the 10 s deadline now covers the conventional icon and every declared candidate, a closed tab ends the job, and a body without a readable stream is refused instead of falling back to `blob()`. New checks in `favicons_model` cover 1000 distinct declared icons (attempt count, cumulative budget, reader cancelled), 1000 repeated hrefs (one fetch), one 5 MB icon (refused under the per-icon limit), exact-cap and cap-plus-one bodies, a throwing stream (charged, then budget exhausted), a closed tab (no candidate), a small icon still decoding to a typed data URL, and an unstreamable body (never buffered as a blob). Base: `favicons_model` 57 passed / 13 failed, repro 1002 fetches and 1,101,100,000 bytes buffered; head: 70 passed / 0 failed, 3 fetches and 2,097,152 bytes. `node tests/contract/run-all.mjs`: 75 passed, 1 skipped, 1 failed, the `upstream_pin` failure being identical on the untouched base (this checkout's untracked `engine/` is 153.6.0 against the 160.0.1 pin); no other failure outside `BASELINE_FAILURES.md`. D-76 records the rule. |
 ## Security F-004 - portable audit history is anchored (2026-11-30, `security/f-004-audit-integrity`)
 
 Finding F-004 (https://gitlab.com/kyoiske/astra/-/issues/36, CWE-345 in
