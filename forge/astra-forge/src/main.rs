@@ -2420,6 +2420,18 @@ mod tests {
         names
     }
 
+    fn written_path<'a>(args: &'a [&'a str]) -> &'a str {
+        args[args.iter().position(|a| *a == "-o").expect("curl -o") + 1]
+    }
+
+    fn assert_not_extracted(root: &Path, calls: &[String]) {
+        assert!(
+            !calls.iter().any(|c| c.starts_with("tar ")),
+            "no extraction: {calls:?}"
+        );
+        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+    }
+
     #[test]
     fn fetch_refuses_to_extract_without_a_signature() {
         let root = fetch_root("missing-sig", "https://dist.example/firefox-src.tar.xz.asc");
@@ -2433,7 +2445,7 @@ mod tests {
                     Err("curl: (22) The requested URL returned error: 404".into())
                 }
                 "curl" => {
-                    let out = args[args.iter().position(|a| *a == "-o").unwrap() + 1];
+                    let out = written_path(args);
                     fs::write(out, b"archive bytes").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
@@ -2447,11 +2459,7 @@ mod tests {
             calls.iter().any(|c| c.contains("firefox-src.tar.xz.asc")),
             "the configured signature URL is fetched: {calls:?}"
         );
-        assert!(
-            !calls.iter().any(|c| c.starts_with("tar ")),
-            "no extraction: {calls:?}"
-        );
-        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+        assert_not_extracted(&root, calls.as_slice());
         assert!(!root.join("engine/.forge-fetch-ok").exists());
         assert_eq!(
             dist_entries(&root),
@@ -2471,7 +2479,7 @@ mod tests {
                 .push(format!("{prog} {}", args.join(" ")));
             match prog {
                 "curl" => {
-                    let out = args[args.iter().position(|a| *a == "-o").unwrap() + 1];
+                    let out = written_path(args);
                     fs::write(out, b"payload").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
@@ -2483,11 +2491,7 @@ mod tests {
         let calls = calls.borrow();
         assert!(err.contains("refusing to use"), "{err}");
         assert!(err.contains("BAD signature"), "{err}");
-        assert!(
-            !calls.iter().any(|c| c.starts_with("tar ")),
-            "no extraction: {calls:?}"
-        );
-        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+        assert_not_extracted(&root, calls.as_slice());
         assert_eq!(
             dist_entries(&root),
             Vec::<String>::new(),
@@ -2515,11 +2519,7 @@ mod tests {
         let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
         let calls = calls.borrow();
         assert!(err.contains("cannot download signature"), "{err}");
-        assert!(
-            !calls.iter().any(|c| c.starts_with("tar ")),
-            "no extraction: {calls:?}"
-        );
-        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+        assert_not_extracted(&root, calls.as_slice());
         assert_eq!(
             dist_entries(&root),
             vec!["firefox-src.tar.xz".to_string()],
@@ -2540,7 +2540,7 @@ mod tests {
             steps.borrow_mut().push(prog.to_string());
             match prog {
                 "curl" => {
-                    let out = args[args.iter().position(|a| *a == "-o").unwrap() + 1];
+                    let out = written_path(args);
                     fs::write(out, b"payload").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
