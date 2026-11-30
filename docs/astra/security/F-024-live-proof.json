@@ -2,7 +2,7 @@
   "finding": "F-024",
   "issue": "https://gitlab.com/kyoiske/astra/-/issues/56",
   "queue_base": "4636e5b6",
-  "head_commit": "9500040e",
+  "head_commit": "062de502",
   "method": "A scratch root fetches a local source archive whose detached signature is made by an unrelated scratch GPG key (44FFE4861C34322FA45AE0953599B07EC6C1DFC5) in an isolated GNUPGHOME. The base binary is built from git archive 4636e5b6 so the branch is never checked out. Each run calls astra-forge fetch, then executes engine/mach, exactly as setup.sh does. The head is run twice: once with upstream.toml pinning Mozilla's fingerprint, once pinning the unrelated key, to prove the refusal is identity binding rather than blanket rejection.",
   "base": {
     "signer": "44FFE4861C34322FA45AE0953599B07EC6C1DFC5",
@@ -47,10 +47,12 @@
     "nothing downloaded",
     "previously refused: missing signature, bad signature, cached bad signature, changed signature_url without a replacement",
     "signing_key_fingerprint that is not a full 40-character hex value",
-    "engine/.forge-fetch-ok marker written before the signer pin existed (re-extracted from the verified archive)"
+    "engine/.forge-fetch-ok marker written before the signer pin existed (re-extracted from the verified archive)",
+    "files absent from the approved archive surviving a pre-pin extraction (engine/ is reset before extraction)",
+    "a rewritten .forge-fetch-ok reported as uncovered export drift (export ignores it and new baselines exclude it)"
   ],
   "checks": {
     "command": "cargo test --manifest-path forge/astra-forge/Cargo.toml",
-    "result": "22 passed, 0 failed"
+    "result": "24 passed, 0 failed"
   }
 }
