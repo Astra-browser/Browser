@@ -2911,3 +2911,16 @@ in `tools/golden-capture/capture.ts`). Phase 1 recorded STILL-PRESENT on
 |---|---|---|
 | SEC-F003 | done (PR open) | `tools/golden-capture/serve.ts` now owns the server: `resolveAssetPath` decodes the pathname, resolves it beneath the canonical dist root, and refuses anything whose lexical or real (symlink-resolved) path escapes; malformed escapes, NUL bytes and non-files are refused too. `capture.ts` calls `serve(DIST, PORT)` and does no path work. Live base repro: `GET /%2e%2e%2fcapture.ts` returned 200 with 6,457 bytes of the server's own source; head: 404 (and the scan's `/%2e%2e/` form stays 404). New contract suite `golden_capture_containment` 19/19. Rationale: `DECISIONS.md` D-75; proof: `docs/astra/security/F-003-live-proof.json`. |
 
+## Security F-004 - portable audit history is anchored (2026-11-30, `security/f-004-audit-integrity`)
+
+Finding F-004 (https://gitlab.com/kyoiske/astra/-/issues/36, CWE-345 in
+`crates/astra-agents/src/audit.rs`). Phase 1 recorded STILL-PRESENT on
+`52a26ed5`: `verify_records` accepted any internally consistent chain, so
+`read_jsonl` returned `Ok` for a 4-record log truncated to 2, a wholesale
+forged 1-record log and an empty file. Internal consistency was treated as
+evidence of a complete history, with no commitment held outside the artifact.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F004 | done (PR open) | `security/f-004-audit-integrity` | `crates/astra-agents/src/audit.rs`: `AuditCheckpoint { count, terminal_hash }` plus `AuditLog::checkpoint()` / `verify_against()`, and `read_jsonl(path, &expected)` now requires the loaded history's count and terminal hash to equal the checkpoint (`AuditError::CheckpointMismatch`) after the chain check. There is no unanchored loader and no consistency-only reader. Repro on `cf944fac`: the three checks below fail with `a 4-record log truncated to 2 was accepted as the complete history`, `a wholesale forged 1-record log was accepted as the complete history` and `an empty file was accepted as the complete history` (`.scratch/f004/base-repro.log`); on this branch `crates/astra-agents/tests/f004_history_integrity.rs` is 8/8, including a same-length forgery rebuilt from genesis, an empty history that only verifies against an empty checkpoint, and an interior edit that still reports `ChainBroken`. `cargo test -p astra-agents` 120 + 8 + 8 + 27 passed; `cargo fmt` and `cargo clippy -p astra-agents --all-targets` clean. Rationale: `DECISIONS.md` D-77. |
+

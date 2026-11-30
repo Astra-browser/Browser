@@ -61,8 +61,16 @@ table owns durable rows, this module owns the portable chain format.
   sha256(version || seq || prev_hash || event_json)`.
 - `verify()` recomputes the whole chain: any edit, deletion, or reorder
   fails loudly (`ChainBroken`). `write_jsonl` / `read_jsonl` persist one
-  JSON object per line; loading verifies before returning, never
-  best-effort.
+  JSON object per line.
+- A chain alone cannot prove completeness: a truncated prefix or a
+  wholesale replacement is internally consistent. `AuditCheckpoint`
+  (`count` + `terminal_hash`) is the commitment to a complete history, and
+  it must be held outside the artifact (a durable row, a signed report,
+  another store). `read_jsonl` requires one and returns
+  `CheckpointMismatch` when the loaded history's count or terminal hash
+  differs; there is no loader without a checkpoint and no consistency-only
+  loader a caller could mistake for verification. `verify_against` applies
+  the same rule to an in-memory log.
 
 ## 4. Prompt-injection screen
 
