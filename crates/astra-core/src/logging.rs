@@ -62,9 +62,9 @@ pub enum LoggingError {
 ///
 /// The secret markers are ASCII, so folding only ASCII keeps one byte per
 /// byte. A full `str::to_lowercase` can change a character's byte length
-/// (`İ` becomes `i` plus a combining dot), which would shift every later
+/// (`Ä°` becomes `i` plus a combining dot), which would shift every later
 /// marker offset against the original bytes.
-fn ascii_lowercase(input: &str) -> Vec<u8> {
+fn ascii_fold_bytes(input: &str) -> Vec<u8> {
     input.bytes().map(|b| b.to_ascii_lowercase()).collect()
 }
 
@@ -74,7 +74,7 @@ fn ascii_lowercase(input: &str) -> Vec<u8> {
 /// Matches whole markers on ASCII-alphanumeric boundaries, so `tokenizer`
 /// is benign while `db_password` and `x-api-key` are secret.
 pub fn is_secret_key(key: &str) -> bool {
-    let lower = ascii_lowercase(key);
+    let lower = ascii_fold_bytes(key);
     SECRET_MARKERS.iter().any(|m| {
         let mb = m.as_bytes();
         lower.windows(mb.len()).enumerate().any(|(s, window)| {
@@ -102,7 +102,7 @@ pub fn redact_pair(key: &str, value: &str) -> String {
 fn mask_marker(text: &str, marker: &str) -> (String, usize) {
     let marker_bytes = marker.as_bytes();
     let bytes = text.as_bytes();
-    let lower_bytes = ascii_lowercase(text);
+    let lower_bytes = ascii_fold_bytes(text);
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
     let mut count = 0usize;
