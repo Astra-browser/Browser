@@ -296,10 +296,9 @@ async function readBoundedText(body, limit) {
 
 /**
  * Consume at most `limits.byteLimit` decoded bytes of an icon body and at most
- * `limits.budget.remaining` overall, then cancel. Returns the collected bytes,
- * or null when the body cannot be streamed, is empty, or exceeds either limit:
- * a response is rejected while it streams, so an oversized icon is never
- * buffered whole.
+ * `limits.budget.remaining` overall, then cancel. Returns null when the body
+ * cannot be streamed, is empty, or exceeds either limit: a response is rejected
+ * while it streams, so an oversized icon is never buffered whole.
  */
 async function readBoundedBytes(body, limits) {
   if (!body || typeof body.getReader !== "function") {
@@ -335,8 +334,7 @@ async function readBoundedBytes(body, limits) {
       parts.push(value);
       used += value.length;
       if (used >= limits.byteLimit || used >= limits.budget.remaining) {
-        // At the cap the body may continue past it: refuse rather than accept
-        // a truncated icon.
+        // At the cap the body may continue: refuse rather than truncate.
         overflow = true;
         break;
       }
@@ -394,13 +392,11 @@ async function fetchIconSource(doc, pageUrl) {
     typeof win.clearTimeout === "function"
       ? win.clearTimeout.bind(win)
       : clearTimeout;
-  // One deadline covers the page and every icon candidate it declares, so a
-  // slow server cannot extend the job by one response per icon.
+  // One deadline covers the page and every icon candidate it declares.
   const deadline = controller
     ? schedule(() => controller.abort(), PAGE_FETCH_DEADLINE_MS)
     : null;
-  // One cumulative budget covers every candidate read for this page. A budget
-  // per read would still let 1000 declared icons download 1000 icons.
+  // One cumulative budget covers every candidate read for this page.
   const budget = { remaining: ICON_TOTAL_BUDGET };
   const grab = async (src) => {
     if (budget.remaining <= 0) {
@@ -422,8 +418,7 @@ async function fetchIconSource(doc, pageUrl) {
         byteLimit: ICON_BYTE_LIMIT,
         budget,
       });
-      // A body that cannot be streamed cannot be bounded, so it is refused,
-      // exactly as the page read is.
+      // A body that cannot be streamed cannot be bounded, so it is refused.
       if (!bytes) {
         return null;
       }
@@ -454,8 +449,7 @@ async function fetchIconSource(doc, pageUrl) {
       return null;
     }
     const parsed = new win.DOMParser().parseFromString(text, "text/html");
-    // A page that repeats one href cannot multiply the read, and a page that
-    // declares a thousand distinct icons cannot multiply it either.
+    // Repeated or numerous hrefs cannot multiply the read.
     const declared = new Set();
     for (const link of parsed.querySelectorAll("link[rel]")) {
       const rel = (link.getAttribute("rel") || "").toLowerCase();
