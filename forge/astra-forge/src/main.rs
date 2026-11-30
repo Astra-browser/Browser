@@ -162,7 +162,112 @@ fn run(prog: &str, args: &[&str], dir: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+type CommandRunner<'a> = &'a dyn Fn(&str, &[&str], &Path) -> Result<String, String>;
+
+fn partial_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.part"))
+}
+
+fn download_missing(
+    root: &Path,
+    dest: &Path,
+    url: &str,
+    label: &str,
+    run_cmd: CommandRunner<'_>,
+) -> Result<Option<PathBuf>, String> {
+    if fs::metadata(dest).map(|m| m.len() > 0).unwrap_or(false) {
+        println!("fetch: reusing {label} {}", dest.display());
+        return Ok(None);
+    }
+    if dest.exists() {
+        let _ = fs::remove_file(dest);
+    }
+    let partial = partial_path(dest);
+    let _ = fs::remove_file(&partial);
+    println!("fetch: downloading {label} {url}");
+    if let Err(e) = run_cmd(
+        "curl",
+        &["-sSL", "--fail", "-o", &partial.to_string_lossy(), url],
+        root,
+    ) {
+        let _ = fs::remove_file(&partial);
+        return Err(format!("fetch: cannot download {label} {url}: {e}"));
+    }
+    if !fs::metadata(&partial).map(|m| m.len() > 0).unwrap_or(false) {
+        let _ = fs::remove_file(&partial);
+        return Err(format!(
+            "fetch: {label} download from {url} produced no data"
+        ));
+    }
+    Ok(Some(partial))
+}
+
+fn fetch_verified_archive(
+    root: &Path,
+    tarball: &Path,
+    url: &str,
+    signature_url: &str,
+    run_cmd: CommandRunner<'_>,
+) -> Result<(), String> {
+    let asc_name = tarball
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let asc_final = tarball.with_file_name(format!("{asc_name}.asc"));
+    let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
+    let new_asc = match download_missing(root, &asc_final, signature_url, "signature", run_cmd) {
+        Ok(downloaded) => downloaded,
+        Err(e) => {
+            if let Some(p) = &new_archive {
+                let _ = fs::remove_file(p);
+            }
+            return Err(e);
+        }
+    };
+    let archive = new_archive.as_deref().unwrap_or(tarball);
+    let asc = new_asc.as_deref().unwrap_or(&asc_final);
+    println!("fetch: verifying signature");
+    if let Err(e) = run_cmd(
+        "gpg",
+        &[
+            "--verify",
+            &asc.to_string_lossy(),
+            &archive.to_string_lossy(),
+        ],
+        root,
+    ) {
+        if let Some(p) = &new_archive {
+            let _ = fs::remove_file(p);
+        }
+        if let Some(p) = &new_asc {
+            let _ = fs::remove_file(p);
+        }
+        return Err(format!(
+            "fetch: refusing to use {url} without a valid detached signature from \
+             {signature_url}: {e}\n  hint: import Mozilla's release key, then retry:\n  \
+             gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys \
+             14F26682D0916CDD81E37B6D61B7B526D98F0353"
+        ));
+    }
+    println!("fetch: signature OK");
+    if let Some(p) = &new_asc {
+        fs::rename(p, &asc_final).map_err(|e| e.to_string())?;
+    }
+    if let Some(p) = &new_archive {
+        fs::rename(p, tarball).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn cmd_fetch(root: &Path) -> Result<(), String> {
+    cmd_fetch_with(root, &|prog, args, dir| run(prog, args, dir))
+}
+
+fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String> {
     let up = read_upstream(root);
     let version = up.get("version").cloned().unwrap_or_default();
     if version.is_empty() || version == "UNVERIFIED" {
@@ -172,66 +277,23 @@ fn cmd_fetch(root: &Path) -> Result<(), String> {
     if url.is_empty() || url == "UNVERIFIED" {
         return Err("upstream.toml: set a verified source url first (P1-T01)".into());
     }
+    let signature_url = up.get("signature_url").cloned().unwrap_or_default();
+    if signature_url.is_empty() || signature_url == "UNVERIFIED" {
+        return Err("upstream.toml: set a verified signature_url first (P1-T01)".into());
+    }
     let engine = root.join("engine");
     let dist = root.join("out").join("dist");
     fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
     let tarball = dist.join(url.rsplit('/').next().ok_or("bad source url")?);
-    if !tarball.exists() {
-        println!("fetch: downloading {url}");
-        run(
-            "curl",
-            &["-sSL", "--fail", "-o", &tarball.to_string_lossy(), &url],
-            root,
-        )?;
-    } else {
-        println!("fetch: reusing {}", tarball.display());
-    }
-    // Signature check: <tarball>.asc via gpg when present next to the tarball.
-    let asc_url = format!("{url}.asc");
-    let asc = dist.join(format!(
-        "{}.asc",
-        tarball.file_name().unwrap().to_string_lossy()
-    ));
-    if !asc.exists() {
-        match run(
-            "curl",
-            &["-sSL", "--fail", "-o", &asc.to_string_lossy(), &asc_url],
-            root,
-        ) {
-            Ok(_) => println!("fetch: downloaded signature"),
-            Err(e) => println!(
-                "fetch: WARNING no signature ({e}); refusing to continue without one in release builds"
-            ),
-        }
-    }
-    if asc.exists() {
-        println!("fetch: verifying signature");
-        run(
-            "gpg",
-            &[
-                "--verify",
-                &asc.to_string_lossy(),
-                &tarball.to_string_lossy(),
-            ],
-            root,
-        )
-        .map_err(|e| {
-            format!(
-                "{e}\n  hint: import Mozilla's release key, then retry:\n  \
-                 gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys \
-                 14F26682D0916CDD81E37B6D61B7B526D98F0353"
-            )
-        })?;
-        println!("fetch: signature OK");
-    }
+    fetch_verified_archive(root, &tarball, &url, &signature_url, run_cmd)?;
     // Extract (idempotent marker).
     let marker = engine.join(".forge-fetch-ok");
     let want = format!("{version}\n{url}\n");
     let have = fs::read_to_string(&marker).unwrap_or_default();
     if have != want || !engine.join("mach").exists() {
         println!("fetch: extracting to engine/");
-        run(
+        run_cmd(
             "tar",
             &[
                 "--strip-components=1",
@@ -245,9 +307,9 @@ fn cmd_fetch(root: &Path) -> Result<(), String> {
         fs::write(&marker, want).map_err(|e| e.to_string())?;
         // Baseline commit so applied patches are real diffs.
         if !engine.join(".git").exists() {
-            run("git", &["init", "-q"], &engine)?;
-            run("git", &["add", "-A"], &engine)?;
-            run(
+            run_cmd("git", &["init", "-q"], &engine)?;
+            run_cmd("git", &["add", "-A"], &engine)?;
+            run_cmd(
                 "git",
                 &[
                     "-c",
@@ -2325,5 +2387,187 @@ mod tests {
         fs::write(&patch, "Patch-Id: T\n---\ndiff --git a/x b/x\n").unwrap();
         assert_eq!(patch_os(&patch), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn fetch_root(tag: &str, signature_url: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!(
+            "astra-forge-fetch-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("upstream.toml"),
+            format!(
+                "version = \"160.0.1\"\n\
+                 url = \"https://dist.example/firefox-src.tar.xz\"\n\
+                 signature_url = \"{signature_url}\"\n"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn dist_entries(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root.join("out/dist"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn fetch_refuses_to_extract_without_a_signature() {
+        let root = fetch_root("missing-sig", "https://dist.example/firefox-src.tar.xz.asc");
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" if args.last().copied().unwrap_or("").ends_with(".asc") => {
+                    Err("curl: (22) The requested URL returned error: 404".into())
+                }
+                "curl" => {
+                    let out = args[args.iter().position(|a| *a == "-o").unwrap() + 1];
+                    fs::write(out, b"archive bytes").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("cannot download signature"), "{err}");
+        assert!(
+            calls.iter().any(|c| c.contains("firefox-src.tar.xz.asc")),
+            "the configured signature URL is fetched: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|c| c.starts_with("tar ")),
+            "no extraction: {calls:?}"
+        );
+        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+        assert!(!root.join("engine/.forge-fetch-ok").exists());
+        assert_eq!(
+            dist_entries(&root),
+            Vec::<String>::new(),
+            "cache stays clean"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_to_extract_when_the_signature_does_not_verify() {
+        let root = fetch_root("bad-sig", "https://dist.example/firefox-src.tar.xz.asc");
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => {
+                    let out = args[args.iter().position(|a| *a == "-o").unwrap() + 1];
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Err("gpg: BAD signature from \"Mozilla\"".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("refusing to use"), "{err}");
+        assert!(err.contains("BAD signature"), "{err}");
+        assert!(
+            !calls.iter().any(|c| c.starts_with("tar ")),
+            "no extraction: {calls:?}"
+        );
+        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+        assert_eq!(
+            dist_entries(&root),
+            Vec::<String>::new(),
+            "nothing promoted"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_reverifies_a_cached_archive_and_refuses_without_a_signature() {
+        let root = fetch_root("cached-sig", "https://dist.example/firefox-src.tar.xz.asc");
+        let dist = root.join("out/dist");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(dist.join("firefox-src.tar.xz"), b"cached archive").unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => Err("curl: (6) Could not resolve host".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("cannot download signature"), "{err}");
+        assert!(
+            !calls.iter().any(|c| c.starts_with("tar ")),
+            "no extraction: {calls:?}"
+        );
+        assert!(!root.join("engine/mach").exists(), "no extracted binary");
+        assert_eq!(
+            dist_entries(&root),
+            vec!["firefox-src.tar.xz".to_string()],
+            "the cached archive survives and stays unaccepted"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_extracts_only_after_the_signature_verifies() {
+        let root = fetch_root(
+            "good-sig",
+            "https://dist.example/signed/firefox-src.tar.xz.asc",
+        );
+        let engine = root.join("engine");
+        let steps = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            steps.borrow_mut().push(prog.to_string());
+            match prog {
+                "curl" => {
+                    let out = args[args.iter().position(|a| *a == "-o").unwrap() + 1];
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(String::new()),
+                "tar" => {
+                    fs::write(engine.join("mach"), b"#!/bin/sh\n").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "git" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        let steps = steps.borrow();
+        let verify_at = steps.iter().position(|s| s == "gpg").expect("verified");
+        let extract_at = steps.iter().position(|s| s == "tar").expect("extracted");
+        assert!(verify_at < extract_at, "verify before extract: {steps:?}");
+        assert!(
+            root.join("out/dist/firefox-src.tar.xz").exists(),
+            "verified archive cached"
+        );
+        assert!(
+            root.join("out/dist/firefox-src.tar.xz.asc").exists(),
+            "signature cached"
+        );
+        assert!(root.join("engine/mach").exists());
+        assert!(root.join("engine/.forge-fetch-ok").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 }
