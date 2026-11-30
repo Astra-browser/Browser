@@ -19,5 +19,5 @@
     "homoglyph": "İİapi_Key=[REDACTED] and İİtoKen=[REDACTED]",
     "escaped": false
   },
-  "check": "cargo test -p astra-core --test f007_log_redaction (5 tests: the public redactor, the daily log file, and the diagnostics export reject every length-changing prefix; all three fail on 2c7637c7 with `secret survived for \"İ \"` / `secret reached the log file for \"İ \"` / `secret reached the diagnostics export for \"İ \"`. The fifth keeps an escaped quote inside the masked value so the redacted JSON parses. The fourth pins the homoglyph markers the base masked, passes on 2c7637c7 and the head, and fails on the ASCII-only intermediate c8d5f023.)"
+  "check": "cargo test -p astra-core --test f007_log_redaction (6 tests: the public redactor, the daily log file, and the diagnostics export reject every length-changing prefix; all three fail on 2c7637c7 with `secret survived for \"İ \"` / `secret reached the log file for \"İ \"` / `secret reached the diagnostics export for \"İ \"`. The fifth keeps an escaped quote inside the masked value and the sixth leaves a token-less bare Bearer in place, so the redacted JSON parses. The fourth pins the homoglyph markers the base masked, passes on 2c7637c7 and the head, and fails on the ASCII-only intermediate c8d5f023.)"
 }
