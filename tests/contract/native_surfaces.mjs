@@ -169,6 +169,7 @@ globalThis.Services = {
   },
 };
 const HISTORY_INDEX_PREF = "astra.history.spaces.v1";
+const HISTORY_WATERMARK_PREF = "astra.history.spaces.watermarks.v1";
 const seededVisit = {
   url: "https://cleared.example/secret",
   space_id: "space-1",
@@ -218,6 +219,36 @@ check(
   "clear removes a cold index row from the persisted index",
   !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("cold.example"),
 );
+// A window that cached the row before another window cleared it must drop it
+// on its own flush, not merge it back.
+const staleRow = {
+  url: "https://stale.example/secret",
+  space_id: "space-1",
+  title: "stale",
+  visited_at: 5,
+};
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([staleRow]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const staleLoaded = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
+historyPrefs.set(HISTORY_INDEX_PREF, "[]");
+SpaceHistory.noteVisit({ url: "https://fresh.example/after", space_id: "space-1", visited_at: 6 });
+SpaceHistory.__flushSpaceHistory();
+check(
+  "flush drops a stale cached row below the watermark",
+  staleLoaded.entries === 1 &&
+    !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("stale.example"),
+);
+// A read in a stale window must not keep showing a row another window cleared.
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([staleRow]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const cachedRead = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
+historyPrefs.set(HISTORY_INDEX_PREF, "[]");
+const afterRemoteClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a read drops a cached row another window cleared", cachedRead.entries === 1 && afterRemoteClear.entries === 0);
 delete globalThis.Services;
 
 // --- per-space extensions --------------------------------------------------

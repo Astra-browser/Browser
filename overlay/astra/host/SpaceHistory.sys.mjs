@@ -178,6 +178,11 @@ function purgeCleared(marks) {
   return index;
 }
 
+/** The cached index with any row another window has since cleared removed. */
+function visibleIndex() {
+  return purgeCleared(watermarks({ refresh: true }));
+}
+
 function persistWatermarks() {
   try {
     services()?.prefs?.setStringPref(
@@ -351,7 +356,7 @@ export const SpaceHistory = {
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
     const size = Math.min(500, Math.max(1, Number(limit) || PAGE_LIMIT));
-    const index = load();
+    const index = visibleIndex();
     const showOther = show_other === true;
     const allowed = new Set([...index.values()].filter((row) => row.space_id === space).map((row) => row.url));
     let cursor = typeof before === "string" && before !== "" ? before : null;
@@ -434,7 +439,7 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    const rows = [...load().values()];
+    const rows = [...visibleIndex().values()];
     return ok(request_id, {
       space_id: space,
       entries: rows.filter((row) => row.space_id === space).length,
