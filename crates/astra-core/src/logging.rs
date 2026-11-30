@@ -68,20 +68,34 @@ fn ascii_fold_bytes(input: &str) -> Vec<u8> {
     input.bytes().map(|b| b.to_ascii_lowercase()).collect()
 }
 
-/// Returns `true` when `key` looks like it holds a secret (ASCII
-/// case-insensitive).
+/// Returns `true` when `key` looks like it holds a secret (case-insensitive).
 ///
 /// Matches whole markers on ASCII-alphanumeric boundaries, so `tokenizer`
-/// is benign while `db_password` and `x-api-key` are secret.
+/// is benign while `db_password` and `x-api-key` are secret. Unlike
+/// [`mask_marker`], this returns only a decision and never maps a folded
+/// offset back to the source, so full Unicode lowercasing is safe here and
+/// keeps the keys the base already treated as secret.
 pub fn is_secret_key(key: &str) -> bool {
-    let lower = ascii_fold_bytes(key);
+    let lower = key.to_lowercase();
+    let bytes = lower.as_bytes();
     SECRET_MARKERS.iter().any(|m| {
         let mb = m.as_bytes();
-        lower.windows(mb.len()).enumerate().any(|(s, window)| {
-            window == mb
-                && (s == 0 || !lower[s - 1].is_ascii_alphanumeric())
-                && (s + mb.len() == lower.len() || !lower[s + mb.len()].is_ascii_alphanumeric())
-        })
+        let mut start = 0usize;
+        while start + mb.len() <= bytes.len() {
+            let rel = lower[start..].find(m);
+            let s = match rel {
+                Some(r) => start + r,
+                None => return false,
+            };
+            let e = s + mb.len();
+            let left_ok = s == 0 || !bytes[s - 1].is_ascii_alphanumeric();
+            let right_ok = e == bytes.len() || !bytes[e].is_ascii_alphanumeric();
+            if left_ok && right_ok {
+                return true;
+            }
+            start = s + 1;
+        }
+        false
     })
 }
 
@@ -414,6 +428,10 @@ mod tests {
         assert!(is_secret_key("db_PASSWORD"));
         assert!(!is_secret_key("appearance.theme"));
         assert!(!is_secret_key("tokenizer"));
+        // A key whose full lowercase maps a non-ASCII character onto an ASCII
+        // marker still counts, as it did before the offset fix.
+        assert!(is_secret_key("api_\u{212A}ey"));
+        assert_eq!(redact_pair("api_\u{212A}ey", "hunter2"), REDACTED);
     }
 
     #[test]
