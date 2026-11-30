@@ -205,11 +205,7 @@ impl AuditLog {
     pub fn checkpoint(&self) -> AuditCheckpoint {
         AuditCheckpoint {
             count: self.records.len() as u64,
-            terminal_hash: self
-                .records
-                .last()
-                .map(|record| record.hash.clone())
-                .unwrap_or_else(|| GENESIS_PREV_HASH.to_owned()),
+            terminal_hash: terminal_hash(&self.records).to_owned(),
         }
     }
 
@@ -310,15 +306,19 @@ fn verify_records(records: &[AuditRecord]) -> Result<(), AuditError> {
     Ok(())
 }
 
+fn terminal_hash(records: &[AuditRecord]) -> &str {
+    records
+        .last()
+        .map(|record| record.hash.as_str())
+        .unwrap_or(GENESIS_PREV_HASH)
+}
+
 fn verify_commitment(
     records: &[AuditRecord],
     expected: &AuditCheckpoint,
 ) -> Result<(), AuditError> {
     let found_count = records.len() as u64;
-    let found_hash = records
-        .last()
-        .map(|record| record.hash.as_str())
-        .unwrap_or(GENESIS_PREV_HASH);
+    let found_hash = terminal_hash(records);
     if found_count == expected.count && found_hash == expected.terminal_hash {
         Ok(())
     } else {
