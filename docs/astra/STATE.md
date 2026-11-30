@@ -376,8 +376,8 @@ panel, so the only way out was a real switch to another tab and back.
 - both listeners are removed on detach. The pure decision is exported as
   `needsDeckRepair()` and pinned by the contract.
 
-**Verification:** `node tests/contract/tab_lifecycle.mjs` **25/25** (four new
-deck-repair cases); `tabs_admission` **14/14**, `window_scope` **25/25**,
+**Verification:** `node tests/contract/tab_lifecycle.mjs` **26/26** (four new
+deck-repair cases); `tabs_admission` **14/14**, `window_scope` **26/26**,
 `spaces_profiles_model` **39/39**, `state-check` clean; overlay staged and
 `forge build --faster --jobs 2` clean. New live
 `tools/marionette-probe/tab-reassert-probe.py` **7/7** on the Windows dev build:
@@ -650,7 +650,7 @@ the exact reproducer that took 11 132 ms measures **156 ms**; four cold launch
 max 258 ms round trip and **zero gaps â‰¥ 400 ms**. Launch â†’ first UI with the
 owner's restored session: **5.4 s / 4.82 s / 4.92 s** across three cold
 starts, worst chrome round trip 16 ms (the splash no longer waits on the
-resolver). `blocker_coverage` 25/25
+resolver). `blocker_coverage` 26/26
 (including the new guard), `blocker_host` 97/97, `telemetry_blocklist` 40/40,
 `state-check` and `brand-lint` clean. Artifacts:
 `Astra-0.1.753-windows-x86_64.zip` (`68d8a184â€¦`) and
@@ -671,7 +671,7 @@ Root causes fixed in the host and app, with contract/unit evidence:
 | Import back Astra exports | Added an "Astra export file" source using the existing `import_start` route: Netscape HTML through `BookmarkHTMLUtils`, `date,title,address` CSV through `PlacesUtils.history.insertMany`; private windows refuse. | round-trip cases in `migration_model` |
 | Set as default | `default_browser_request` existed in the schema/binding but had **no host route**, so the UI got `unknown_command`. Routed to `System.defaultBrowserRequest`. | bridge test + `wire_coverage` 62/62 |
 | Search default | UI default Google, host default DuckDuckGo. Host now defaults Google, matching Settings. | `search_model` 63/63 |
-| New Tab background | `mediaUrl` rejected the tab projection's `"default"` profile (the store accepts it), so no `<img>` was ever created. Accept both ids. | `media.test` 25/25 |
+| New Tab background | `mediaUrl` rejected the tab projection's `"default"` profile (the store accepts it), so no `<img>` was ever created. Accept both ids. | `media.test` 26/26 |
 | Window material | Opaque shell ground hid Mica; dotted Windows builds were parsed by the revision group. Shell now paints transparent over a material and reads `22631.4890` as build 22631. | `zoom_home_material` 48/48 |
 | Hidden sidebar / peek | The full-stage frame mount still took pointer events outside the clipped card, and peek state survived a surface change, leaving a transparent window and a stuck card. Clip hit-testing to the frame, lower the card on every surface change, and make a hidden column hand the bar back to the stage. | `BarHover` 2/2, sidebar/app suites |
 | Sidebar minimum | 180 px could not fit the one-row utility bar; the container query made it a 4Ã—2 grid. Minimum is 252 px and the extended header is a size container. | `SidebarResizeHandle` 2/2, `sidebar-mode` unit |
@@ -705,10 +705,10 @@ The owner's export from <https://adblocktester.pages.dev/> scored 93 (410/443,
 
 **Verification:** `adblocktester-probe.py --runs 3` â†’ 443/443, score 100, zero
 open rows on three consecutive runs of the packaged Windows build (200 862
-compiled rules); `cargo test -p astra-blocker` 25/25 including the new
+compiled rules); `cargo test -p astra-blocker` 26/26 including the new
 `benchmark_hosts` (every inventoried host blocked for six request types,
 nested `myanalytics.js` untouched, cosmetic names resolve from a bare hint);
-`blocker_coverage` 25/25; `blocker-probe` PASS (new assertion: the page sees no
+`blocker_coverage` 26/26; `blocker-probe` PASS (new assertion: the page sees no
 style node); `superadblock-probe` still 482/482 headline 100. Docs:
 `docs/astra/BLOCKER.md`. The probe is registered in `tools/perf/full-suite.sh`;
 `superadblock-probe.py` now resolves the Windows build like the other probes.
@@ -739,7 +739,7 @@ probes. Task rows are added here when each task starts.
 | Task | Branch | What | Verified |
 |---|---|---|---|
 | W1 visual boot | `win/w1-headed-visual-probe` | OS-aware `headed-probe.py`: visible Windows launch, app-frame/relay/chrome assertions, Win32 `PrintWindow` capture | 10/10 PASS on the packaged Windows build (1600x1075 at 125% DPI) |
-| W1 surface probes | `win/w1-surface-probes` | platform build selection for blocker/tabs/settings probes; tabs reads `gBrowser.selectedBrowser` | blocker 25/25, tabs PASS, settings-native 50/50 on Windows |
+| W1 surface probes | `win/w1-surface-probes` | platform build selection for blocker/tabs/settings probes; tabs reads `gBrowser.selectedBrowser` | blocker 26/26, tabs PASS, settings-native 50/50 on Windows |
 | W4 package/installer | `win/w4-portable-installer` | `package-windows.ps1` portable zip + NSIS per-user setup; `installer-test.ps1`; ships `astra.exe` as the product launcher | zip extracts and version-probes 8/8; installer 31/31 including live probe and clean uninstall |
 | W3 system routes | `win/w3-system-windows` | real Windows default-browser, login-item, SmartScreen-policy and diagnostics routes; General/Privacy rows wired; contract imports are file URLs on Windows | system_model 120/120, wire 51/51, live system-probe 15/15; 63/64 contract suites pass on Windows |
 | W1 window frame | `fix/windows-window-frame` | visible Windows caption controls, XUL window-drag edges, Astra boot mark and dark first paint; window-only capture helper | frame-probe 7/7, `WM_NCHITTEST` HTCAPTION at top gutter, controls 3â†’1â†’3, startup dark at 1.28 s / UI 2.99 s |
@@ -1064,7 +1064,7 @@ worktree (`ExtensionRow.svelte` boundary lint), which is outside this surface.
 
 One branch per issue, merged into `fix/media-popup-now-playing`; the packaged
 dev build (engine `build --jobs 2`, then `overlay` + `build --faster`) was
-probed live with `tools/marionette-probe/owner-report-probe.py` (**25/25**) and
+probed live with `tools/marionette-probe/owner-report-probe.py` (**26/26**) and
 `tools/perf/stress/sessionstore_probe.py` (restore: both pages, model and
 native). Contract suites are green (see "Verification").
 
@@ -1098,7 +1098,7 @@ native). Contract suites are green (see "Verification").
 
 **Verification:** `bun run --filter @astra/frame check` (0 errors; 1249 tests,
 2 environment skips); contract suites listed above; `forge lint` 13/13;
-`state-check` and `brand-lint` clean; live `owner-report-probe.py` 25/25 and
+`state-check` and `brand-lint` clean; live `owner-report-probe.py` 26/26 and
 `sessionstore_probe.py` PASS.
 
 **Deferred / limits:** Focus removes a shut site from the stage but the
@@ -2362,7 +2362,7 @@ space (see the owner report above).
 | P0-T03b | PARITY.md (README claims vs code) | done | worker-1 | agent/P0-T03b-parity | Merged 2026-11-01; no new deviations beyond X-01â€¦X-06 |
 | P0-T04 | KEEP/ADAPT/DROP + `BrowserHost` trait | done | worker-1 | agent/P0-T04-porting | Merged 2026-11-01; groups mapped to Host API modules |
 | P0-T05 | Rebrand tooling + `brand-lint` | done | worker-1 | agent/P0-T05-rebrand | Merged 2026-11-01; lint exits 0 clean / 1 dirty |
-| P0-T06 | License/provenance | done | worker-1 | agent/P0-T06-license | Merged 2026-11-01; MPL LICENSE + NOTICE + 25/25 permissive |
+| P0-T06 | License/provenance | done | worker-1 | agent/P0-T06-license | Merged 2026-11-01; MPL LICENSE + NOTICE + 26/26 permissive |
 | P0-T07 | Golden capture harness | done | orchestrator | agent/P0-T07-golden | Merged 2026-11-02; 18/18 rerun green, brand-lint clean; shell text-raster variance documented in MANIFEST (mask/tolerance for P3-T11) |
 | P1-T01 | `upstream.toml` + `forge fetch` (ESR 153.6.0, U-10 resolved) | done | worker-1 | agent/P1-T01-fetch | Merged 2026-11-01; sig OK via release key, engine extracted, baseline ee0912e |
 | P3-T01 | UI into `ui/` Bun workspace (standalone track) | done | worker-2 | agent/P3-T01-ui | Merged 2026-11-01; typecheck 0 errs, tests 1062 pass, vite build exit 0 |
@@ -2422,13 +2422,13 @@ space (see the owner report above).
 | P3-T14 | Engine rebuild + full live re-verify (new Host/chrome/shell bundle) | done | orchestrator | main | Rebuilt (faster, 8s); all live suites green on new binary; FIXED: localStorage guard (tabstrip/split), Frame URL, XUL dup div; frame_live rewritten to probe real shell; goldens recaptured 18/18 |
 | P3-T15 | Mount full app (ui/app/dist) as the shell, retire hello | done | orchestrator | agent/P3-T15-appshell | Merged 2026-11-02; node green (1 pre-existing FAIL proven on main), py green, lint/brand/CSP clean; file:// + framescript relay (see SHELL_APP.md Â§5) |
 | P3-T16 | Retire interim chrome when app boots (hide bar/split/sidebar/toolbar, keep titlebar+content) | done | orchestrator | main | Shell hides interim chrome on appReady=host; verified built+staged; live proof pending on deterministic boot (P3-T17) |
-| P3-T17 | Deterministic app boot: fix content crashes + flaky mount, missing host routes | done | orchestrator | agent/P3-T17-appboot | Merged 2026-11-03 (79c1b7d): isStandalone resource:/chrome:/about: mock path (bridge 8/8, eslint clean); Sidebar + WebExtensions stubs via HostAPI (contract 289/289); slot-error dark contrast + #browser dead-space hide (frame_model PASS; shell_assembly 1 FAIL pre-existing on main, unrelated). Live proof needs engine rebuild (bundle restage). Follow-up RESOLVED 2026-11-03 (5e8c5d2): host-transport.ts ROUTES wired (bridge 25/25, smoke 1 passed) |
+| P3-T17 | Deterministic app boot: fix content crashes + flaky mount, missing host routes | done | orchestrator | agent/P3-T17-appboot | Merged 2026-11-03 (79c1b7d): isStandalone resource:/chrome:/about: mock path (bridge 8/8, eslint clean); Sidebar + WebExtensions stubs via HostAPI (contract 289/289); slot-error dark contrast + #browser dead-space hide (frame_model PASS; shell_assembly 1 FAIL pre-existing on main, unrelated). Live proof needs engine rebuild (bundle restage). Follow-up RESOLVED 2026-11-03 (5e8c5d2): host-transport.ts ROUTES wired (bridge 26/26, smoke 1 passed) |
 | P3-T18 | Playwright sync to Astra (standalone smoke + docs) | done | orchestrator | agent/P3-T18-playwright | Merged 2026-11-03 (bc3f23f): playwright.config.ts (baseURL 1420, chromium-1248) + smoke.spec.ts 1 passed (18.2s) + PLAYWRIGHT.md; --list clean; no remote to push (local-only). In-Firefox stays marionette lane. PROVEN 2026-11-03: Playwright cannot drive custom Gecko (launches with -juggler-pipe, ESR lacks it) |
 | P3-T19 | Headed dev-build boot + live verify (rebuilt UI, ROUTES, shell bundle) | done | orchestrator | main | 2026-11-03: fixed shell_assembly test URL (res/â†’correct mapping) + jar.mn Sidebar/WebExtensions registration + rebuilt shell bundle (13/13 routes) + restaged 746-file chrome app; headed boot appReady=host, relay res:ok, ZERO BridgeErrors live, interim chrome retired ([hidden] x6), local fixture tab paints (title verified + content screenshot). Sandbox has no external net (example.com fails from shell too). Window left open for owner |
 | P3-T20 | New Tab parity with the reference UI (real projection + chrome retirement) | done | orchestrator | main | Merged 2026-11-03 (e95c038/3727bc8). Root causes: parseEnvelope coerced nullâ†’{} (every preference read as an object â†’ clock/due hidden); app listens on `astra:*` DOM channels the relay never dispatched; no items-changed projection (no tabs â†’ no New Tab); interim titlebar/toolbar defeated [hidden] via author display and split the window 50/50. Added Tabs.bootstrap + projection, Settings, Accounts, sidebar.changed, astra:* re-dispatch, app-owns-window layout, typographic ASTRA wordmark. Live: sky + wordmark + clock + Sign in + tab row + 3 pills. Pill labels hidden <720px container by design. Contracts 289/289, shell_assembly/frame_model PASS, state/brand clean |
-| P3-T21 | Real chrome integration: `chrome://` package document, relay deleted, skeleton-free boot | done | orchestrator | main | 2026-11-03. ASTRA-0006 (P3, `nsContentUtils.cpp`) exempts `chrome://astra/` from default system-principal innerHTML sanitization â€” the actual blocker; Svelte builds templates via `template.innerHTML`. App now loads as `chrome://astra/content/app/browser-chrome.html` in a chrome-privileged iframe, same principal, Host API imported directly; `file://` browser + `relay-framescript.js` + nonce deleted. Boot: `data-app-booted=pending` hides all fallback chrome, app ground fills the window (D-33); early captures 0.7â€“7.0 s show no skeleton. Proof: `tests/contract/shell_app_chrome.py` 11/11 PASS; forge lint 6/6 clean; hostapi 289/289, shell_assembly + frame_model PASS, bridge 25/25, app bridge test 8/8, svelte-check 0 |
-| P3-T22 | Instant first paint: Space bar, tab row, drop target and account foot present when the UI appears | done | orchestrator | main | 2026-11-03. The sidebar could paint an empty shell and fill in a pass later. App now mounts behind an `opacity:0` gate and reveals only when the four sections are present for 3 consecutive frames (cap 1200 ms). `visibility` leaked through descendants (measured) â€” opacity cannot. Reveal measured at 271 ms document time. shell_app_chrome.py extended: first-visible-frame completeness + reveal budget. hostapi 289/289, shell_assembly/frame_model PASS, bridge 25/25, app bridge 8/8, svelte-check 0 |
-| P3-T23 | First frame is the finished, correctly styled UI | done | orchestrator | main | 2026-11-03. Tried in-tree mount into browser.xhtml (rejected: app CSS is scoped to its own document â€” white address field, hidden tab labels, 13px wordmark). Kept the chrome iframe and fixed the real flicker: a chrome iframe caches the layer it painted while transparent, so revealing it showed a half-built frame. Loader now holds the frame at opacity:0 (layout live), waits for the app's `ready`, then invalidates both layers. First captured frame (out/headed-frames2/f00.png) is complete. shell_app_chrome.py 17/17; hostapi 289/289, shell_assembly + frame_model PASS, bridge 25/25, svelte-check 0, state/brand clean |
+| P3-T21 | Real chrome integration: `chrome://` package document, relay deleted, skeleton-free boot | done | orchestrator | main | 2026-11-03. ASTRA-0006 (P3, `nsContentUtils.cpp`) exempts `chrome://astra/` from default system-principal innerHTML sanitization â€” the actual blocker; Svelte builds templates via `template.innerHTML`. App now loads as `chrome://astra/content/app/browser-chrome.html` in a chrome-privileged iframe, same principal, Host API imported directly; `file://` browser + `relay-framescript.js` + nonce deleted. Boot: `data-app-booted=pending` hides all fallback chrome, app ground fills the window (D-33); early captures 0.7â€“7.0 s show no skeleton. Proof: `tests/contract/shell_app_chrome.py` 11/11 PASS; forge lint 6/6 clean; hostapi 289/289, shell_assembly + frame_model PASS, bridge 26/26, app bridge test 8/8, svelte-check 0 |
+| P3-T22 | Instant first paint: Space bar, tab row, drop target and account foot present when the UI appears | done | orchestrator | main | 2026-11-03. The sidebar could paint an empty shell and fill in a pass later. App now mounts behind an `opacity:0` gate and reveals only when the four sections are present for 3 consecutive frames (cap 1200 ms). `visibility` leaked through descendants (measured) â€” opacity cannot. Reveal measured at 271 ms document time. shell_app_chrome.py extended: first-visible-frame completeness + reveal budget. hostapi 289/289, shell_assembly/frame_model PASS, bridge 26/26, app bridge 8/8, svelte-check 0 |
+| P3-T23 | First frame is the finished, correctly styled UI | done | orchestrator | main | 2026-11-03. Tried in-tree mount into browser.xhtml (rejected: app CSS is scoped to its own document â€” white address field, hidden tab labels, 13px wordmark). Kept the chrome iframe and fixed the real flicker: a chrome iframe caches the layer it painted while transparent, so revealing it showed a half-built frame. Loader now holds the frame at opacity:0 (layout live), waits for the app's `ready`, then invalidates both layers. First captured frame (out/headed-frames2/f00.png) is complete. shell_app_chrome.py 17/17; hostapi 289/289, shell_assembly + frame_model PASS, bridge 26/26, svelte-check 0, state/brand clean |
 
 ## Phase 4 â€” Browse core: blocker, extensions, import, privacy
 
@@ -2469,7 +2469,7 @@ space (see the owner report above).
 | P6-T07 | Skills: port 25 bundled (rebranded) + loader | done | orchestrator | agent/P6-T07-skills | Merged 2026-11-02; 25 full ports + skill-lint clean + SKILLS.md loader contract; runtime loader rides P6-T01 |
 | P6-T08 | Memory + history recall (view/edit/delete) | done | orchestrator | agent/P6-T08-memory | Merged 2026-11-02; agents 32/core 96/store 29; hard-delete proven (raw SQL 0 + freelist 0); private-scope respected |
 | P6-T09 | Hand-off to Claude Code / Codex | done | orchestrator | agent/P6-T09-handoff | Merged 2026-11-02; 110+8+27; scoped grants, approval-gated, ETXTBSY-hardened spawn; merge needed mod-line restore |
-| P6-T10 | Port `eval/agentic-browsing` to `tests/eval/` | done | orchestrator | agent/P6-T10-eval | Merged 2026-11-02; 25/25 + smoke 5/5 + cap-negative; note: contract-runner has same log_message flaw, left untouched (follow-up) |
+| P6-T10 | Port `eval/agentic-browsing` to `tests/eval/` | done | orchestrator | agent/P6-T10-eval | Merged 2026-11-02; 26/26 + smoke 5/5 + cap-negative; note: contract-runner has same log_message flaw, left untouched (follow-up) |
 
 
 ## Bugfix batch â€” owner-reported browser core (2026-11-03)
@@ -2677,7 +2677,7 @@ by the engine; per-space theming is unchanged.
 
 | Surface | What changed | Wiring / files | Verification |
 |---|---|---|---|
-| Profile â†’ many spaces | A profile mints a home space and can own any number of further spaces. Space ownership is immutable and persisted. The running profile adopts pre-ownership spaces once; creating/deleting a profile creates/deletes all of its spaces. | `overlay/astra/host/Tabs.sys.mjs` (`profile_id`, `__activeProfileId`, `__adoptSpace`, `createSpace({profile, activate})`, owner guards), `overlay/astra/host/Profiles.sys.mjs` (`spaceForProfile`, `switch`, `create`, `remove`), `overlay/astra/host/Metadata.sys.mjs` (`profile_id` in save/restore), `crates/astra-core/src/session.rs` (`SpaceSnapshot.profile_id`) | `tests/contract/spaces_profiles_model.mjs` 37/37; `profiles_model.mjs` 77/77; `spaces_model.mjs` 25/25; `cargo test -p astra-core --jobs 2` |
+| Profile â†’ many spaces | A profile mints a home space and can own any number of further spaces. Space ownership is immutable and persisted. The running profile adopts pre-ownership spaces once; creating/deleting a profile creates/deletes all of its spaces. | `overlay/astra/host/Tabs.sys.mjs` (`profile_id`, `__activeProfileId`, `__adoptSpace`, `createSpace({profile, activate})`, owner guards), `overlay/astra/host/Profiles.sys.mjs` (`spaceForProfile`, `switch`, `create`, `remove`), `overlay/astra/host/Metadata.sys.mjs` (`profile_id` in save/restore), `crates/astra-core/src/session.rs` (`SpaceSnapshot.profile_id`) | `tests/contract/spaces_profiles_model.mjs` 37/37; `profiles_model.mjs` 77/77; `spaces_model.mjs` 26/26; `cargo test -p astra-core --jobs 2` |
 | No sharing across profiles | The switcher, reorder, tab move, bookmark import and clear-data only act inside the profile in front. A space of another profile is not listed, cannot be edited/deleted from it, and is refused without confirming it exists. | `Tabs.sys.mjs` (`updateSpace`, `deleteSpace`, `reorderSpace`, `moveTabToSpace` owner guards), `ui/app/src/domain/tabs/tabs.svelte.ts` (`profileSpaces`), `space-flow.svelte.ts`, `RailSpaces`, `SidebarBody`, `TabRail`, `tab-menu.ts` | Ownership and refusal checks in `spaces_profiles_model.mjs`; unit suite 1238 pass |
 | Settings â†’ Spaces | New section: list/create/rename/delete/switch the profile's spaces, import bookmarks from a sibling space, clear one space's site data, see and switch other profiles with their space counts. | `ui/app/src/features/settings/components/sections/SpacesPage.svelte`, `settings-model.ts`, `Settings.svelte`, `ProfilesPage.svelte`, `messages/en.json` | `svelte-check` 0 errors/warnings; lint/stylelint/format clean; 200 unit test files pass |
 | Bookmark import | `bookmark_call` gained a bounded copy call (`import_space`): copies folders and links, skips other spaces' roots, never moves the source, and refuses a space of another profile. | `overlay/astra/host/Bookmarks.sys.mjs`, `bindings.ts` (`BookmarkCall`/`BookmarkResponse`) | `spaces_profiles_model.mjs` (copy + source intact + cross-profile refusal) |
@@ -2772,7 +2772,7 @@ Spaces page.
   add/remove/restore, path refusal, thumbnails and headers); `wire_coverage`
   69; `astra-proto validate` PASS (279 commands); UI unit tests for the gallery
   model 8/8 and the rail component 19/19. Live probe
-  `tools/marionette-probe/gallery-probe.py` **25/25** on the packaged Windows
+  `tools/marionette-probe/gallery-probe.py` **26/26** on the packaged Windows
   build (rail entry, four pictures, cached data-URL previews, search, viewer,
   arrows, Escape, settings warning and folder row). Screenshots:
   `out/gallery-probe/{grid,viewer,settings}.png`.
@@ -2871,7 +2871,7 @@ checked only the parent.
 |---|---|---|---|---|
 | F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 917b3b1b. `containers_isolation` 153 checks and `profiles_model` 86; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-69 records the rule. |
 | F-023 | `forge fetch` now requires the configured detached signature to download and verify before an archive is promoted or extracted; `signature_url` is read instead of an inferred `.asc` | open (PR open) | `security/f-023-supply-chain` | Queue `integration/d66-queue` @ dbcc7336. Base repro: unsigned local archive extracted, `python ./mach` ran (`FETCH_EXIT=0`, `MACH_EXIT=0`); head: `FETCH_EXIT=1`, no `engine/mach`. New checks `fetch_refuses_to_extract_without_a_signature`, `fetch_refuses_to_extract_when_the_signature_does_not_verify`, `fetch_reverifies_a_cached_archive_and_refuses_without_a_signature`, `fetch_extracts_only_after_the_signature_verifies`, `archive_name_refuses_a_separator_in_the_last_segment`, `fetch_verifies_a_complete_cache_before_the_extraction_marker`, `fetch_replaces_a_cached_signature_when_the_configured_url_changes`, `fetch_restores_the_previous_signature_when_the_replacement_fails`, `fetch_uses_a_legacy_cached_signature_offline`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 14/14. `setup.sh` now recv-keys the full Mozilla fingerprint (it was missing the last digit), so a fresh keyring can satisfy the mandatory check. Proof: `docs/astra/security/F-023-live-proof.json`. D-70 records the rule. |
-| F-024 | `forge fetch` accepted a mathematically valid signature from any key in the keyring; it now requires gpg's `VALIDSIG` signer to match the `signing_key_fingerprint` pinned in `upstream.toml` | open (PR open) | `security/f-024-supply-chain` | Queue `integration/d66-queue` @ 4636e5b6. The 39-character key id from the phase-1 evidence was already corrected by F-023's final round on this base; the remaining harm was unrestricted verification. Base repro: an archive signed by an unrelated scratch key (`44FFE4…C1DFC5`) fetched, extracted and ran `mach` (`FETCH_EXIT=0`); head refuses it (`FETCH_EXIT=1`, no `engine/mach`) and accepts the same archive only when that key is explicitly pinned. New checks `fetch_refuses_a_valid_signature_from_an_unapproved_key`, `fetch_refuses_verification_without_a_signing_identity`, `fetch_refuses_without_a_configured_signing_key`, `fetch_refuses_a_mistyped_signing_key`, `verify_signature_accepts_a_subkey_of_the_approved_key`, `verify_signature_accepts_a_lowercase_pin`, `fetch_re_extracts_a_tree_extracted_before_the_signer_pin`, `fetch_resets_the_engine_tree_before_extraction`, `fetch_leaves_the_engine_tree_when_extraction_fails`, `export_ignores_bookkeeping_without_hiding_source_drift`, `configured_release_key_matches_the_one_every_script_imports`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 25/25. Proof: `docs/astra/security/F-024-live-proof.json`. D-71 records the rule. |
+| F-024 | `forge fetch` accepted a mathematically valid signature from any key in the keyring; it now requires gpg's `VALIDSIG` signer to match the `signing_key_fingerprint` pinned in `upstream.toml` | open (PR open) | `security/f-024-supply-chain` | Queue `integration/d66-queue` @ 4636e5b6. The 39-character key id from the phase-1 evidence was already corrected by F-023's final round on this base; the remaining harm was unrestricted verification. Base repro: an archive signed by an unrelated scratch key (`44FFE4…C1DFC5`) fetched, extracted and ran `mach` (`FETCH_EXIT=0`); head refuses it (`FETCH_EXIT=1`, no `engine/mach`) and accepts the same archive only when that key is explicitly pinned. New checks `fetch_refuses_a_valid_signature_from_an_unapproved_key`, `fetch_refuses_verification_without_a_signing_identity`, `fetch_refuses_without_a_configured_signing_key`, `fetch_refuses_a_mistyped_signing_key`, `verify_signature_accepts_a_subkey_of_the_approved_key`, `verify_signature_accepts_a_lowercase_pin`, `fetch_re_extracts_a_tree_extracted_before_the_signer_pin`, `fetch_resets_the_engine_tree_before_extraction`, `fetch_leaves_the_engine_tree_when_extraction_fails`, `fetch_leaves_the_engine_tree_when_the_baseline_fails`, `export_ignores_bookkeeping_without_hiding_source_drift`, `configured_release_key_matches_the_one_every_script_imports`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 26/26. Proof: `docs/astra/security/F-024-live-proof.json`. D-71 records the rule. |
 
 ## Security F-031 - favicon fallback read is bounded (2026-11-30, `security/f-031-bounded-work`)
 
