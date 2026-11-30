@@ -229,23 +229,64 @@ fn download_missing(
     Ok(Some(partial))
 }
 
+const VALIDSIG_STATUS: &str = "[GNUPG:] VALIDSIG ";
+
+/// Signing identities reported by gpg's machine-readable status stream. The
+/// first field is the key that made the signature; the tenth, when present,
+/// is its primary key (a signing subkey names both).
+fn valid_signer_fingerprints(status: &str) -> Vec<&str> {
+    status
+        .lines()
+        .filter_map(|line| line.strip_prefix(VALIDSIG_STATUS))
+        .flat_map(|rest| {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            let mut fingerprints = Vec::new();
+            if let Some(signing) = fields.first() {
+                fingerprints.push(*signing);
+            }
+            if let Some(primary) = fields.get(9) {
+                fingerprints.push(*primary);
+            }
+            fingerprints
+        })
+        .collect()
+}
+
 fn verify_signature(
     root: &Path,
     asc: &Path,
     archive: &Path,
+    approved_fingerprint: &str,
     run_cmd: CommandRunner<'_>,
 ) -> Result<(), String> {
     println!("fetch: verifying signature");
-    run_cmd(
+    let status = run_cmd(
         "gpg",
         &[
+            "--status-fd",
+            "1",
             "--verify",
             &asc.to_string_lossy(),
             &archive.to_string_lossy(),
         ],
         root,
-    )
-    .map(|_| ())
+    )?;
+    let signers = valid_signer_fingerprints(&status);
+    if signers
+        .iter()
+        .any(|fingerprint| fingerprint.eq_ignore_ascii_case(approved_fingerprint))
+    {
+        return Ok(());
+    }
+    let seen = if signers.is_empty() {
+        "gpg reported no VALIDSIG signing identity".to_string()
+    } else {
+        format!("gpg reported signer(s) {}", signers.join(", "))
+    };
+    Err(format!(
+        "the detached signature is valid but not from the approved release key \
+         {approved_fingerprint} ({seen})"
+    ))
 }
 
 fn fetch_verified_archive(
@@ -253,6 +294,7 @@ fn fetch_verified_archive(
     tarball: &Path,
     url: &str,
     signature_url: &str,
+    approved_fingerprint: &str,
     run_cmd: CommandRunner<'_>,
 ) -> Result<(), String> {
     let asc_name = tarball
@@ -281,7 +323,8 @@ fn fetch_verified_archive(
     let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
     let archive = new_archive.as_deref().unwrap_or(tarball);
 
-    if legacy && verify_signature(root, &asc_final, archive, run_cmd).is_ok() {
+    if legacy && verify_signature(root, &asc_final, archive, approved_fingerprint, run_cmd).is_ok()
+    {
         println!("fetch: signature OK");
         if let Some(p) = &new_archive {
             fs::rename(p, tarball).map_err(|e| e.to_string())?;
@@ -312,7 +355,7 @@ fn fetch_verified_archive(
         }
     };
     let asc = new_asc.as_deref().unwrap_or(&asc_final);
-    if let Err(e) = verify_signature(root, asc, archive, run_cmd) {
+    if let Err(e) = verify_signature(root, asc, archive, approved_fingerprint, run_cmd) {
         let kept = if new_archive.is_none() && new_asc.is_none() {
             format!(
                 "  cached evidence kept (remove either file to force a fresh download):\n  {}\n  {}",
@@ -333,9 +376,9 @@ fn fetch_verified_archive(
         }
         return Err(format!(
             "fetch: refusing to use {url} without a valid detached signature from \
-             {signature_url}: {e}\n{kept}\n  hint: import Mozilla's release key, then retry:\n  \
-             gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys \
-             14F26682D0916CDD81E37B6D61B7B526D98F0353"
+             {signature_url} made by the approved release key: {e}\n{kept}\n  hint: import \
+             the approved key, then retry:\n  gpg --keyserver hkps://keyserver.ubuntu.com \
+             --recv-keys {approved_fingerprint}"
         ));
     }
     println!("fetch: signature OK");
@@ -370,12 +413,26 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     if signature_url.is_empty() || signature_url == "UNVERIFIED" {
         return Err("upstream.toml: set a verified signature_url first (P1-T01)".into());
     }
+    let approved_fingerprint = up
+        .get("signing_key_fingerprint")
+        .cloned()
+        .unwrap_or_default();
+    if approved_fingerprint.is_empty() || approved_fingerprint == "UNVERIFIED" {
+        return Err("upstream.toml: set the approved signing_key_fingerprint first (F-024)".into());
+    }
     let engine = root.join("engine");
     let dist = root.join("out").join("dist");
     fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
     let tarball = dist.join(archive_name(&url)?);
-    fetch_verified_archive(root, &tarball, &url, &signature_url, run_cmd)?;
+    fetch_verified_archive(
+        root,
+        &tarball,
+        &url,
+        &signature_url,
+        &approved_fingerprint,
+        run_cmd,
+    )?;
     // Extract (idempotent marker).
     let marker = engine.join(".forge-fetch-ok");
     let want = format!("{version}\n{url}\n");
@@ -2478,6 +2535,18 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    const APPROVED_FINGERPRINT: &str = "14F26682D0916CDD81E37B6D61B7B526D98F0353";
+    const UNAPPROVED_FINGERPRINT: &str = "44FFE4861C34322FA45AE0953599B07EC6C1DFC5";
+
+    fn validsig_status(signing: &str, primary: Option<&str>) -> String {
+        let primary_field = primary.map(|fpr| format!(" {fpr}")).unwrap_or_default();
+        format!("[GNUPG:] VALIDSIG {signing} 2026-11-30 1796090000 0 4 0 22 10 00{primary_field}\n")
+    }
+
+    fn approved_status() -> String {
+        validsig_status(APPROVED_FINGERPRINT, None)
+    }
+
     fn fetch_root(tag: &str, signature_url: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!(
             "astra-forge-fetch-{tag}-{}-{}",
@@ -2493,7 +2562,8 @@ mod tests {
             format!(
                 "version = \"160.0.1\"\n\
                  url = \"https://dist.example/firefox-src.tar.xz\"\n\
-                 signature_url = \"{signature_url}\"\n"
+                 signature_url = \"{signature_url}\"\n\
+                 signing_key_fingerprint = \"{APPROVED_FINGERPRINT}\"\n"
             ),
         )
         .unwrap();
@@ -2576,7 +2646,7 @@ mod tests {
         assert!(err.contains("BAD signature"), "{err}");
         assert_eq!(calls.len(), 1, "no download and no extraction: {calls:?}");
         assert!(
-            calls[0].starts_with("gpg --verify ")
+            calls[0].starts_with("gpg --status-fd 1 --verify ")
                 && calls[0].contains("firefox-src.tar.xz.asc")
                 && calls[0].contains("firefox-src.tar.xz"),
             "the cached pair is verified: {calls:?}"
@@ -2627,7 +2697,7 @@ mod tests {
                     fs::write(out, b"fresh signature").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
-                "gpg" => Ok(String::new()),
+                "gpg" => Ok(approved_status()),
                 other => panic!("unexpected command {other}"),
             }
         };
@@ -2717,14 +2787,17 @@ mod tests {
                 .borrow_mut()
                 .push(format!("{prog} {}", args.join(" ")));
             match prog {
-                "gpg" => Ok(String::new()),
+                "gpg" => Ok(approved_status()),
                 other => panic!("unexpected command {other}"),
             }
         };
         cmd_fetch_with(&root, &run_cmd).unwrap();
         let calls = calls.borrow();
         assert_eq!(calls.len(), 1, "no download: {calls:?}");
-        assert!(calls[0].starts_with("gpg --verify "), "{calls:?}");
+        assert!(
+            calls[0].starts_with("gpg --status-fd 1 --verify "),
+            "{calls:?}"
+        );
         assert_eq!(
             fs::read(dist.join("firefox-src.tar.xz.asc")).unwrap(),
             b"cached signature"
@@ -2848,7 +2921,7 @@ mod tests {
                     fs::write(out, b"payload").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
-                "gpg" => Ok(String::new()),
+                "gpg" => Ok(approved_status()),
                 "tar" => {
                     fs::write(engine.join("mach"), b"#!/bin/sh\n").map_err(|e| e.to_string())?;
                     Ok(String::new())
@@ -2873,5 +2946,132 @@ mod tests {
         assert!(root.join("engine/mach").exists());
         assert!(root.join("engine/.forge-fetch-ok").exists());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_a_valid_signature_from_an_unapproved_key() {
+        let root = fetch_root(
+            "wrong-signer",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(validsig_status(UNAPPROVED_FINGERPRINT, None)),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("not from the approved release key"), "{err}");
+        assert!(err.contains(UNAPPROVED_FINGERPRINT), "{err}");
+        assert_not_extracted(&root, calls.as_slice());
+        assert_eq!(
+            dist_entries(&root),
+            Vec::<String>::new(),
+            "a valid but unapproved signer is not promoted"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_verification_without_a_signing_identity() {
+        let root = fetch_root("no-identity", "https://dist.example/firefox-src.tar.xz.asc");
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("no VALIDSIG signing identity"), "{err}");
+        assert_not_extracted(&root, calls.as_slice());
+        assert_eq!(dist_entries(&root), Vec::<String>::new());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn verify_signature_accepts_a_subkey_of_the_approved_key() {
+        let root = Path::new(".");
+        let asc = Path::new("release.asc");
+        let archive = Path::new("release.tar.xz");
+        let subkey = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let run_cmd = |prog: &str, _args: &[&str], _dir: &Path| -> Result<String, String> {
+            assert_eq!(prog, "gpg");
+            Ok(validsig_status(subkey, Some(APPROVED_FINGERPRINT)))
+        };
+        verify_signature(root, asc, archive, APPROVED_FINGERPRINT, &run_cmd).unwrap();
+
+        let unapproved = |_: &str, _: &[&str], _: &Path| -> Result<String, String> {
+            Ok(validsig_status(subkey, Some(UNAPPROVED_FINGERPRINT)))
+        };
+        let err =
+            verify_signature(root, asc, archive, APPROVED_FINGERPRINT, &unapproved).unwrap_err();
+        assert!(err.contains("not from the approved release key"), "{err}");
+    }
+
+    #[test]
+    fn fetch_refuses_without_a_configured_signing_key() {
+        let root = fetch_root(
+            "no-pinned-key",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        fs::write(
+            root.join("upstream.toml"),
+            "version = \"160.0.1\"\n\
+             url = \"https://dist.example/firefox-src.tar.xz\"\n\
+             signature_url = \"https://dist.example/firefox-src.tar.xz.asc\"\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, _args: &[&str], _dir: &Path| -> Result<String, String> {
+            panic!("nothing may run without an approved signer: {prog}")
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(err.contains("signing_key_fingerprint"), "{err}");
+        assert!(!root.join("out/dist").exists(), "nothing downloaded");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn configured_release_key_matches_the_one_every_script_imports() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let configured = read_upstream(&repo)
+            .get("signing_key_fingerprint")
+            .cloned()
+            .expect("upstream.toml must pin the approved signing key");
+        assert_eq!(
+            configured.len(),
+            40,
+            "{configured} is not a full fingerprint"
+        );
+        assert!(
+            configured.chars().all(|c| c.is_ascii_hexdigit()),
+            "{configured} is not hexadecimal"
+        );
+        for script in ["setup.sh", "tools/bootstrap.sh"] {
+            let text = fs::read_to_string(repo.join(script)).unwrap();
+            assert!(
+                text.contains(&configured),
+                "{script} must import the configured key {configured}"
+            );
+        }
     }
 }
