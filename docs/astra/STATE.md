@@ -994,7 +994,7 @@ fixes `fix/webrtc-dismiss-probe`, `fix/webext-action-probe`,
 | Second normal window | Metadata refuses a non-owner's dispose/release and does not reload the snapshot over the owner's. | `metadata_restore` secondary-window checks |
 | Downloads | pause = cancel, resume = start (with one retry for the canceled attempt), keep = unblock, discard = confirmBlock/remove. | `downloads_model` 126/126; live `downloads-lifecycle-probe.py` 15/15 (pause, paused, resume, full-size file, cancel, discard) |
 | Tabs | a moved row now reorders `gBrowser`; a restored tab seeds the model from SessionStore history; native close restores the closing tab without polluting MRU. | `window_scope` 17/17; live `tab-order-probe.py` 6/6; `sessionstore_probe.py` PASS with `canGoBack` |
-| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit. | `favicons_model` 49/49; edge matrix doc-request counts |
+| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit; one cumulative byte budget and one candidate limit per page bound declared icons. | `favicons_model` 61/61; edge matrix doc-request counts |
 | Edge matrix | reads the native stage, waits for the bar inset, counts document requests, treats Work as off (D-48), closes a second window rather than the last. | live 21/21 |
 
 **Limits still open:** multi-window spaces/pins are merged into one store
@@ -2883,3 +2883,18 @@ the whole decoded body was allocated before the 512 KiB budget applied.
 | Task | State | Notes |
 |---|---|---|
 | SEC-F031 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: the fallback page body is read through `readBoundedText`, which counts decoded bytes per chunk, stops at 512 KiB and cancels the reader; the request is armed with a 10 s `AbortController` deadline cleared in `finally`. `response.text()` is gone and a body that cannot be streamed is refused. New checks in `favicons_model` drive an 8 MiB stream (streaming, budget, cancel, no whole-body pull), a stalled body (deadline armed, aborts, timer cleared) and a normal page. Base harness: +241.1 MB RSS, peak 723.4 MB, 475-636 ms; head: +17.3-18 MB, peak 459.8 MB, 4-23 ms for the same 204 KB gzip page. `favicons_model` 49/49; the full gate has no failure outside `BASELINE_FAILURES.md`. |
+
+## Security F-032 - favicon candidates are deduped and budgeted (2026-11-30, `security/f-032-favicons-budget`)
+
+Finding F-032 (https://gitlab.com/kyoiske/astra/-/issues/64, high, CWE-400). Phase 1 recorded
+STILL-PRESENT on `36863020`: a 39 KB page declaring 1000 icons made the
+fallback download all 1000 fully (1.1 GB wire, +1.03 GB working set).
+`fetchIconSource` called `response.blob()` before the per-icon size check, so
+every oversized icon was buffered whole, and nothing deduped or capped the
+candidates. Reachability needs the page to miss Places, which the fallback
+already assumes.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F032 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: icon bodies are read through `readBoundedBytes`, which counts decoded bytes per chunk, refuses a body at the 1,000,000-byte per-icon limit and cancels the reader, and charges one `ICON_TOTAL_BUDGET` of 2,000,000 bytes shared by every candidate for the page; declared hrefs are deduped and at most 8 distinct candidates are attempted; the 10 s deadline now covers the conventional icon and every declared candidate, and a body without a readable stream is refused instead of falling back to `blob()`. New checks in `favicons_model` cover 1000 distinct declared icons (attempt count, cumulative budget, reader cancelled), 1000 repeated hrefs (one fetch), one 5 MB icon (refused under the per-icon limit), a small icon still decoding to a typed data URL, and an unstreamable body (never buffered as a blob). Base: `favicons_model` 52 passed / 9 failed, repro 1002 fetches and 1,101,100,000 bytes buffered; head: 61 passed / 0 failed, 3 fetches and 2,097,152 bytes. |
+

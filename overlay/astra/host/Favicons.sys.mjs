@@ -237,18 +237,11 @@ function drawRaster(doc, src) {
   })();
 }
 
-function blobToDataUrl(win, blob) {
-  return new Promise((resolve) => {
-    try {
-      const reader = new win.FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    } catch {
-      resolve(null);
-    }
-  });
-}
+/** One icon candidate, and every candidate for one page, consumed in bytes. */
+const ICON_BYTE_LIMIT = 1_000_000;
+const ICON_TOTAL_BUDGET = 2_000_000;
+/** Declared candidates attempted per page; the first acceptable one wins. */
+const ICON_CANDIDATE_LIMIT = 8;
 
 /** The page HTML budget, counted on decoded bytes while the body is read. */
 const PAGE_TEXT_LIMIT = 512 * 1024;
@@ -302,6 +295,78 @@ async function readBoundedText(body, limit) {
 }
 
 /**
+ * Consume at most `limits.byteLimit` decoded bytes of an icon body and at most
+ * `limits.budget.remaining` overall, then cancel. Returns the collected bytes,
+ * or null when the body cannot be streamed, is empty, or exceeds either limit:
+ * a response is rejected while it streams, so an oversized icon is never
+ * buffered whole.
+ */
+async function readBoundedBytes(body, limits) {
+  if (!body || typeof body.getReader !== "function") {
+    return null;
+  }
+  const reader = body.getReader();
+  const parts = [];
+  let used = 0;
+  let overflow = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.length === 0) {
+        continue;
+      }
+      const room = Math.min(
+        limits.byteLimit - used,
+        limits.budget.remaining - used,
+      );
+      if (room <= 0) {
+        overflow = true;
+        break;
+      }
+      if (value.length > room) {
+        parts.push(value.subarray(0, room));
+        used += room;
+        overflow = true;
+        break;
+      }
+      parts.push(value);
+      used += value.length;
+      if (used >= limits.byteLimit || used >= limits.budget.remaining) {
+        // At the cap the body may continue past it: refuse rather than accept
+        // a truncated icon.
+        overflow = true;
+        break;
+      }
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // Already closed or aborted.
+    }
+  }
+  limits.budget.remaining -= used;
+  if (overflow || used === 0) {
+    return null;
+  }
+  const bytes = new Uint8Array(used);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
+
+/** Base64 of the bytes as a data URL; no Blob or FileReader needed. */
+function bytesToDataUrl(bytes, type) {
+  return `data:${type || "image/x-icon"};base64,${btoa(binaryString(bytes))}`;
+}
+
+/**
  * The engine only stores an icon for a browser it recognises as a tab
  * (`LinkHandlerParent` bails when `gBrowser.getTabForBrowser` has nothing).
  * The Astra stage owns standalone browsers, so Places is often empty even
@@ -316,30 +381,6 @@ async function fetchIconSource(doc, pageUrl) {
   if (!win || !origin || typeof win.fetch !== "function") {
     return null;
   }
-  const grab = async (src) => {
-    try {
-      const response = await win.fetch(src, { credentials: "include" });
-      if (!response.ok) {
-        return null;
-      }
-      const type = response.headers.get("content-type") || "";
-      if (type.startsWith("text/html")) {
-        return null;
-      }
-      const blob = await response.blob();
-      // An icon larger than this is not an icon; it is a page or a trap.
-      if (!blob || blob.size === 0 || blob.size > 1_000_000) {
-        return null;
-      }
-      return await blobToDataUrl(win, blob);
-    } catch {
-      return null;
-    }
-  };
-  const conventional = await grab(`${origin}/favicon.ico`);
-  if (conventional) {
-    return conventional;
-  }
   const AbortCtor =
     typeof win.AbortController === "function"
       ? win.AbortController
@@ -353,10 +394,49 @@ async function fetchIconSource(doc, pageUrl) {
     typeof win.clearTimeout === "function"
       ? win.clearTimeout.bind(win)
       : clearTimeout;
+  // One deadline covers the page and every icon candidate it declares, so a
+  // slow server cannot extend the job by one response per icon.
   const deadline = controller
     ? schedule(() => controller.abort(), PAGE_FETCH_DEADLINE_MS)
     : null;
+  // One cumulative budget covers every candidate read for this page. A budget
+  // per read would still let 1000 declared icons download 1000 icons.
+  const budget = { remaining: ICON_TOTAL_BUDGET };
+  const grab = async (src) => {
+    if (budget.remaining <= 0) {
+      return null;
+    }
+    try {
+      const response = await win.fetch(src, {
+        credentials: "include",
+        signal: controller?.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const type = response.headers.get("content-type") || "";
+      if (type.startsWith("text/html")) {
+        return null;
+      }
+      const bytes = await readBoundedBytes(response.body, {
+        byteLimit: ICON_BYTE_LIMIT,
+        budget,
+      });
+      // A body that cannot be streamed cannot be bounded, so it is refused,
+      // exactly as the page read is.
+      if (!bytes) {
+        return null;
+      }
+      return bytesToDataUrl(bytes, type.split(";")[0].trim());
+    } catch {
+      return null;
+    }
+  };
   try {
+    const conventional = await grab(`${origin}/favicon.ico`);
+    if (conventional) {
+      return conventional;
+    }
     const response = await win.fetch(pageUrl, {
       credentials: "include",
       signal: controller?.signal,
@@ -374,6 +454,9 @@ async function fetchIconSource(doc, pageUrl) {
       return null;
     }
     const parsed = new win.DOMParser().parseFromString(text, "text/html");
+    // A page that repeats one href cannot multiply the read, and a page that
+    // declares a thousand distinct icons cannot multiply it either.
+    const declared = new Set();
     for (const link of parsed.querySelectorAll("link[rel]")) {
       const rel = (link.getAttribute("rel") || "").toLowerCase();
       if (!/(^|\s)(icon|apple-touch-icon)(\s|$)/u.test(rel)) {
@@ -389,6 +472,13 @@ async function fetchIconSource(doc, pageUrl) {
       } catch {
         continue;
       }
+      if (declared.has(absolute)) {
+        continue;
+      }
+      if (declared.size >= ICON_CANDIDATE_LIMIT) {
+        break;
+      }
+      declared.add(absolute);
       const data = await grab(absolute);
       if (data) {
         return data;
