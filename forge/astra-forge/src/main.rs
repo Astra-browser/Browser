@@ -172,6 +172,21 @@ fn partial_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}.part"))
 }
 
+fn archive_name(url: &str) -> Result<String, String> {
+    let segment = url.rsplit('/').next().unwrap_or("");
+    if segment.is_empty()
+        || segment == "."
+        || segment == ".."
+        || segment.contains('\\')
+        || segment.contains('/')
+    {
+        return Err(format!(
+            "upstream.toml: source url has no safe file name: {url}"
+        ));
+    }
+    Ok(segment.to_string())
+}
+
 fn download_missing(
     root: &Path,
     dest: &Path,
@@ -285,7 +300,7 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     let dist = root.join("out").join("dist");
     fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
-    let tarball = dist.join(url.rsplit('/').next().ok_or("bad source url")?);
+    let tarball = dist.join(archive_name(&url)?);
     fetch_verified_archive(root, &tarball, &url, &signature_url, run_cmd)?;
     // Extract (idempotent marker).
     let marker = engine.join(".forge-fetch-ok");
@@ -2430,6 +2445,21 @@ mod tests {
             "no extraction: {calls:?}"
         );
         assert!(!root.join("engine/mach").exists(), "no extracted binary");
+    }
+
+    #[test]
+    fn archive_name_refuses_a_separator_in_the_last_segment() {
+        assert_eq!(
+            archive_name("https://dist.example/firefox-src.tar.xz").unwrap(),
+            "firefox-src.tar.xz"
+        );
+        for url in [
+            "https://dist.example/",
+            "https://dist.example/..",
+            "https://dist.example/..\\..\\evil.tar.xz",
+        ] {
+            assert!(archive_name(url).is_err(), "{url} must be refused");
+        }
     }
 
     #[test]
