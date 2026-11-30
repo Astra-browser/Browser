@@ -295,6 +295,69 @@ check(
     afterAboveClear.entries === 0,
 );
 
+// F-036: the Places side of a clear is many bounded forgets, and a refusal is
+// never reported as a completed clear.
+const forgetUrls = [];
+let forgetChunks = [];
+const restoreBulkForget = HistoryCall.__setHistoryCallBackend({
+  async list() {
+    return [];
+  },
+  async forget(urls) {
+    forgetChunks.push(urls.length);
+    forgetUrls.push(...urls);
+    return urls.length;
+  },
+  async clear() {
+    return 0;
+  },
+});
+const bulkRows = [];
+for (let i = 0; i < 1025; i += 1) {
+  bulkRows.push({ url: `https://bulk.example/${i}`, space_id: "space-1", title: `p${i}`, visited_at: 10 });
+}
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify(bulkRows));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const bulkClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check(
+  "a clear larger than the forget bound removes every address",
+  bulkClear.cleared === 1025 && bulkClear.removed === 1025,
+);
+check(
+  "the bulk clear asks inside the bound and names each address once",
+  forgetChunks.length === 2 &&
+    forgetChunks.every((size) => size <= 1024) &&
+    forgetUrls.length === 1025 &&
+    new Set(forgetUrls).size === 1025,
+);
+forgetChunks = [];
+let forgetAttempts = 0;
+const restoreRefusedForget = HistoryCall.__setHistoryCallBackend({
+  async list() {
+    return [];
+  },
+  async forget(urls) {
+    forgetAttempts += 1;
+    if (forgetAttempts === 2) throw new Error("database is locked");
+    return urls.length;
+  },
+  async clear() {
+    return 0;
+  },
+});
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify(bulkRows));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const refusedClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check(
+  "a clear whose forget is refused is not reported as a clear",
+  refusedClear.error?.code === "unavailable" && refusedClear.cleared === undefined,
+);
+check("the refused bulk clear still tried both bounded calls", forgetAttempts === 2);
+restoreRefusedForget();
+restoreBulkForget();
+
 // F-035: a space-scoped page is projected from that space's index rows. The
 // global Places store may hold the same URL visited in another space; that
 // visit must never appear, and the space page must not even read it.

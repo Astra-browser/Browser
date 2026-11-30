@@ -128,8 +128,17 @@ export interface SpaceHistoryStatus {
 export const spaceHistoryStatus = (spaceId = "") =>
   invoke<SpaceHistoryStatus>("space_history_status", { spaceId });
 
+/**
+ * The clear answers either a completed deletion or a failure envelope. The two
+ * are a union so a caller cannot read `cleared` off a failure: the host answers
+ * `error` when the index was emptied but Places removal did not complete.
+ */
+export type SpaceHistoryClearReply =
+  | { cleared: number; removed: number; space_id: string }
+  | { error: { code: string; message: string } };
+
 export const spaceHistoryClear = (spaceId = "") =>
-  invoke<{ cleared: number; removed: number; space_id: string }>("space_history_clear", {
+  invoke<SpaceHistoryClearReply>("space_history_clear", {
     spaceId,
   });
 

@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
-const { HistoryCall, __setHistoryCallBackend } = await import(pathToFileURL(path.join(HOST, "HistoryCall.sys.mjs")).href);
+const { HistoryCall, forgetAll, __setHistoryCallBackend } = await import(pathToFileURL(path.join(HOST, "HistoryCall.sys.mjs")).href);
 
 const P = "00000000000000000000000001";
 const call = (body) => HistoryCall.call({ profile: P, call: body });
@@ -176,6 +176,45 @@ const reset = __setHistoryCallBackend(store);
   check("clear is a removed reply", cleared.kind === "removed");
   check("clear counts the visits it removed", cleared.count === after.visits.length);
   check("the store is empty afterwards", (await call(pageCall())).visits.length === 0);
+}
+
+// === A bulk forget is many bounded calls, each reply checked ==============
+{
+  const bulk = Array.from({ length: 2049 }, (_, i) => `https://bulk.example/${i}`);
+  const chunks = [];
+  const reset = __setHistoryCallBackend({
+    list: async () => [],
+    forget: async (urls) => {
+      chunks.push(urls);
+      return urls.length;
+    },
+    clear: async () => 0,
+  });
+  const result = await forgetAll({ profile: P, urls: bulk });
+  check("forgetAll asks inside the single-call bound", chunks.length === 3 && chunks.every((c) => c.length <= 1024));
+  check("forgetAll covers every address once", chunks.flat().length === bulk.length && new Set(chunks.flat()).size === bulk.length);
+  check("forgetAll counts what the store removed", result.removed === bulk.length && result.complete === true);
+  const single = await call({ kind: "forget", urls: bulk });
+  check("one wire forget still refuses more than the bound", single.error === "invalid" && chunks.length === 3);
+  reset();
+
+  let attempts = 0;
+  const resetRefusing = __setHistoryCallBackend({
+    list: async () => [],
+    forget: async (urls) => {
+      attempts += 1;
+      if (attempts === 2) throw new Error("database is locked");
+      return urls.length;
+    },
+    clear: async () => 0,
+  });
+  const refused = await forgetAll({ profile: P, urls: bulk });
+  check(
+    "a refused chunk leaves the bulk forget incomplete",
+    refused.complete === false && refused.code === "unavailable" && refused.removed === 1025,
+  );
+  check("a refused chunk does not stop the remaining calls", attempts === 3 && refused.requested === bulk.length);
+  resetRefusing();
 }
 
 // === Backend failures never escape the reply's vocabulary =================

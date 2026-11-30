@@ -30,7 +30,8 @@
 //   sends flat visits and has no grouping variant to answer.
 // - `forget` removes the named pages through Places and reports how many were
 //   actually removed; `clear` removes the visits the same range names and
-//   reports how many visits went.
+//   reports how many visits went. `forgetAll` is the bulk form: bounded calls,
+//   every reply checked, so a large clear cannot silently remove nothing.
 // - `closed_tabs` answers `tabs: []`: no closed-tab record is held here, and
 //   this module does not borrow Session's startup snapshot to fake one.
 // - `reopen_closed` stays `unavailable`: reopening needs a closed tab this
@@ -412,6 +413,43 @@ async function answer(profile, call) {
     default:
       return error(profile, "invalid");
   }
+}
+
+/**
+ * Forget every named address in calls no larger than `MAX_FORGET_URLS`, each
+ * answered through the same validator and `forget` reply as the wire. A chunk
+ * the validator or the store refuses is not ignored: `complete` stays false
+ * and `code` names the refusal, while the remaining chunks still run.
+ */
+export async function forgetAll({ profile = "", urls = [] } = {}) {
+  const targets = Array.isArray(urls) ? urls : [];
+  const store = await backend();
+  if (!store) {
+    // Outside Chrome there is no Places database: the index is the whole
+    // store. Inside Chrome a missing store is a failed import, not a clear.
+    return inChrome()
+      ? { removed: 0, requested: targets.length, complete: false, code: "unavailable" }
+      : { removed: 0, requested: targets.length, complete: true, code: null };
+  }
+  let removed = 0;
+  let complete = true;
+  let code = null;
+  for (let start = 0; start < targets.length; start += MAX_FORGET_URLS) {
+    const chunk = targets.slice(start, start + MAX_FORGET_URLS);
+    let reply = null;
+    try {
+      reply = await answer(profile, { kind: "forget", urls: chunk });
+    } catch {
+      reply = null;
+    }
+    if (reply?.kind === "removed") {
+      removed += Number(reply.count) || 0;
+      continue;
+    }
+    complete = false;
+    code ??= typeof reply?.error === "string" ? reply.error : "unavailable";
+  }
+  return { removed, requested: targets.length, complete, code };
 }
 
 export const HistoryCall = {
