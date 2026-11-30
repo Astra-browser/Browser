@@ -49,6 +49,6 @@
   ],
   "checks": {
     "command": "cargo test --manifest-path forge/astra-forge/Cargo.toml",
-    "result": "12 passed, 0 failed"
+    "result": "13 passed, 0 failed"
   }
 }

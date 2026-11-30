@@ -241,16 +241,27 @@ fn fetch_verified_archive(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let asc_final = tarball.with_file_name(format!("{asc_name}.asc"));
+    let asc_prev = tarball.with_file_name(format!("{asc_name}.asc.prev"));
     let asc_source = signature_source_path(&asc_final);
+    if !asc_final.exists() && asc_prev.exists() {
+        let _ = fs::rename(&asc_prev, &asc_final);
+    }
     let recorded_source = fs::read_to_string(&asc_source).unwrap_or_default();
-    if asc_final.exists() && recorded_source.trim() != signature_url {
-        let _ = fs::remove_file(&asc_final);
-        let _ = fs::remove_file(&asc_source);
+    let replacing = asc_final.exists() && recorded_source.trim() != signature_url;
+    if replacing {
+        let _ = fs::remove_file(&asc_prev);
+        fs::rename(&asc_final, &asc_prev)
+            .map_err(|e| format!("fetch: cannot stage the cached signature: {e}"))?;
+    } else if asc_prev.exists() {
+        let _ = fs::remove_file(&asc_prev);
     }
     let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
     let new_asc = match download_missing(root, &asc_final, signature_url, "signature", run_cmd) {
         Ok(downloaded) => downloaded,
         Err(e) => {
+            if replacing {
+                let _ = fs::rename(&asc_prev, &asc_final);
+            }
             if let Some(p) = &new_archive {
                 let _ = fs::remove_file(p);
             }
@@ -284,6 +295,9 @@ fn fetch_verified_archive(
         if let Some(p) = &new_asc {
             let _ = fs::remove_file(p);
         }
+        if replacing {
+            let _ = fs::rename(&asc_prev, &asc_final);
+        }
         return Err(format!(
             "fetch: refusing to use {url} without a valid detached signature from \
              {signature_url}: {e}\n{kept}\n  hint: import Mozilla's release key, then retry:\n  \
@@ -294,6 +308,9 @@ fn fetch_verified_archive(
     println!("fetch: signature OK");
     if let Some(p) = &new_asc {
         fs::rename(p, &asc_final).map_err(|e| e.to_string())?;
+    }
+    if asc_prev.exists() {
+        let _ = fs::remove_file(&asc_prev);
     }
     fs::write(&asc_source, signature_url).map_err(|e| e.to_string())?;
     if let Some(p) = &new_archive {
@@ -2597,6 +2614,48 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dist.join("firefox-src.tar.xz.asc.url")).unwrap(),
             "https://dist.example/new/firefox-src.tar.xz.asc"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_restores_the_previous_signature_when_the_replacement_fails() {
+        let root = fetch_root(
+            "replacement-fails",
+            "https://dist.example/new/firefox-src.tar.xz.asc",
+        );
+        let dist = root.join("out/dist");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(dist.join("firefox-src.tar.xz"), b"cached archive").unwrap();
+        fs::write(dist.join("firefox-src.tar.xz.asc"), b"old signature").unwrap();
+        fs::write(
+            dist.join("firefox-src.tar.xz.asc.url"),
+            "https://dist.example/old/firefox-src.tar.xz.asc",
+        )
+        .unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => Err("curl: (6) Could not resolve host".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("cannot download signature"), "{err}");
+        assert!(!calls.iter().any(|c| c.starts_with("tar ")), "{calls:?}");
+        assert_eq!(
+            fs::read(dist.join("firefox-src.tar.xz.asc")).unwrap(),
+            b"old signature",
+            "the previous signature is restored"
+        );
+        assert!(!dist.join("firefox-src.tar.xz.asc.prev").exists());
+        assert_eq!(
+            fs::read_to_string(dist.join("firefox-src.tar.xz.asc.url")).unwrap(),
+            "https://dist.example/old/firefox-src.tar.xz.asc"
         );
         fs::remove_dir_all(&root).unwrap();
     }
