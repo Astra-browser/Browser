@@ -994,7 +994,7 @@ fixes `fix/webrtc-dismiss-probe`, `fix/webext-action-probe`,
 | Second normal window | Metadata refuses a non-owner's dispose/release and does not reload the snapshot over the owner's. | `metadata_restore` secondary-window checks |
 | Downloads | pause = cancel, resume = start (with one retry for the canceled attempt), keep = unblock, discard = confirmBlock/remove. | `downloads_model` 126/126; live `downloads-lifecycle-probe.py` 15/15 (pause, paused, resume, full-size file, cancel, discard) |
 | Tabs | a moved row now reorders `gBrowser`; a restored tab seeds the model from SessionStore history; native close restores the closing tab without polluting MRU. | `window_scope` 17/17; live `tab-order-probe.py` 6/6; `sessionstore_probe.py` PASS with `canGoBack` |
-| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit. | `favicons_model` 39/39; edge matrix doc-request counts |
+| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit. | `favicons_model` 49/49; edge matrix doc-request counts |
 | Edge matrix | reads the native stage, waits for the bar inset, counts document requests, treats Work as off (D-48), closes a second window rather than the last. | live 21/21 |
 
 **Limits still open:** multi-window spaces/pins are merged into one store
@@ -2864,9 +2864,22 @@ checked only the parent.
 | Task | State | Notes |
 |---|---|---|
 | SEC-F006 | done (PR open) | `crates/astra-agents/src/tools/fs.rs`: per-component `symlink_metadata` + canonicalize (a dangling entry now fails resolution instead of being read as absent), reads re-resolve the name after opening, writes published by exclusive temp file + rename in the validated parent so no existing object is modified in place. New checks: `hard_link_write_never_modifies_the_object_outside_the_root` (fails on `36863020`: `left "PWNED-BY-AGENT"` vs `right "OUTSIDE-ORIGINAL"`), `dangling_junction_write_is_denied`, `junction_escape_is_denied`, `symlink_to_an_in_root_file_still_writes`, `replace_publishes_new_content_and_leaves_no_temp_file`, `new_file_is_owner_only`. `cargo test -p astra-agents` 148/148; `cargo clippy -p astra-agents --all-targets` and `cargo fmt --check` clean. Rationale: `DECISIONS.md` D-68. |
+
 ## Security remediation queue (2026-11-30)
 
 | Finding | Task | Status | Branch | Notes |
 |---|---|---|---|---|
 | F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 917b3b1b. `containers_isolation` 153 checks and `profiles_model` 86; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-69 records the rule. |
 | F-023 | `forge fetch` now requires the configured detached signature to download and verify before an archive is promoted or extracted; `signature_url` is read instead of an inferred `.asc` | open (PR open) | `security/f-023-supply-chain` | Queue `integration/d66-queue` @ dbcc7336. Base repro: unsigned local archive extracted, `python ./mach` ran (`FETCH_EXIT=0`, `MACH_EXIT=0`); head: `FETCH_EXIT=1`, no `engine/mach`. New checks `fetch_refuses_to_extract_without_a_signature`, `fetch_refuses_to_extract_when_the_signature_does_not_verify`, `fetch_reverifies_a_cached_archive_and_refuses_without_a_signature`, `fetch_extracts_only_after_the_signature_verifies`, `archive_name_refuses_a_separator_in_the_last_segment`, `fetch_verifies_a_complete_cache_before_the_extraction_marker`, `fetch_replaces_a_cached_signature_when_the_configured_url_changes`, `fetch_restores_the_previous_signature_when_the_replacement_fails`, `fetch_uses_a_legacy_cached_signature_offline`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 14/14. `setup.sh` now recv-keys the full Mozilla fingerprint (it was missing the last digit), so a fresh keyring can satisfy the mandatory check. Proof: `docs/astra/security/F-023-live-proof.json`. D-70 records the rule. |
+
+## Security F-031 - favicon fallback read is bounded (2026-11-30, `security/f-031-bounded-work`)
+
+Finding F-031 (https://gitlab.com/kyoiske/astra/-/issues/63, high, CWE-409). Phase 1 recorded
+STILL-PRESENT on `36863020`: one visit to a 204 KB gzip page through the
+automatic favicon fallback cost +1.04 GB working set (peak 2.2 GB; second visit
+3.4 GB). `fetchIconSource` called `response.text()` and sliced afterwards, so
+the whole decoded body was allocated before the 512 KiB budget applied.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F031 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: the fallback page body is read through `readBoundedText`, which counts decoded bytes per chunk, stops at 512 KiB and cancels the reader; the request is armed with a 10 s `AbortController` deadline cleared in `finally`. `response.text()` is gone and a body that cannot be streamed is refused. New checks in `favicons_model` drive an 8 MiB stream (streaming, budget, cancel, no whole-body pull), a stalled body (deadline armed, aborts, timer cleared) and a normal page. Base harness: +241.1 MB RSS, peak 723.4 MB, 475-636 ms; head: +17.3-18 MB, peak 459.8 MB, 4-23 ms for the same 204 KB gzip page. `favicons_model` 49/49; the full gate has no failure outside `BASELINE_FAILURES.md`. |

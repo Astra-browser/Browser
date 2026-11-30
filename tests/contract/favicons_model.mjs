@@ -21,6 +21,7 @@ const {
   __setFaviconBackend,
   __setFaviconEventSink,
   __resetFaviconsForTests,
+  __fetchIconSource,
 } = await import(pathToFileURL(path.join(HOST, "Favicons.sys.mjs")).href);
 const TabsMod = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
 const NavMod = await import(pathToFileURL(path.join(HOST, "Navigation.sys.mjs")).href);
@@ -156,6 +157,184 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
   const fresh = await TabsMod.Tabs.create({ request_id: "f-3", url: "https://blank.example/" });
   const freshView = TabsMod.__itemsSnapshot().tabs.find((tab) => tab.id === fresh.astra_tab_id);
   check("a tab with no icon projects null", freshView.icon === null);
+}
+
+// === A hostile page body is bounded while it is consumed (F-031) ==================
+{
+  const LIMIT = 512 * 1024;
+  const TOTAL = 8 * 1024 * 1024;
+  const CHUNK = 64 * 1024;
+  let produced = 0;
+  let cancelled = false;
+  let parsed = null;
+  let textCalls = 0;
+
+  const body = new ReadableStream({
+    pull(controller) {
+      if (produced >= TOTAL) {
+        controller.close();
+        return;
+      }
+      const size = Math.min(CHUNK, TOTAL - produced);
+      produced += size;
+      controller.enqueue(new Uint8Array(size).fill(0x41));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+
+  const win = {
+    fetch: async (url) => {
+      if (url.endsWith("/favicon.ico")) {
+        return { ok: false };
+      }
+      return {
+        ok: true,
+        headers: { get: () => "text/html" },
+        body,
+        text: async () => {
+          textCalls += 1;
+          return "A".repeat(TOTAL);
+        },
+      };
+    },
+    URL: globalThis.URL,
+    DOMParser: class {
+      parseFromString(text) {
+        parsed = text;
+        return { querySelectorAll: () => [] };
+      }
+    },
+    FileReader: class {},
+  };
+
+  const source = await __fetchIconSource(
+    { defaultView: win },
+    "https://hostile.example/page",
+  );
+  check("a hostile page yields no icon", source === null);
+  check("the page body is streamed, never buffered whole", textCalls === 0);
+  check("the page text stops at the HTML budget", parsed !== null && parsed.length <= LIMIT);
+  check("the rest of the page body is cancelled", cancelled === true);
+  check("the whole decoded body is never pulled", produced < TOTAL, `produced ${produced}`);
+}
+
+// === A page read that stalls is stopped by the request deadline (F-031) ===========
+{
+  let armedMs = null;
+  let cleared = false;
+  let aborted = false;
+  let onAbort = null;
+
+  class FakeAbortController {
+    constructor() {
+      this.signal = {
+        addEventListener: (_type, fn) => {
+          onAbort = fn;
+        },
+        get aborted() {
+          return aborted;
+        },
+      };
+    }
+    abort() {
+      aborted = true;
+      if (onAbort) onAbort();
+    }
+  }
+
+  const win = {
+    fetch: async (url, options) => {
+      if (url.endsWith("/favicon.ico")) {
+        return { ok: false };
+      }
+      return {
+        ok: true,
+        headers: { get: () => "text/html" },
+        body: {
+          getReader() {
+            return {
+              read() {
+                return new Promise((_resolve, reject) => {
+                  const fail = () => reject(new Error("aborted"));
+                  if (options.signal.aborted) {
+                    fail();
+                    return;
+                  }
+                  options.signal.addEventListener("abort", fail);
+                });
+              },
+              cancel: async () => {},
+            };
+          },
+        },
+      };
+    },
+    setTimeout: (fn, ms) => {
+      armedMs = ms;
+      globalThis.setTimeout(fn, 0);
+      return 1;
+    },
+    clearTimeout: () => {
+      cleared = true;
+    },
+    AbortController: FakeAbortController,
+    URL: globalThis.URL,
+    DOMParser: class {},
+    FileReader: class {},
+  };
+
+  const source = await __fetchIconSource(
+    { defaultView: win },
+    "https://stall.example/page",
+  );
+  check("a stalled page read returns no icon", source === null);
+  check("the page read arms the 10 s deadline", armedMs === 10_000);
+  check("the deadline aborts the request", aborted === true);
+  check("the deadline timer is cleared", cleared === true);
+}
+
+// === A normal page still parses through the bounded read ==================
+{
+  const page = '<html><head><link rel="icon" href="/tiny.png"></head></html>';
+  const parsed = [];
+  const win = {
+    fetch: async (url) => {
+      if (url.endsWith("/favicon.ico") || url.endsWith("/tiny.png")) {
+        return { ok: false };
+      }
+      return {
+        ok: true,
+        headers: { get: () => "text/html" },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(page));
+            controller.close();
+          },
+        }),
+      };
+    },
+    URL: globalThis.URL,
+    DOMParser: class {
+      parseFromString(text) {
+        parsed.push(text);
+        return {
+          querySelectorAll: () => [
+            {
+              getAttribute(name) {
+                return name === "rel" ? "icon" : name === "href" ? "/tiny.png" : null;
+              },
+            },
+          ],
+        };
+      }
+    },
+    FileReader: class {},
+  };
+
+  await __fetchIconSource({ defaultView: win }, "https://small.example/page");
+  check("a small page is parsed intact", parsed.length === 1 && parsed[0] === page);
 }
 
 reset();
