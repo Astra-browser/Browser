@@ -629,7 +629,7 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
     );
   }
 
-  // The tab closing between candidates ends the job.
+  // The window closing between candidates ends the job.
   {
     const state = { closed: false, iconFetches: 0 };
     const win = {
@@ -678,10 +678,10 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
 
     const source = await __fetchIconSource({ defaultView: win }, "https://leaving.example/page");
     check(
-      "F-032: a closed tab reports a closed source, not a miss",
+      "F-032: a closed window reports a closed source, not a miss",
       source === SOURCE_CLOSED,
     );
-    check("F-032: a closed tab fetches no candidate", state.iconFetches === 0);
+    check("F-032: a closed window fetches no candidate", state.iconFetches === 0);
   }
 
   // The window can close while the last candidate is in flight; its rejection

@@ -243,7 +243,7 @@ const ICON_TOTAL_BUDGET = 2_000_000;
 /** Declared candidates attempted per page; the first acceptable one wins. */
 const ICON_CANDIDATE_LIMIT = 8;
 
-/** Returned when the tab closed mid-read: not a miss, so it is never cached. */
+/** Returned when the window closed mid-read: not a miss, so it is never cached. */
 export const SOURCE_CLOSED = Symbol("favicon-source-closed");
 
 /** The page HTML budget, counted on decoded bytes while the body is read. */
@@ -584,7 +584,7 @@ function createPlacesBackend(PlacesUtils) {
       let pending = origin ? _sourceInflight.get(origin) : null;
       if (!pending) {
         pending = fetchIconSource(doc, url).then((source) => {
-          // A closed tab is not a miss: caching it would hide the icon from a
+          // A closed window is not a miss: caching it would hide the icon from a
           // later visit to the same origin for the whole cache window.
           if (origin && source !== SOURCE_CLOSED) rememberSource(origin, source);
           return source;
