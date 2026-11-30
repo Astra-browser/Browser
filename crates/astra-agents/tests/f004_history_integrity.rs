@@ -1,7 +1,11 @@
-// F-004: a portable audit artifact must not verify as the complete history
-// just because its own hashes are consistent. These checks pin the anchor:
-// `read_jsonl` takes a checkpoint recorded outside the artifact and refuses a
-// truncated prefix, an emptied file, or a wholesale replacement.
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+//! F-004: a portable audit artifact must not verify as the complete history
+//! just because its own hashes are consistent. These checks pin the anchor:
+//! `read_jsonl` takes a checkpoint recorded outside the artifact and refuses a
+//! truncated prefix, an emptied file, or a wholesale replacement.
 use std::path::PathBuf;
 
 use astra_agents::audit::{
