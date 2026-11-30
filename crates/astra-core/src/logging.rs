@@ -58,31 +58,30 @@ pub enum LoggingError {
     AlreadyInitialised,
 }
 
-/// Returns `true` when `key` looks like it holds a secret (case-insensitive).
+/// Fold ASCII letters to lowercase, leaving every other byte untouched.
+///
+/// The secret markers are ASCII, so folding only ASCII keeps one byte per
+/// byte. A full `str::to_lowercase` can change a character's byte length
+/// (`İ` becomes `i` plus a combining dot), which would shift every later
+/// marker offset against the original bytes.
+fn ascii_lowercase(input: &str) -> Vec<u8> {
+    input.bytes().map(|b| b.to_ascii_lowercase()).collect()
+}
+
+/// Returns `true` when `key` looks like it holds a secret (ASCII
+/// case-insensitive).
 ///
 /// Matches whole markers on ASCII-alphanumeric boundaries, so `tokenizer`
 /// is benign while `db_password` and `x-api-key` are secret.
 pub fn is_secret_key(key: &str) -> bool {
-    let lower = key.to_lowercase();
-    let bytes = lower.as_bytes();
+    let lower = ascii_lowercase(key);
     SECRET_MARKERS.iter().any(|m| {
         let mb = m.as_bytes();
-        let mut start = 0usize;
-        while start + mb.len() <= bytes.len() {
-            let rel = lower[start..].find(m);
-            let s = match rel {
-                Some(r) => start + r,
-                None => return false,
-            };
-            let e = s + mb.len();
-            let left_ok = s == 0 || !bytes[s - 1].is_ascii_alphanumeric();
-            let right_ok = e == bytes.len() || !bytes[e].is_ascii_alphanumeric();
-            if left_ok && right_ok {
-                return true;
-            }
-            start = s + 1;
-        }
-        false
+        lower.windows(mb.len()).enumerate().any(|(s, window)| {
+            window == mb
+                && (s == 0 || !lower[s - 1].is_ascii_alphanumeric())
+                && (s + mb.len() == lower.len() || !lower[s + mb.len()].is_ascii_alphanumeric())
+        })
     })
 }
 
@@ -97,14 +96,13 @@ pub fn redact_pair(key: &str, value: &str) -> String {
 
 /// Mask one `key = value` / `key: value` / `Bearer <token>` occurrence.
 ///
-/// Scans `text` for `marker` (already lowercased search), masks the value that
-/// follows an `=`/`:` separator, and returns the new string with the number of
-/// redactions applied.
+/// Scans `text` for `marker` in an ASCII-lowercased copy whose byte offsets
+/// match `text` exactly, masks the value that follows an `=`/`:` separator, and
+/// returns the new string with the number of redactions applied.
 fn mask_marker(text: &str, marker: &str) -> (String, usize) {
-    let lower = text.to_lowercase();
     let marker_bytes = marker.as_bytes();
     let bytes = text.as_bytes();
-    let lower_bytes = lower.as_bytes();
+    let lower_bytes = ascii_lowercase(text);
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
     let mut count = 0usize;
@@ -165,12 +163,11 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
         // belongs to the secret: skip it and mask what follows.
         // (`"Authorization": "Bearer abc"` masks the whole quoted string
         // anyway; this covers the unquoted `key: Bearer abc` shape.)
-        if lower.get(j..).is_some_and(|rest| {
-            rest.starts_with("bearer")
-                && rest[6..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        if lower_bytes.get(j..).is_some_and(|rest| {
+            rest.starts_with(b"bearer")
+                && rest
+                    .get(6)
+                    .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-')
         }) {
             j += 6;
             while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
