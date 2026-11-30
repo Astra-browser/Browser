@@ -470,7 +470,50 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
                 "fetch: extraction failed; the existing engine/ was not touched: {e}"
             ));
         }
-        fs::write(staging.join(".forge-fetch-ok"), &want).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::write(staging.join(".forge-fetch-ok"), &want) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!(
+                "fetch: cannot write the extraction marker; the existing engine/ was not \
+                 touched: {e}"
+            ));
+        }
+        // Baseline commit before publishing, so a git failure leaves the live tree alone.
+        if !staging.join(".git").exists() {
+            let baseline = (|| -> Result<(), String> {
+                run_cmd("git", &["init", "-q"], &staging)?;
+                let exclude = staging.join(".git/info/exclude");
+                if let Some(parent) = exclude.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                let mut text = fs::read_to_string(&exclude).unwrap_or_default();
+                if !text.lines().any(|line| line.trim() == ".forge-fetch-ok") {
+                    text.push_str(".forge-fetch-ok\n");
+                    fs::write(&exclude, text).map_err(|e| e.to_string())?;
+                }
+                run_cmd("git", &["add", "-A"], &staging)?;
+                run_cmd(
+                    "git",
+                    &[
+                        "-c",
+                        "user.name=forge",
+                        "-c",
+                        "user.email=forge@local",
+                        "commit",
+                        "-qm",
+                        &format!("baseline: firefox {version}"),
+                    ],
+                    &staging,
+                )?;
+                Ok(())
+            })();
+            if let Err(e) = baseline {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(format!(
+                    "fetch: cannot record the extraction baseline; the existing engine/ was not \
+                     touched: {e}"
+                ));
+            }
+        }
         println!("fetch: resetting engine/ to the approved archive");
         let backup = if engine.exists() {
             let backup = root.join("out").join(format!(
@@ -503,33 +546,6 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
                 "fetch: previous engine/ kept at {} (delete it once its work is exported)",
                 backup.display()
             );
-        }
-        // Baseline commit so applied patches are real diffs.
-        if !engine.join(".git").exists() {
-            run_cmd("git", &["init", "-q"], &engine)?;
-            let exclude = engine.join(".git/info/exclude");
-            if let Some(parent) = exclude.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let mut text = fs::read_to_string(&exclude).unwrap_or_default();
-            if !text.lines().any(|line| line.trim() == ".forge-fetch-ok") {
-                text.push_str(".forge-fetch-ok\n");
-                fs::write(&exclude, text).map_err(|e| e.to_string())?;
-            }
-            run_cmd("git", &["add", "-A"], &engine)?;
-            run_cmd(
-                "git",
-                &[
-                    "-c",
-                    "user.name=forge",
-                    "-c",
-                    "user.email=forge@local",
-                    "commit",
-                    "-qm",
-                    &format!("baseline: firefox {version}"),
-                ],
-                &engine,
-            )?;
         }
     } else {
         println!("fetch: engine/ already at {version}");
@@ -3296,6 +3312,58 @@ mod tests {
         assert!(
             scratch.is_empty(),
             "no staging or backup left behind: {scratch:?}"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_leaves_the_engine_tree_when_the_baseline_fails() {
+        let root = fetch_root(
+            "baseline-fails",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"old mach\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Ok(String::new()),
+                "git" => Err("git: cannot commit baseline".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(
+            err.contains("cannot record the extraction baseline"),
+            "{err}"
+        );
+        assert_eq!(
+            fs::read(engine.join("mach")).unwrap(),
+            b"old mach\n",
+            "a baseline failure leaves the live tree in place"
+        );
+        let scratch: Vec<String> = fs::read_dir(root.join("out"))
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                (name.starts_with("engine-fetch-") || name.starts_with("engine-before-fetch-"))
+                    .then_some(name)
+            })
+            .collect();
+        assert!(
+            scratch.is_empty(),
+            "staging is removed on failure: {scratch:?}"
         );
         fs::remove_dir_all(&root).unwrap();
     }
