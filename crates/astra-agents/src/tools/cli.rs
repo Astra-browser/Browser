@@ -5,15 +5,35 @@
 //! CLI wrapper tools (P6-T03): `gh` as the worked example.
 //!
 //! The pattern: one tool per wrapped binary, read-only subcommands and
-//! options allow-listed before anything spawns, a [`CliRunner`] seam so
+//! options allow-listed before anything spawns, and a [`CliRunner`] seam so
 //! unit tests inject [`FakeCli`] while one test runs the live runner
 //! against a mocked `gh` binary (a temp shell script speaking just enough
-//! `gh` to prove argv plumbing end to end). No shell is ever involved.
-//! The approval hook calls into [`crate::approvals::classify`].
+//! `gh` to prove argv plumbing end to end). No shell is ever involved. The
+//! live runner gives every child a deadline and a bounded stdout/stderr
+//! budget and kills it when either is exceeded. The approval hook calls into
+//! [`crate::approvals::classify`].
 
 use serde::Deserialize;
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use super::command::DEFAULT_TIMEOUT_MS;
 use super::{parse_args, AgentTool, ToolCall, ToolError, ToolResult};
+
+/// Maximum bytes captured from one child stream (stdout or stderr). The
+/// combined ceiling per call is twice this. A child that writes past it is
+/// killed, not drained.
+pub const MAX_STREAM_BYTES: usize = 128 * 1024;
+
+/// Read chunk size for the pump threads.
+const READ_CHUNK_BYTES: usize = 8 * 1024;
+
+/// How long the main thread waits for a pump after the child is gone. A
+/// descendant that inherited the pipe can otherwise hold it open forever;
+/// the call fails closed instead of blocking on it.
+const PUMP_GRACE_MS: u64 = 250;
 
 /// How an allow-listed option consumes argv.
 #[derive(Clone, Copy)]
@@ -183,40 +203,184 @@ pub trait CliRunner: Send + Sync {
     fn run(&self, args: &[String]) -> Result<String, ToolError>;
 }
 
-/// Live runner: spawns `program` directly with the validated argv.
+/// Live runner: spawns `program` directly with the validated argv, under a
+/// deadline and a per-stream output budget.
 #[derive(Clone, Debug)]
 pub struct LiveCliRunner {
     program: String,
+    timeout: Duration,
+    max_stream_bytes: usize,
 }
 
 impl LiveCliRunner {
-    /// New runner for `program` (default `"gh"`; tests point it at a mock).
+    /// New runner for `program` (default `"gh"`; tests point it at a mock)
+    /// with the production deadline and output budget.
     pub fn new(program: impl Into<String>) -> Self {
+        Self::with_limits(
+            program,
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+            MAX_STREAM_BYTES,
+        )
+    }
+
+    /// Runner with explicit budgets. Private: production callers cannot
+    /// widen the bounds; tests use it to keep their probes fast.
+    fn with_limits(program: impl Into<String>, timeout: Duration, max_stream_bytes: usize) -> Self {
         Self {
             program: program.into(),
+            timeout,
+            max_stream_bytes,
         }
+    }
+}
+
+/// One child stream pump: the data channel and the overrun flag the wait
+/// loop watches. Both travel together, so they live in one type.
+struct Pump {
+    receiver: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+    overrun: Arc<AtomicBool>,
+}
+
+impl Pump {
+    /// True once the stream wrote past the cap.
+    fn overran(&self) -> bool {
+        self.overrun.load(Ordering::Relaxed)
+    }
+
+    /// Wait up to `PUMP_GRACE_MS` for the pump, failing closed on a read
+    /// error, a stuck reader or a panicked thread.
+    fn collect(&self) -> Result<Vec<u8>, ToolError> {
+        match self
+            .receiver
+            .recv_timeout(Duration::from_millis(PUMP_GRACE_MS))
+        {
+            Ok(Ok(data)) => Ok(data),
+            Ok(Err(reason)) => Err(ToolError::Failed(reason)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(ToolError::Failed(
+                "CLI output reader did not finish".to_owned(),
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(ToolError::Failed("CLI output reader panicked".to_owned()))
+            }
+        }
+    }
+}
+
+/// Drain one child stream into at most `cap` bytes.
+///
+/// A pump stops reading the moment it overruns so the wait loop can kill the
+/// child instead of letting it fill memory or block on a full pipe. A fatal
+/// read error is reported as such; only EOF ends collection cleanly.
+fn pump_stream(mut reader: impl Read + Send + 'static, cap: usize) -> Pump {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let overrun = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&overrun);
+    std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        let mut chunk = [0u8; READ_CHUNK_BYTES];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let remaining = cap.saturating_sub(collected.len());
+                    if read > remaining {
+                        collected.extend_from_slice(&chunk[..remaining]);
+                        flag.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    collected.extend_from_slice(&chunk[..read]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    let _ = sender.send(Err(format!("CLI output read failed: {e}")));
+                    return;
+                }
+            }
+        }
+        let _ = sender.send(Ok(collected));
+    });
+    Pump { receiver, overrun }
+}
+
+/// Kill the child, reap it, and let both pumps settle before an error is
+/// returned. A descendant that inherited a pipe can hold it open past the
+/// kill, so each pump is given only `PUMP_GRACE_MS`; the call fails closed
+/// either way.
+fn terminate(child: &mut std::process::Child, pumps: [&Pump; 2]) {
+    let _ = child.kill();
+    let _ = child.wait();
+    for pump in pumps {
+        let _ = pump.collect();
     }
 }
 
 impl CliRunner for LiveCliRunner {
     fn run(&self, args: &[String]) -> Result<String, ToolError> {
         let mut command = std::process::Command::new(&self.program);
-        command.args(args).env_clear();
+        command
+            .args(args)
+            .env_clear()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         for (name, value) in child_env() {
             command.env(name, value);
         }
-        let output = command
-            .output()
+        let mut child = command
+            .spawn()
             .map_err(|e| ToolError::Failed(format!("cannot start {}: {e}", self.program)))?;
-        if !output.status.success() {
+        // Take the pipes before waiting: a child that fills the pipe buffer
+        // would otherwise block until the deadline for no reason.
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| ToolError::Failed("CLI stdout is not piped".to_owned()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| ToolError::Failed("CLI stderr is not piped".to_owned()))?;
+        let stdout_pump = pump_stream(stdout, self.max_stream_bytes);
+        let stderr_pump = pump_stream(stderr, self.max_stream_bytes);
+
+        let start = Instant::now();
+        let status = loop {
+            let done = child
+                .try_wait()
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            if let Some(status) = done {
+                break status;
+            }
+            if stdout_pump.overran() || stderr_pump.overran() {
+                terminate(&mut child, [&stdout_pump, &stderr_pump]);
+                return Err(ToolError::Failed(format!(
+                    "{} output exceeded {} bytes per stream; child terminated",
+                    self.program, self.max_stream_bytes
+                )));
+            }
+            if start.elapsed() >= self.timeout {
+                terminate(&mut child, [&stdout_pump, &stderr_pump]);
+                return Err(ToolError::Timeout(self.timeout.as_millis() as u64));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+
+        let stdout = stdout_pump.collect()?;
+        let stderr = stderr_pump.collect()?;
+        if stdout_pump.overran() || stderr_pump.overran() {
+            return Err(ToolError::Failed(format!(
+                "{} output exceeded {} bytes per stream; child terminated",
+                self.program, self.max_stream_bytes
+            )));
+        }
+        if !status.success() {
             return Err(ToolError::Failed(format!(
                 "{} exited {}: {}",
                 self.program,
-                output.status.code().unwrap_or(-1),
-                String::from_utf8_lossy(&output.stderr).trim(),
+                status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&stderr).trim(),
             )));
         }
-        String::from_utf8(output.stdout)
+        String::from_utf8(stdout)
             .map_err(|_| ToolError::Failed("CLI output is not valid UTF-8".to_owned()))
     }
 }
@@ -647,5 +811,94 @@ mod tests {
         assert_eq!(tool.schema()["type"], serde_json::json!("object"));
         assert!(tool.schema()["properties"]["args"].is_object());
         assert_eq!(tool.action_class(), classify("gh"));
+    }
+
+    /// A fresh temp directory for one live-runner probe.
+    fn probe_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "astra-gh-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("probe dir");
+        dir
+    }
+
+    /// Writes a mock `gh` executable with the given per-platform body.
+    fn mock_gh(dir: &std::path::Path, windows: &str, unix: &str) -> std::path::PathBuf {
+        let windows_mode = cfg!(windows);
+        let bin = if windows_mode {
+            dir.join("gh.cmd")
+        } else {
+            dir.join("gh")
+        };
+        std::fs::write(&bin, if windows_mode { windows } else { unix }).expect("mock gh");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin, perms).expect("chmod");
+        }
+        bin
+    }
+
+    // Encodes F-005: the live runner used `Command::output`, so one
+    // allow-listed read collected a child's stdout without a byte budget and
+    // grew the parent's memory with it (268 MB at +1281 MiB RSS in the
+    // finding). A child that writes past `MAX_STREAM_BYTES` is now killed and
+    // the call fails, rather than returning the unbounded body.
+    #[test]
+    fn live_runner_caps_child_output_and_kills_the_writer() {
+        let dir = probe_dir("output-cap");
+        let payload = dir.join("payload.bin");
+        std::fs::write(&payload, "A".repeat(MAX_STREAM_BYTES + 1024)).expect("payload");
+        let bin = mock_gh(
+            &dir,
+            &format!("@echo off\r\ntype \"{}\"\r\n", payload.display()),
+            "#!/bin/sh\ncat \"$(dirname \"$0\")/payload.bin\"\n",
+        );
+        let tool = GhTool::new(LiveCliRunner::new(bin.to_string_lossy().to_string()));
+        let result = tool
+            .execute(&ToolCall::new("gh", "c1", r#"{"args":["issue","list"]}"#))
+            .expect("allowed call");
+        let error = result.error.clone().unwrap_or_default();
+        assert!(
+            !result.is_ok(),
+            "runner returned {} bytes instead of failing at the cap",
+            result.output_json.unwrap_or_default().len()
+        );
+        assert!(error.contains("exceeded"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Encodes the other half of F-005: a silent child had no deadline, so one
+    // read blocked the caller for as long as the child lived. `with_limits`
+    // exists so this probe can prove the kill without waiting 30 seconds.
+    #[test]
+    fn live_runner_kills_a_silent_child_at_the_deadline() {
+        let dir = probe_dir("deadline");
+        let bin = mock_gh(
+            &dir,
+            "@echo off\r\nping -n 30 127.0.0.1 >nul\r\n",
+            "#!/bin/sh\nsleep 30\n",
+        );
+        let limit = Duration::from_millis(300);
+        let tool = GhTool::new(LiveCliRunner::with_limits(
+            bin.to_string_lossy().to_string(),
+            limit,
+            MAX_STREAM_BYTES,
+        ));
+        let started = Instant::now();
+        let result = tool.execute(&ToolCall::new("gh", "c1", r#"{"args":["issue","list"]}"#));
+        assert_eq!(result, Err(ToolError::Timeout(300)));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "deadline did not stop the silent child"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
