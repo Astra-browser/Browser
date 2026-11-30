@@ -1,19 +1,21 @@
 {
   "finding": "F-007",
   "issue": "https://gitlab.com/kyoiske/astra/-/issues/39",
-  "surface": "crates/astra-core/src/logging.rs (redact_text, mask_marker, is_secret_key) and the RedactingSink daily log file",
-  "method": "Drive the public redactor and the real init_logging daily file: the message prefixes a U+0130 (two bytes, lowercases to three: i + U+0307) before password=PW7-secret, with a 🌟 control whose lowercase form keeps its byte length.",
+  "surface": "crates/astra-core/src/logging.rs (redact_text, mask_marker, is_secret_key), the RedactingSink daily log file, and DiagnosticsBundle::to_redacted_json",
+  "method": "Drive the public redactor, the real init_logging daily file, and a diagnostics bundle whose log_tail carries the line: the message prefixes a U+0130 (two bytes, lowercases to three: i + U+0307) before password=PW7-secret, with a 🌟 control whose lowercase form keeps its byte length.",
   "base": {
     "commit": "2c7637c708ed801a83aa3bef4e94ece42fa59d13",
     "redact_text": "İ password=PW7-secret",
-    "log_file": "{\"timestamp\":\"2026-11-30T15:54:19.039569Z\",\"level\":\"INFO\",\"fields\":{\"message\":\"İ password=PW7-secret\"},\"target\":\"f007_log_redaction\"}",
+    "log_file": "{\"timestamp\":\"2026-11-30T16:07:12.030624Z\",\"level\":\"INFO\",\"fields\":{\"message\":\"İ password=PW7-secret\"},\"target\":\"f007_log_redaction\"}",
+    "diagnostics_export": "{\"log_tail\":[\"İ password=PW7-secret\"],...}",
     "escaped": true
   },
   "head": {
     "branch": "security/f-007-log-redaction",
     "redact_text": "İ password=[REDACTED]",
     "log_file": "message carries İ password=[REDACTED]",
+    "diagnostics_export": "log_tail carries İ password=[REDACTED]",
     "escaped": false
   },
-  "check": "cargo test -p astra-core --test f007_log_redaction (2 tests: the public redactor masks every length-changing prefix, and the real daily log file never receives the value; both fail on 2c7637c7 with `secret survived for \"İ \"` and `secret reached the log file for \"İ \"`, both pass on the branch)"
+  "check": "cargo test -p astra-core --test f007_log_redaction (3 tests: the public redactor, the real daily log file, and the diagnostics export reject every length-changing prefix; all three fail on 2c7637c7 with `secret survived for \"İ \"` / `secret reached the log file for \"İ \"` / `secret reached the diagnostics export for \"İ \"`, and pass on the branch)"
 }
