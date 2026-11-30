@@ -255,15 +255,14 @@ fn fetch_verified_archive(
         ],
         root,
     ) {
+        let _ = fs::remove_file(asc);
         if let Some(p) = &new_archive {
-            let _ = fs::remove_file(p);
-        }
-        if let Some(p) = &new_asc {
             let _ = fs::remove_file(p);
         }
         return Err(format!(
             "fetch: refusing to use {url} without a valid detached signature from \
-             {signature_url}: {e}\n  hint: import Mozilla's release key, then retry:\n  \
+             {signature_url}: {e}\n  the cached signature was discarded; the next fetch \
+             downloads it again\n  hint: import Mozilla's release key, then retry:\n  \
              gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys \
              14F26682D0916CDD81E37B6D61B7B526D98F0353"
         ));
@@ -2465,7 +2464,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_reverifies_a_complete_cache_before_the_extraction_marker() {
+    fn fetch_verifies_a_complete_cache_and_discards_a_bad_signature() {
         let root = fetch_root(
             "complete-cache",
             "https://dist.example/firefox-src.tar.xz.asc",
@@ -2503,6 +2502,14 @@ mod tests {
             "the cached pair is verified: {calls:?}"
         );
         assert!(!calls.iter().any(|c| c.starts_with("tar ")), "{calls:?}");
+        assert!(
+            !dist.join("firefox-src.tar.xz.asc").exists(),
+            "a cached signature that does not verify is discarded"
+        );
+        assert!(
+            dist.join("firefox-src.tar.xz").exists(),
+            "the cached archive is kept"
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 
