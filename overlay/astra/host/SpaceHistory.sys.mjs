@@ -45,7 +45,7 @@ import {
   __spacesState,
   __tabsState,
 } from "./Tabs.sys.mjs";
-import { HistoryCall } from "./HistoryCall.sys.mjs";
+import { HistoryCall, rangeSeconds } from "./HistoryCall.sys.mjs";
 import { Favicons, originOf } from "./Favicons.sys.mjs";
 import { __nativeBinding } from "./SplitView.sys.mjs";
 
@@ -61,13 +61,6 @@ const MAX_VISITS = 20000;
 
 /** A visit time above this is a legacy millisecond stamp, not seconds. */
 const MILLISECOND_FLOOR = 100_000_000_000;
-
-/** Rolling windows, in seconds, matching the `HistoryRange` scopes. */
-const RANGE_SECONDS = {
-  hour: 60 * 60,
-  day: 24 * 60 * 60,
-  week: 7 * 24 * 60 * 60,
-};
 
 let _index = null; // Map url -> entry
 let _watermarks = null; // Map space_id -> generation
@@ -214,6 +207,21 @@ function trimVisits(index) {
   }
 }
 
+/**
+ * A visit id is the page cursor, so it must be unique across the whole index.
+ * Two windows merge independently allocated ids through `flush`; a collision
+ * is reassigned here before the merge is written or read.
+ */
+function dedupeVisitIds(index) {
+  const seen = new Set();
+  for (const row of index.values()) {
+    for (const visit of row.visits) {
+      if (seen.has(visit.id)) visit.id = rowId(null);
+      seen.add(visit.id);
+    }
+  }
+}
+
 function load() {
   if (_index) return _index;
   _index = new Map();
@@ -229,6 +237,7 @@ function load() {
         _index.set(`${entry.space_id}\u0000${entry.url}`, entry);
       }
     }
+    dedupeVisitIds(_index);
   } catch {
     _index = new Map();
   }
@@ -344,6 +353,7 @@ function flush() {
   const marks = watermarks({ refresh: true });
   const merged = new Map(persistedIndex(marks));
   for (const [key, row] of purgeCleared(marks)) merged.set(key, row);
+  dedupeVisitIds(merged);
   trimVisits(merged);
   const rows = [...merged.values()].sort((a, b) => b.visited_at - a.visited_at);
   try {
@@ -385,7 +395,7 @@ export function spaceVisits(
   { showOther = false, query = "", range = "everything", before = null, limit = PAGE_LIMIT, now = Date.now() } = {},
 ) {
   const space = typeof spaceId === "string" ? spaceId : "";
-  const span = RANGE_SECONDS[range];
+  const span = rangeSeconds(range);
   const begin = span ? visitSeconds(now) - span : 0;
   const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
   const matched = [];
@@ -420,7 +430,11 @@ export function spaceVisits(
   let start = 0;
   if (typeof before === "string" && before !== "") {
     const at = matched.findIndex((row) => String(row.id) === before);
-    if (at >= 0) start = at + 1;
+    // A cursor this space no longer holds (cleared, trimmed, or another
+    // window's) ends the listing instead of restarting it, so a stale cursor
+    // cannot re-serve pages forever.
+    if (at < 0) return { visits: [], next: null };
+    start = at + 1;
   }
   const size = Math.min(MAX_PAGE, Math.max(1, Number(limit) || PAGE_LIMIT));
   const pageRows = matched.slice(start, start + size);
@@ -445,14 +459,9 @@ export function noteVisit({ url, space_id = "", title = "", visited_at = 0, priv
   const key = `${space}\u0000${clean}`;
   const existing = index.get(key);
   const at = visitSeconds(visited_at) || visitSeconds(Date.now());
-  const latest = existing?.visits?.[0];
-  // The native commit is the one recorder; a repeat note in the same second
-  // is that same visit, not a second one.
-  const visits = latest?.at === at
-    ? existing.visits
-    : [{ id: rowId(null), at }, ...(existing?.visits ?? [])]
-        .sort((a, b) => b.at - a.at || b.id - a.id)
-        .slice(0, MAX_VISITS_PER_ROW);
+  const visits = [{ id: rowId(null), at }, ...(existing?.visits ?? [])]
+    .sort((a, b) => b.at - a.at || b.id - a.id)
+    .slice(0, MAX_VISITS_PER_ROW);
   index.set(key, {
     url: clean,
     space_id: space,
@@ -480,6 +489,65 @@ export function noteTabVisit(astraTabId, url, title = "") {
   } catch {
     return { recorded: false, reason: "no_such_tab" };
   }
+}
+
+/**
+ * Record a page title on the tab's own space row. A space page shows the title
+ * its own tab carried, never the shared Places title another space may have
+ * written last.
+ */
+export function noteTabTitle(astraTabId, title) {
+  try {
+    const tab = __tabsState()?.tabs?.get(astraTabId);
+    if (!tab || tab.private === true) return false;
+    if (typeof title !== "string" || title === "") return false;
+    const space = ownedSpace(tab.space_id);
+    const clean = normalise(tab.url);
+    if (!space || clean === "") return false;
+    const row = load().get(`${space}\u0000${clean}`);
+    if (!row) return false;
+    const cleanTitle = title.slice(0, 300);
+    if (row.title === cleanTitle) return false;
+    row.title = cleanTitle;
+    scheduleFlush();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The explicit profile-wide page, read from Places as the engine holds it. */
+async function profilePage({ request_id = "", profile = "default", query = "", before = null, range = "everything", limit = PAGE_LIMIT } = {}) {
+  let cursor = typeof before === "string" && before !== "" ? before : null;
+  let out = [];
+  let rawLast = null;
+  let exhausted = false;
+  for (let page = 0; page < MAX_SCAN_PAGES && out.length < limit && !exhausted; page += 1) {
+    const reply = await HistoryCall.call({
+      profile,
+      call: {
+        kind: "page",
+        query: typeof query === "string" ? query : "",
+        range: typeof range === "string" ? range : "everything",
+        before: cursor,
+        limit: 200,
+      },
+    });
+    if (!reply || reply.kind !== "page") return err(request_id, "history_unavailable", "the history store is not reachable");
+    const rows = Array.isArray(reply.visits) ? reply.visits : [];
+    out = out.concat(rows);
+    rawLast = rows.length > 0 ? rows[rows.length - 1].id : null;
+    cursor = reply.next ?? null;
+    exhausted = cursor === null || rows.length === 0;
+  }
+  out = out.slice(0, limit);
+  return ok(request_id, {
+    kind: "page",
+    profile,
+    scope: "profile",
+    visits: out,
+    next: exhausted ? null : (out[out.length - 1]?.id ?? rawLast),
+  });
 }
 
 export const SpaceHistory = {
@@ -550,7 +618,7 @@ export const SpaceHistory = {
     const size = Math.min(MAX_PAGE, Math.max(1, Number(limit) || PAGE_LIMIT));
     const showOther = show_other === true;
     if (showOther) {
-      return SpaceHistory.profilePage({ request_id, profile, query, before, range, limit: size });
+      return profilePage({ request_id, profile, query, before, range, limit: size });
     }
     // A space page is projected from this space's own index rows. Places is
     // not read for visits here at all, so another space's visit cannot be
@@ -562,7 +630,6 @@ export const SpaceHistory = {
       limit: size,
     });
     const urls = page.visits.map((row) => row.url);
-    const titles = await HistoryCall.titles(urls);
     const icons = await Favicons.ensureForUrls({ urls });
     return ok(request_id, {
       kind: "page",
@@ -572,45 +639,11 @@ export const SpaceHistory = {
       visits: page.visits.map((row) => ({
         id: String(row.id),
         url: row.url,
-        title: row.title || titles.get(row.url) || "",
+        title: row.title,
         visited_at: String(row.visited_at),
         icon: icons.get(originOf(row.url)) ?? null,
       })),
       next: page.next,
-    });
-  },
-
-  /** The explicit profile-wide page, read from Places as the engine holds it. */
-  async profilePage({ request_id = "", profile = "default", query = "", before = null, range = "everything", limit = PAGE_LIMIT } = {}) {
-    let cursor = typeof before === "string" && before !== "" ? before : null;
-    let out = [];
-    let rawLast = null;
-    let exhausted = false;
-    for (let page = 0; page < MAX_SCAN_PAGES && out.length < limit && !exhausted; page += 1) {
-      const reply = await HistoryCall.call({
-        profile,
-        call: {
-          kind: "page",
-          query: typeof query === "string" ? query : "",
-          range: typeof range === "string" ? range : "everything",
-          before: cursor,
-          limit: 200,
-        },
-      });
-      if (!reply || reply.kind !== "page") return err(request_id, "history_unavailable", "the history store is not reachable");
-      const rows = Array.isArray(reply.visits) ? reply.visits : [];
-      out = out.concat(rows);
-      rawLast = rows.length > 0 ? rows[rows.length - 1].id : null;
-      cursor = reply.next ?? null;
-      exhausted = cursor === null || rows.length === 0;
-    }
-    out = out.slice(0, limit);
-    return ok(request_id, {
-      kind: "page",
-      profile,
-      scope: "profile",
-      visits: out,
-      next: exhausted ? null : (out[out.length - 1]?.id ?? rawLast),
     });
   },
 

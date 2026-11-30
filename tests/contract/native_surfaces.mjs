@@ -337,7 +337,7 @@ check(
     spacePage.visits[0].url === "https://f035.example/shared" &&
     spacePage.visits[0].title === "recorded in space-2",
 );
-check("a space page never reads the global visit store", placesListCalls === 0);
+check("a space page never asks the visit store for visits", placesListCalls === 0);
 const sharedRow = { url: "https://f035.example/shared", space_id: "space-1", visited_at: 1000 };
 check(
   "another space's row is refused for the same url",
@@ -361,6 +361,80 @@ const profilePage = await SpaceHistory.SpaceHistory.list({
 check(
   "the explicit profile scope still reads the global store",
   profilePage.kind === "page" && profilePage.visits.length === 2 && placesListCalls === 1,
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://f035.example/shared", space_id: "space-2", title: "", visited_at: 2000 },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const untitled = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a space page does not borrow the shared page title another space wrote",
+  untitled.kind === "page" && untitled.visits.length === 1 && untitled.visits[0].title === "",
+);
+historyPrefs.set(HISTORY_INDEX_PREF, "[]");
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+SpaceHistory.noteVisit({
+  url: "https://f035.example/fragment#scrolled",
+  space_id: "space-2",
+  visited_at: 6000,
+});
+const fragment = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a visited fragment is stored without it",
+  fragment.kind === "page" && fragment.visits.length === 1 && fragment.visits[0].url === "https://f035.example/fragment",
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    { url: "https://f035.example/legacy", space_id: "space-2", title: "legacy", visited_at: 4000 },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const legacyFirst = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+SpaceHistory.__flushSpaceHistory();
+SpaceHistory.__resetSpaceHistoryForTests();
+const legacySecond = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 50 });
+check(
+  "a legacy row keeps its cursor across a flush and a reload",
+  legacyFirst.visits.length === 1 &&
+    legacyFirst.visits[0].id === legacySecond.visits[0]?.id,
+);
+historyPrefs.set(
+  HISTORY_INDEX_PREF,
+  JSON.stringify([
+    {
+      url: "https://f035.example/dup-a",
+      space_id: "space-2",
+      title: "dup a",
+      visited_at: 3000,
+      visits: [{ id: 9, at: 3000 }],
+    },
+    {
+      url: "https://f035.example/dup-b",
+      space_id: "space-2",
+      title: "dup b",
+      visited_at: 2000,
+      visits: [{ id: 9, at: 2000 }],
+    },
+  ]),
+);
+SpaceHistory.__resetSpaceHistoryForTests();
+const dupFirst = await SpaceHistory.SpaceHistory.list({ space_id: "space-2", profile: "default", limit: 1 });
+const dupSecond = await SpaceHistory.SpaceHistory.list({
+  space_id: "space-2",
+  profile: "default",
+  limit: 1,
+  before: dupFirst.next,
+});
+check(
+  "a duplicate visit id across rows is reassigned so paging still advances",
+  dupFirst.visits[0].url === "https://f035.example/dup-a" &&
+    dupSecond.visits.length === 1 &&
+    dupSecond.visits[0].url === "https://f035.example/dup-b",
 );
 historyPrefs.set(
   HISTORY_INDEX_PREF,

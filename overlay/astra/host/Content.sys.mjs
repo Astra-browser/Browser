@@ -40,7 +40,7 @@ import { Media } from "./Media.sys.mjs";
 import { chooseMedia } from "./MediaSelection.sys.mjs";
 import { Blocker } from "./Blocker.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
-import { __flushSpaceHistory, noteTabVisit } from "./SpaceHistory.sys.mjs";
+import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
 import { userContextForSpace } from "./Containers.sys.mjs";
 import {
@@ -297,6 +297,7 @@ export function makeProgressListener({
   tabIdOf,
   commit = __commitExternal,
   setTitle,
+  onTitle,
   onErrorPage,
   onCommit,
   onStop,
@@ -342,6 +343,7 @@ export function makeProgressListener({
         // into a localized product.
         if (typeof titleBlocked === "function" && titleBlocked(id)) return;
         resolveTitle(id, title);
+        if (typeof onTitle === "function") onTitle(id, title);
       } catch {
         // Ignore listener failures, as above.
       }
@@ -1444,6 +1446,7 @@ export const Content = {
           }
         } else if (typeof title === "string" && title !== "") {
           void Tabs.setTitle({ astra_tab_id: id, title });
+          noteTabTitle(id, title);
         }
       }
       // Sound and mute are native tab attributes; they are the fallback when
@@ -1577,6 +1580,9 @@ export const Content = {
         // a model `nav.committed` only starts the load this listener commits,
         // so noting there too would book one navigation twice.
         if (!isPrivateWindow(win)) noteTabVisit(id, url);
+      },
+      onTitle: (id, title) => {
+        noteTabTitle(id, title);
       },
       onStop: (id, browser) => {
         // A load can stop without a commit (a bfcache traversal, a cancelled
