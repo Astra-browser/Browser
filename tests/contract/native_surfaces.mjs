@@ -249,6 +249,26 @@ historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
 historyPrefs.set(HISTORY_INDEX_PREF, "[]");
 const afterRemoteClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
 check("a read drops a cached row another window cleared", cachedRead.entries === 1 && afterRemoteClear.entries === 0);
+// A watermark write that fails must not let this process's flush re-merge the
+// rows the clear deleted from the index.
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([staleRow]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const beforeFailedClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+const realSetStringPref = globalThis.Services.prefs.setStringPref;
+globalThis.Services.prefs.setStringPref = function setStringPref(name, value) {
+  if (name === HISTORY_WATERMARK_PREF) throw new Error("watermark pref is locked");
+  return realSetStringPref.call(this, name, value);
+};
+const failedClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+globalThis.Services.prefs.setStringPref = realSetStringPref;
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterFailedClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check("a failed watermark write is reported", failedClear.error?.code === "unavailable");
+check(
+  "a failed watermark write still removes the row from the index",
+  beforeFailedClear.entries === 1 && afterFailedClear.entries === 0,
+);
 delete globalThis.Services;
 
 // --- per-space extensions --------------------------------------------------

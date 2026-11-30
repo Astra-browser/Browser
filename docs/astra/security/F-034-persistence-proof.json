@@ -3,11 +3,11 @@
   "issue": "https://gitlab.com/kyoiske/astra/-/issues/66",
   "surface": "overlay/astra/host/SpaceHistory.sys.mjs",
   "command": "node tests/contract/native_surfaces.mjs",
-  "method": "Drive the real module through a fake profile pref store: seed astra.history.spaces.v1 with one visit, clear the space, then discard the module cache with __resetSpaceHistoryForTests and read status again, which re-reads the persisted pref store exactly as a restart does. A later check writes the pre-clear row back into the store, as a second window that cached it would on its next flush, and requires the watermark to reject it. The cold-index checks clear a post-clear visit before anything loaded the index, so the snapshot must see the rows the watermark has not yet raised over. The flush check keeps the row in a live cache, clears it in another window by writing the watermark and index prefs, and requires this window's own flush to drop the cached row. The read check does the same and requires status to drop it without a flush. No packaged Windows build exists in this worktree, so this is the persistence path rather than a live browser probe.",
+  "method": "Drive the real module through a fake profile pref store: seed astra.history.spaces.v1 with one visit, clear the space, then discard the module cache with __resetSpaceHistoryForTests and read status again, which re-reads the persisted pref store exactly as a restart does. A later check writes the pre-clear row back into the store, as a second window that cached it would on its next flush, and requires the watermark to reject it. The cold-index checks clear a post-clear visit before anything loaded the index, so the snapshot must see the rows the watermark has not yet raised over. The flush and read checks keep the row in a live cache, clear it in another window by writing the watermark and index prefs, and require this window's own flush and read to drop it. The failure checks make setStringPref(WATERMARK_PREF) throw while the index write succeeds, and require an error reply plus an index with no cleared row. No packaged Windows build exists in this worktree, so this is the persistence path rather than a live browser probe.",
   "base": {
     "commit": "a259dad3",
     "exit": 1,
-    "checks": "145/152",
+    "checks": "145/154",
     "failed": [
       "the persisted index no longer holds the cleared url",
       "a cleared visit does not survive a restart",
@@ -15,27 +15,38 @@
       "clear sees rows on a cold index",
       "clear removes a cold index row from the persisted index",
       "flush drops a stale cached row below the watermark",
-      "a read drops a cached row another window cleared"
+      "a read drops a cached row another window cleared",
+      "a failed watermark write is reported",
+      "a failed watermark write still removes the row from the index"
     ]
   },
   "intermediate": [
     {
       "commit": "3bf12bf0",
-      "note": "First fix iteration raised the watermark before loading the index, so a cold clear saw no rows and skipped the Places forget.",
-      "checks": "149/150",
-      "failed": ["clear sees rows on a cold index"]
+      "note": "First fix iteration raised the watermark before loading the index, so a cold clear saw no rows and skipped the Places forget; reads and failed writes were not yet handled.",
+      "checks": "150/154",
+      "failed": [
+        "clear sees rows on a cold index",
+        "a read drops a cached row another window cleared",
+        "a failed watermark write is reported",
+        "a failed watermark write still removes the row from the index"
+      ]
     },
     {
       "commit": "a37278bf",
-      "note": "Persistence, merge and cold-index paths fixed; a stale window's status still served the cached row until its next flush.",
-      "checks": "151/152",
-      "failed": ["a read drops a cached row another window cleared"]
+      "note": "Persistence, merge and cold-index paths fixed; a stale read still served the cached row and a failed watermark write re-merged it.",
+      "checks": "151/154",
+      "failed": [
+        "a read drops a cached row another window cleared",
+        "a failed watermark write is reported",
+        "a failed watermark write still removes the row from the index"
+      ]
     }
   ],
   "head": {
     "branch": "security/f-034-spacehistory-clear",
     "exit": 0,
-    "checks": "152/152",
+    "checks": "154/154",
     "failed": []
   }
 }

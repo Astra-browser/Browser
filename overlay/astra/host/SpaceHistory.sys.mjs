@@ -147,7 +147,21 @@ function readWatermarks() {
 }
 
 function watermarks({ refresh = false } = {}) {
-  if (!_watermarks || refresh) _watermarks = readWatermarks();
+  if (!_watermarks) {
+    _watermarks = readWatermarks();
+    return _watermarks;
+  }
+  if (refresh) {
+    // A generation never decreases, so keep the higher of the persisted table
+    // and this process's cache. If the watermark write failed, the cache still
+    // holds the raised generation and flush drops the rows it protects instead
+    // of re-merging them from the stale persisted table.
+    const persisted = readWatermarks();
+    for (const [space, value] of _watermarks) {
+      if (value > (persisted.get(space) ?? 0)) persisted.set(space, value);
+    }
+    _watermarks = persisted;
+  }
   return _watermarks;
 }
 
@@ -185,12 +199,12 @@ function visibleIndex() {
 
 function persistWatermarks() {
   try {
-    services()?.prefs?.setStringPref(
-      WATERMARK_PREF,
-      JSON.stringify(Object.fromEntries(watermarks())),
-    );
+    const prefs = services()?.prefs;
+    if (!prefs) return false;
+    prefs.setStringPref(WATERMARK_PREF, JSON.stringify(Object.fromEntries(watermarks())));
+    return true;
   } catch {
-    // No profile prefs (Node tests) or a closed profile.
+    return false;
   }
 }
 
@@ -219,9 +233,12 @@ function flush() {
     .sort((a, b) => b.visited_at - a.visited_at)
     .slice(0, MAX_ENTRIES);
   try {
-    services()?.prefs?.setStringPref(INDEX_PREF, JSON.stringify(rows));
+    const prefs = services()?.prefs;
+    if (!prefs) return false;
+    prefs.setStringPref(INDEX_PREF, JSON.stringify(rows));
+    return true;
   } catch {
-    // No profile prefs (Node tests) or a closed profile.
+    return false;
   }
 }
 
@@ -416,9 +433,9 @@ export const SpaceHistory = {
     // stale window's later flush can bring one back.
     const marks = watermarks({ refresh: true });
     marks.set(space, watermarkOf(space, marks) + 1);
-    persistWatermarks();
+    const watermarkPersisted = persistWatermarks();
     for (const row of mine) index.delete(`${row.space_id}\u0000${row.url}`);
-    flush();
+    const indexPersisted = flush();
     const urls = mine.map((row) => row.url).filter((url) => !otherUrls.has(url));
     let removed = 0;
     if (urls.length > 0) {
@@ -428,6 +445,12 @@ export const SpaceHistory = {
       } catch {
         // The index is still cleared; the panel sees the bounded result.
       }
+    }
+    // A clear that could not be written down is not claimed. The in-memory
+    // watermark still keeps this process from re-merging the rows, and the
+    // index write above still removes them when only the watermark failed.
+    if (!watermarkPersisted || !indexPersisted) {
+      return err(request_id, "unavailable", "the clear could not be recorded");
     }
     return ok(request_id, { cleared: mine.length, removed, space_id: space });
   },
