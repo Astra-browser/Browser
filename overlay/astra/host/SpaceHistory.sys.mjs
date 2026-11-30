@@ -431,8 +431,15 @@ export const SpaceHistory = {
     // Raise the space's generation after the snapshot: every row already
     // written belongs to an older generation, so neither the merge below nor a
     // stale window's later flush can bring one back.
+    // Raise past every generation already written for this space, not just the
+    // persisted watermark: after a failed watermark write, rows can carry an
+    // uncommitted generation and a retry must still clear them.
     const marks = watermarks({ refresh: true });
-    marks.set(space, watermarkOf(space, marks) + 1);
+    const nextGeneration = mine.reduce(
+      (high, row) => Math.max(high, generation(row) + 1),
+      watermarkOf(space, marks) + 1,
+    );
+    marks.set(space, nextGeneration);
     const watermarkPersisted = persistWatermarks();
     for (const row of mine) index.delete(`${row.space_id}\u0000${row.url}`);
     const indexPersisted = flush();

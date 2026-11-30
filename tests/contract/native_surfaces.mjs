@@ -269,6 +269,21 @@ check(
   "a failed watermark write still removes the row from the index",
   beforeFailedClear.entries === 1 && afterFailedClear.entries === 0,
 );
+// After a failed watermark write a row can carry a generation above the
+// persisted watermark. The next clear must advance past it, not to it.
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([{ ...staleRow, gen: 1 }]));
+historyPrefs.delete(HISTORY_WATERMARK_PREF);
+SpaceHistory.__resetSpaceHistoryForTests();
+const beforeRecoveryClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+const recoveryClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterRecoveryClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check(
+  "a clear advances past rows written above the persisted watermark",
+  beforeRecoveryClear.entries === 1 &&
+    recoveryClear.cleared === 1 &&
+    afterRecoveryClear.entries === 0,
+);
 delete globalThis.Services;
 
 // --- per-space extensions --------------------------------------------------
