@@ -62,7 +62,7 @@ pub enum LoggingError {
 ///
 /// The secret markers are ASCII, so folding only ASCII keeps one byte per
 /// byte. A full `str::to_lowercase` can change a character's byte length
-/// (`Ä°` becomes `i` plus a combining dot), which would shift every later
+/// (`İ` becomes `i` plus a combining dot), which would shift every later
 /// marker offset against the original bytes.
 fn ascii_fold_bytes(input: &str) -> Vec<u8> {
     input.bytes().map(|b| b.to_ascii_lowercase()).collect()
