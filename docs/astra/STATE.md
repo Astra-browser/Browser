@@ -2874,7 +2874,7 @@ checked only the parent.
 
 ## Security F-031 - favicon fallback read is bounded (2026-11-30, `security/f-031-bounded-work`)
 
-Finding F-031 (`kyoiske/astra#63`, high, CWE-409). Phase 1 recorded
+Finding F-031 (https://gitlab.com/kyoiske/astra/-/issues/63, high, CWE-409). Phase 1 recorded
 STILL-PRESENT on `36863020`: one visit to a 204 KB gzip page through the
 automatic favicon fallback cost +1.04 GB working set (peak 2.2 GB; second visit
 3.4 GB). `fetchIconSource` called `response.text()` and sliced afterwards, so
