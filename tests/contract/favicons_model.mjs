@@ -507,6 +507,9 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
       return {
         ok: true,
         headers: { get: () => "image/png; charset=binary" },
+        async blob() {
+          return { size: icon.length, type: "image/png" };
+        },
         body: new ReadableStream({
           start(controller) {
             controller.enqueue(icon);
@@ -516,6 +519,12 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
       };
     },
     URL: globalThis.URL,
+    FileReader: class {
+      readAsDataURL() {
+        this.result = `data:image/png;base64,${Buffer.from(icon).toString("base64")}`;
+        queueMicrotask(() => this.onload());
+      }
+    },
     DOMParser: class {
       parseFromString() {
         return {
