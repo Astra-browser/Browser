@@ -155,8 +155,8 @@ check("status counts this space", historyStatus.entries >= 1 && historyStatus.sc
 const badHistory = await SpaceHistory.SpaceHistory.call({ profile: "default", call: null });
 check("a malformed history call is refused", badHistory.error?.code === "invalid");
 
-// A clear must survive a reload. The persisted index is shared with other
-// windows, so a flush may only merge rows the user did not delete.
+// F-034: a clear must survive a reload. The persisted index is shared with
+// other windows, so a flush may only merge rows the user did not delete.
 const historyPrefs = new Map();
 globalThis.Services = {
   prefs: {
@@ -201,6 +201,23 @@ SpaceHistory.__flushSpaceHistory();
 SpaceHistory.__resetSpaceHistoryForTests();
 const afterRevisit = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
 check("a fresh visit after a clear survives a restart", revisited.recorded === true && afterRevisit.entries === 1);
+// A clear that arrives before anything loaded the index must still see the
+// rows it is deleting: raising the watermark before the snapshot would hide
+// them and skip both the index delete and the Places forget.
+await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+const coldVisit = SpaceHistory.noteVisit({
+  url: "https://cold.example/secret",
+  space_id: "space-1",
+  visited_at: Date.now(),
+});
+SpaceHistory.__flushSpaceHistory();
+SpaceHistory.__resetSpaceHistoryForTests();
+const coldClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+check("clear sees rows on a cold index", coldVisit.recorded === true && coldClear.cleared === 1);
+check(
+  "clear removes a cold index row from the persisted index",
+  !String(historyPrefs.get(HISTORY_INDEX_PREF)).includes("cold.example"),
+);
 delete globalThis.Services;
 
 // --- per-space extensions --------------------------------------------------

@@ -3,21 +3,29 @@
   "issue": "https://gitlab.com/kyoiske/astra/-/issues/66",
   "surface": "overlay/astra/host/SpaceHistory.sys.mjs",
   "command": "node tests/contract/native_surfaces.mjs",
-  "method": "Drive the real module through a fake profile pref store: seed astra.history.spaces.v1 with one visit, clear the space, then discard the module cache with __resetSpaceHistoryForTests and read status again, which re-reads the persisted pref store exactly as a restart does. The third check writes the pre-clear row back into the store, as a second window that cached it would on its next flush, and requires the watermark to reject it. No packaged Windows build exists in this worktree, so this is the persistence path rather than a live browser probe.",
+  "method": "Drive the real module through a fake profile pref store: seed astra.history.spaces.v1 with one visit, clear the space, then discard the module cache with __resetSpaceHistoryForTests and read status again, which re-reads the persisted pref store exactly as a restart does. A later check writes the pre-clear row back into the store, as a second window that cached it would on its next flush, and requires the watermark to reject it. The cold-index checks clear a post-clear visit before anything loaded the index, so the snapshot must see the rows the watermark has not yet raised over. No packaged Windows build exists in this worktree, so this is the persistence path rather than a live browser probe.",
   "base": {
     "commit": "a259dad3",
     "exit": 1,
-    "checks": "145/148",
+    "checks": "145/150",
     "failed": [
       "the persisted index no longer holds the cleared url",
       "a cleared visit does not survive a restart",
-      "a stale merge does not resurrect a cleared visit"
+      "a stale merge does not resurrect a cleared visit",
+      "clear sees rows on a cold index",
+      "clear removes a cold index row from the persisted index"
     ]
+  },
+  "intermediate": {
+    "commit": "3bf12bf0",
+    "note": "First fix iteration raised the watermark before loading the index, so a cold clear saw no rows and skipped the Places forget. The current head snapshots first.",
+    "checks": "149/150",
+    "failed": ["clear sees rows on a cold index"]
   },
   "head": {
     "branch": "security/f-034-spacehistory-clear",
     "exit": 0,
-    "checks": "148/148",
+    "checks": "150/150",
     "failed": []
   }
 }

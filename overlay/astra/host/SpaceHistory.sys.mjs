@@ -110,7 +110,7 @@ function load() {
     if (Array.isArray(rows)) {
       for (const row of rows) {
         if (!row || typeof row.url !== "string" || typeof row.space_id !== "string") continue;
-        if (generation(row) < watermarkOf(row.space_id, marks)) continue;
+        if (isCleared(row, marks)) continue;
         _index.set(`${row.space_id}\u0000${row.url}`, {
           url: row.url,
           space_id: row.space_id,
@@ -152,12 +152,30 @@ function watermarks({ refresh = false } = {}) {
 }
 
 function watermarkOf(space, marks) {
-  const value = marks.get(space);
-  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  return asGeneration(marks.get(space));
 }
 
 function generation(row) {
-  return Number.isSafeInteger(row?.gen) && row.gen > 0 ? row.gen : 0;
+  return asGeneration(row?.gen);
+}
+
+/** One normalisation for both a row's generation and a space's watermark. */
+function asGeneration(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+/** A row belongs to a clear once its generation is below the space watermark. */
+function isCleared(row, marks) {
+  return generation(row) < watermarkOf(row.space_id, marks);
+}
+
+/** Drop cleared rows from the cache and return what survives the merge. */
+function purgeCleared(marks) {
+  const index = load();
+  for (const [key, row] of index) {
+    if (isCleared(row, marks)) index.delete(key);
+  }
+  return index;
 }
 
 function persistWatermarks() {
@@ -185,19 +203,13 @@ function flush() {
     const existing = JSON.parse(services()?.prefs?.getStringPref(INDEX_PREF, "[]") ?? "[]");
     for (const row of Array.isArray(existing) ? existing : []) {
       if (!row?.url || !row?.space_id) continue;
-      if (generation(row) < watermarkOf(row.space_id, marks)) continue;
+      if (isCleared(row, marks)) continue;
       merged.set(`${row.space_id}\u0000${row.url}`, row);
     }
   } catch {
     // A corrupt row is replaced by this window's index.
   }
-  for (const [key, row] of load()) {
-    if (generation(row) < watermarkOf(row.space_id, marks)) {
-      _index.delete(key);
-      continue;
-    }
-    merged.set(key, row);
-  }
+  for (const [key, row] of purgeCleared(marks)) merged.set(key, row);
   const rows = [...merged.values()]
     .sort((a, b) => b.visited_at - a.visited_at)
     .slice(0, MAX_ENTRIES);
@@ -387,17 +399,19 @@ export const SpaceHistory = {
     }
     const space = ownedSpace(space_id);
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
-    // Raise the space's generation first: every row already written belongs to
-    // an older generation, so neither the merge below nor a stale window's
-    // later flush can bring one back.
-    const marks = watermarks({ refresh: true });
-    marks.set(space, watermarkOf(space, marks) + 1);
-    persistWatermarks();
+    // Snapshot the rows before raising the watermark: load drops rows below it,
+    // so raising first would hide the very URLs the Places forget below needs.
     const index = load();
     const mine = [...index.values()].filter((row) => row.space_id === space);
     const otherUrls = new Set(
       [...index.values()].filter((row) => row.space_id !== space).map((row) => row.url),
     );
+    // Raise the space's generation after the snapshot: every row already
+    // written belongs to an older generation, so neither the merge below nor a
+    // stale window's later flush can bring one back.
+    const marks = watermarks({ refresh: true });
+    marks.set(space, watermarkOf(space, marks) + 1);
+    persistWatermarks();
     for (const row of mine) index.delete(`${row.space_id}\u0000${row.url}`);
     flush();
     const urls = mine.map((row) => row.url).filter((url) => !otherUrls.has(url));
