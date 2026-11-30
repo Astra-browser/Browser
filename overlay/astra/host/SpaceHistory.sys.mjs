@@ -183,6 +183,21 @@ function isCleared(row, marks) {
   return generation(row) < watermarkOf(row.space_id, marks);
 }
 
+/** The persisted index as a Map, with already-cleared rows left out. */
+function persistedIndex(marks) {
+  const rows = new Map();
+  try {
+    const raw = JSON.parse(services()?.prefs?.getStringPref(INDEX_PREF, "[]") ?? "[]");
+    for (const row of Array.isArray(raw) ? raw : []) {
+      if (!row?.url || !row?.space_id || isCleared(row, marks)) continue;
+      rows.set(`${row.space_id}\u0000${row.url}`, row);
+    }
+  } catch {
+    // A corrupt store reads as empty; this window's index still writes.
+  }
+  return rows;
+}
+
 /** Drop cleared rows from the cache and return what survives the merge. */
 function purgeCleared(marks) {
   const index = load();
@@ -217,17 +232,7 @@ function flush() {
   // cache and last-writer-wins would erase its visits. Rows below a space's
   // watermark are the exception: they were deleted, so they never merge back.
   const marks = watermarks({ refresh: true });
-  const merged = new Map();
-  try {
-    const existing = JSON.parse(services()?.prefs?.getStringPref(INDEX_PREF, "[]") ?? "[]");
-    for (const row of Array.isArray(existing) ? existing : []) {
-      if (!row?.url || !row?.space_id) continue;
-      if (isCleared(row, marks)) continue;
-      merged.set(`${row.space_id}\u0000${row.url}`, row);
-    }
-  } catch {
-    // A corrupt row is replaced by this window's index.
-  }
+  const merged = new Map(persistedIndex(marks));
   for (const [key, row] of purgeCleared(marks)) merged.set(key, row);
   const rows = [...merged.values()]
     .sort((a, b) => b.visited_at - a.visited_at)
@@ -423,18 +428,19 @@ export const SpaceHistory = {
     if (!space) return err(request_id, "space_not_owned", "that space is not in this profile");
     // Snapshot the rows before raising the watermark: load drops rows below it,
     // so raising first would hide the very URLs the Places forget below needs.
-    const index = load();
-    const mine = [...index.values()].filter((row) => row.space_id === space);
+    // The persisted store is included because this window's cache may predate
+    // a row another window wrote, and that row still has to be cleared.
+    const marks = watermarks({ refresh: true });
+    const index = purgeCleared(marks);
+    const union = persistedIndex(marks);
+    for (const [key, row] of index) union.set(key, row);
+    const mine = [...union.values()].filter((row) => row.space_id === space);
     const otherUrls = new Set(
-      [...index.values()].filter((row) => row.space_id !== space).map((row) => row.url),
+      [...union.values()].filter((row) => row.space_id !== space).map((row) => row.url),
     );
-    // Raise the space's generation after the snapshot: every row already
-    // written belongs to an older generation, so neither the merge below nor a
-    // stale window's later flush can bring one back.
     // Raise past every generation already written for this space, not just the
     // persisted watermark: after a failed watermark write, rows can carry an
     // uncommitted generation and a retry must still clear them.
-    const marks = watermarks({ refresh: true });
     const nextGeneration = mine.reduce(
       (high, row) => Math.max(high, generation(row) + 1),
       watermarkOf(space, marks) + 1,

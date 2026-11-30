@@ -284,6 +284,30 @@ check(
     recoveryClear.cleared === 1 &&
     afterRecoveryClear.entries === 0,
 );
+// A row another window wrote after this window cached the index is not in the
+// cache; the clear still has to see it and raise past its generation.
+const cachedRow = { url: "https://cached.example/", space_id: "space-1", visited_at: 7, gen: 1 };
+const aboveRow = {
+  url: "https://above.example/secret",
+  space_id: "space-1",
+  title: "above",
+  visited_at: 8,
+  gen: 2,
+};
+historyPrefs.set(HISTORY_WATERMARK_PREF, JSON.stringify({ "space-1": 1 }));
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([cachedRow]));
+SpaceHistory.__resetSpaceHistoryForTests();
+const cachedBefore = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+historyPrefs.set(HISTORY_INDEX_PREF, JSON.stringify([cachedRow, aboveRow]));
+const aboveClear = await SpaceHistory.SpaceHistory.clear({ space_id: "space-1" });
+SpaceHistory.__resetSpaceHistoryForTests();
+const afterAboveClear = await SpaceHistory.SpaceHistory.status({ space_id: "space-1" });
+check(
+  "a clear sees persisted rows the cache never loaded",
+  cachedBefore.entries === 1 &&
+    aboveClear.cleared === 2 &&
+    afterAboveClear.entries === 0,
+);
 delete globalThis.Services;
 
 // --- per-space extensions --------------------------------------------------
