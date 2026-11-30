@@ -447,7 +447,25 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     if have != want || !engine.join("mach").exists() {
         println!("fetch: resetting engine/ to the approved archive");
         if engine.exists() {
-            fs::remove_dir_all(&engine).map_err(|e| format!("fetch: cannot reset engine/: {e}"))?;
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let backup = root.join("out").join(format!(
+                "engine-before-fetch-{}-{nonce}",
+                std::process::id()
+            ));
+            fs::rename(&engine, &backup).map_err(|e| {
+                format!(
+                    "fetch: cannot move the existing engine/ to {}; refusing to discard \
+                     unexported work or local history: {e}",
+                    backup.display()
+                )
+            })?;
+            println!(
+                "fetch: previous engine/ kept at {} (delete it once its work is exported)",
+                backup.display()
+            );
         }
         fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
         println!("fetch: extracting to engine/");
@@ -3180,6 +3198,27 @@ mod tests {
             "a file the approved archive does not contain must not survive re-extraction"
         );
         assert!(!engine.join("mach").exists(), "the old mach is replaced");
+        let backups: Vec<String> = fs::read_dir(root.join("out"))
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                name.starts_with("engine-before-fetch-").then_some(name)
+            })
+            .collect();
+        assert_eq!(
+            backups.len(),
+            1,
+            "the previous tree is kept once: {backups:?}"
+        );
+        let backup = root.join("out").join(&backups[0]);
+        assert!(
+            backup.join("obj-astra-windows/.mozconfig").exists(),
+            "unexported work stays recoverable"
+        );
+        assert!(
+            backup.join(".forge-fetch-ok").exists(),
+            "the previous marker stays with its tree"
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 
