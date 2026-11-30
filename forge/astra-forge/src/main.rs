@@ -169,17 +169,17 @@ fn partial_path(path: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!("{name}.part"))
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    path.with_file_name(format!("{name}.{}-{nonce}.part", std::process::id()))
 }
 
 fn archive_name(url: &str) -> Result<String, String> {
     let segment = url.rsplit('/').next().unwrap_or("");
-    if segment.is_empty()
-        || segment == "."
-        || segment == ".."
-        || segment.contains('\\')
-        || segment.contains('/')
-    {
+    let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+');
+    if segment.is_empty() || segment == "." || segment == ".." || !segment.chars().all(safe) {
         return Err(format!(
             "upstream.toml: source url has no safe file name: {url}"
         ));
@@ -2457,9 +2457,53 @@ mod tests {
             "https://dist.example/",
             "https://dist.example/..",
             "https://dist.example/..\\..\\evil.tar.xz",
+            "https://dist.example/C:firefox-src.tar.xz",
+            "https://dist.example/firefox-src.tar.xz?x=1",
         ] {
             assert!(archive_name(url).is_err(), "{url} must be refused");
         }
+    }
+
+    #[test]
+    fn fetch_reverifies_a_complete_cache_before_the_extraction_marker() {
+        let root = fetch_root(
+            "complete-cache",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let dist = root.join("out/dist");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(dist.join("firefox-src.tar.xz"), b"cached archive").unwrap();
+        fs::write(dist.join("firefox-src.tar.xz.asc"), b"cached signature").unwrap();
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "gpg" => Err("gpg: BAD signature".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("BAD signature"), "{err}");
+        assert_eq!(calls.len(), 1, "no download and no extraction: {calls:?}");
+        assert!(
+            calls[0].starts_with("gpg --verify ")
+                && calls[0].contains("firefox-src.tar.xz.asc")
+                && calls[0].contains("firefox-src.tar.xz"),
+            "the cached pair is verified: {calls:?}"
+        );
+        assert!(!calls.iter().any(|c| c.starts_with("tar ")), "{calls:?}");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
