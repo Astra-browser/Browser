@@ -86,8 +86,9 @@ function wikiLink(onopen: (target: string) => void): NodeViewConstructor {
   };
 }
 
-/** Markdown this editor does not render, shown as written. A table is drawn
- *  as a table; the file keeps its source either way. */
+/** Markdown this editor does not render, shown as written. A table the lexer
+ *  allowed to expand is drawn as a table; the file keeps its source either
+ *  way. */
 function rawBlock(labels: Labels): NodeViewConstructor {
   return (node) => {
     const dom = document.createElement("div");
@@ -95,7 +96,8 @@ function rawBlock(labels: Labels): NodeViewConstructor {
     dom.contentEditable = "false";
     dom.title = labels.kept;
     const source = String(node.attrs.source);
-    const table = lex(source).find((token) => token.type === "table");
+    const grid = node.attrs.table === true;
+    const table = grid ? lex(source).find((token) => token.type === "table") : undefined;
     if (table && "header" in table) {
       const element = document.createElement("table");
       const head = element.createTHead().insertRow();
@@ -119,7 +121,7 @@ function rawBlock(labels: Labels): NodeViewConstructor {
     return {
       dom,
       ignoreMutation: () => true,
-      update: (next) => next.attrs.source === source,
+      update: (next) => next.attrs.source === source && (next.attrs.table === true) === grid,
     } satisfies NodeView;
   };
 }
