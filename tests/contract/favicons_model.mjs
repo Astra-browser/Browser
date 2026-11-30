@@ -353,12 +353,11 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
 
   /** A window whose icon responses stream `size` bytes of junk. */
   const hostileWindow = (pageHtml, size) => {
-    const stats = { fetches: 0, produced: 0, cancelled: 0 };
+    const stats = { fetches: 0, iconFetches: 0, produced: 0, cancelled: 0 };
     const win = {
       fetch: async (url) => {
         stats.fetches += 1;
         if (url.endsWith("/favicon.ico")) {
-          stats.fetches -= 1;
           return { ok: false };
         }
         if (url === "https://hostile.example/page") {
@@ -373,6 +372,7 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
             }),
           };
         }
+        stats.iconFetches += 1;
         return {
           ok: true,
           headers: { get: () => "image/png" },
@@ -434,7 +434,12 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
     check("F-032: a hostile page yields no icon", source === null);
     check(
       "F-032: at most eight declared candidates are attempted",
-      stats.fetches <= 1 + ICON_CANDIDATE_LIMIT,
+      stats.iconFetches <= ICON_CANDIDATE_LIMIT,
+      `iconFetches ${stats.iconFetches}`,
+    );
+    check(
+      "F-032: no more than page plus candidates is fetched",
+      stats.fetches <= 2 + ICON_CANDIDATE_LIMIT,
       `fetches ${stats.fetches}`,
     );
     check(
@@ -451,8 +456,8 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
     await __fetchIconSource({ defaultView: win }, "https://hostile.example/page");
     check(
       "F-032: one repeated href is fetched once",
-      stats.fetches === 2,
-      `fetches ${stats.fetches}`,
+      stats.iconFetches === 1,
+      `iconFetches ${stats.iconFetches}`,
     );
   }
 
