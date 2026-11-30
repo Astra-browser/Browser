@@ -218,7 +218,10 @@ fi
 # needed when this run fetches the pinned ESR source).
 if [ -z "$REUSE_ENGINE" ] && ! gpg --list-keys 14F26682D0916CDD81E37B6D61B7B526D98F0353 >/dev/null 2>&1; then
   gpg --keyserver hkps://keyserver.ubuntu.com \
-      --recv-keys 14F26682D0916CDD81E37B6D61B7B526D98F0353 2>/dev/null || true
+      --recv-keys 14F26682D0916CDD81E37B6D61B7B526D98F0353 2>/dev/null || {
+    echo "setup.sh: warning: could not import Mozilla's release key;" >&2
+    echo "setup.sh: forge fetch will refuse the upstream source until it is imported." >&2
+  }
 fi
 
 # A checkout without a repository (tarball/zip download) still gets local

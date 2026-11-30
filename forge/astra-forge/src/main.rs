@@ -229,23 +229,65 @@ fn download_missing(
     Ok(Some(partial))
 }
 
+const VALIDSIG_STATUS: &str = "[GNUPG:] VALIDSIG ";
+
+/// Signing identities reported by gpg's machine-readable status stream. The
+/// first field is the key that made the signature; the tenth, when present,
+/// is its primary key (a signing subkey names both).
+fn valid_signer_fingerprints(status: &str) -> Vec<&str> {
+    status
+        .lines()
+        .filter_map(|line| line.strip_prefix(VALIDSIG_STATUS))
+        .flat_map(|rest| {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            let mut fingerprints = Vec::new();
+            if let Some(signing) = fields.first() {
+                fingerprints.push(*signing);
+            }
+            if let Some(primary) = fields.get(9) {
+                fingerprints.push(*primary);
+            }
+            fingerprints
+        })
+        .collect()
+}
+
 fn verify_signature(
     root: &Path,
     asc: &Path,
     archive: &Path,
+    approved_fingerprint: &str,
     run_cmd: CommandRunner<'_>,
 ) -> Result<(), String> {
     println!("fetch: verifying signature");
-    run_cmd(
+    let status = run_cmd(
         "gpg",
         &[
+            "--status-fd",
+            "1",
             "--verify",
+            "--",
             &asc.to_string_lossy(),
             &archive.to_string_lossy(),
         ],
         root,
-    )
-    .map(|_| ())
+    )?;
+    let signers = valid_signer_fingerprints(&status);
+    if signers
+        .iter()
+        .any(|fingerprint| fingerprint.eq_ignore_ascii_case(approved_fingerprint))
+    {
+        return Ok(());
+    }
+    let seen = if signers.is_empty() {
+        "gpg reported no VALIDSIG signing identity".to_string()
+    } else {
+        format!("gpg reported signer(s) {}", signers.join(", "))
+    };
+    Err(format!(
+        "the detached signature is valid but not from the approved release key \
+         {approved_fingerprint} ({seen})"
+    ))
 }
 
 fn fetch_verified_archive(
@@ -253,6 +295,7 @@ fn fetch_verified_archive(
     tarball: &Path,
     url: &str,
     signature_url: &str,
+    approved_fingerprint: &str,
     run_cmd: CommandRunner<'_>,
 ) -> Result<(), String> {
     let asc_name = tarball
@@ -281,7 +324,8 @@ fn fetch_verified_archive(
     let new_archive = download_missing(root, tarball, url, "archive", run_cmd)?;
     let archive = new_archive.as_deref().unwrap_or(tarball);
 
-    if legacy && verify_signature(root, &asc_final, archive, run_cmd).is_ok() {
+    if legacy && verify_signature(root, &asc_final, archive, approved_fingerprint, run_cmd).is_ok()
+    {
         println!("fetch: signature OK");
         if let Some(p) = &new_archive {
             fs::rename(p, tarball).map_err(|e| e.to_string())?;
@@ -312,7 +356,7 @@ fn fetch_verified_archive(
         }
     };
     let asc = new_asc.as_deref().unwrap_or(&asc_final);
-    if let Err(e) = verify_signature(root, asc, archive, run_cmd) {
+    if let Err(e) = verify_signature(root, asc, archive, approved_fingerprint, run_cmd) {
         let kept = if new_archive.is_none() && new_asc.is_none() {
             format!(
                 "  cached evidence kept (remove either file to force a fresh download):\n  {}\n  {}",
@@ -333,9 +377,9 @@ fn fetch_verified_archive(
         }
         return Err(format!(
             "fetch: refusing to use {url} without a valid detached signature from \
-             {signature_url}: {e}\n{kept}\n  hint: import Mozilla's release key, then retry:\n  \
-             gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys \
-             14F26682D0916CDD81E37B6D61B7B526D98F0353"
+             {signature_url} made by the approved release key: {e}\n{kept}\n  hint: import \
+             the approved key, then retry:\n  gpg --keyserver hkps://keyserver.ubuntu.com \
+             --recv-keys {approved_fingerprint}"
         ));
     }
     println!("fetch: signature OK");
@@ -370,47 +414,138 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     if signature_url.is_empty() || signature_url == "UNVERIFIED" {
         return Err("upstream.toml: set a verified signature_url first (P1-T01)".into());
     }
+    let approved_fingerprint = up
+        .get("signing_key_fingerprint")
+        .cloned()
+        .unwrap_or_default();
+    let approved = !approved_fingerprint.is_empty()
+        && approved_fingerprint.len() == 40
+        && approved_fingerprint.chars().all(|c| c.is_ascii_hexdigit());
+    if !approved {
+        return Err(format!(
+            "upstream.toml: signing_key_fingerprint must be a full 40-character hex fingerprint \
+             (got {approved_fingerprint:?})"
+        ));
+    }
     let engine = root.join("engine");
     let dist = root.join("out").join("dist");
     fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
     let tarball = dist.join(archive_name(&url)?);
-    fetch_verified_archive(root, &tarball, &url, &signature_url, run_cmd)?;
+    fetch_verified_archive(
+        root,
+        &tarball,
+        &url,
+        &signature_url,
+        &approved_fingerprint,
+        run_cmd,
+    )?;
     // Extract (idempotent marker).
     let marker = engine.join(".forge-fetch-ok");
-    let want = format!("{version}\n{url}\n");
+    let want = format!("{version}\n{url}\n{approved_fingerprint}\n");
     let have = fs::read_to_string(&marker).unwrap_or_default();
     if have != want || !engine.join("mach").exists() {
-        println!("fetch: extracting to engine/");
-        run_cmd(
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let staging = root
+            .join("out")
+            .join(format!("engine-fetch-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+        println!("fetch: extracting to a staging tree");
+        if let Err(e) = run_cmd(
             "tar",
             &[
                 "--strip-components=1",
                 "-xJf",
                 &tarball.to_string_lossy(),
                 "-C",
-                &engine.to_string_lossy(),
+                &staging.to_string_lossy(),
             ],
             root,
-        )?;
-        fs::write(&marker, want).map_err(|e| e.to_string())?;
-        // Baseline commit so applied patches are real diffs.
-        if !engine.join(".git").exists() {
-            run_cmd("git", &["init", "-q"], &engine)?;
-            run_cmd("git", &["add", "-A"], &engine)?;
-            run_cmd(
-                "git",
-                &[
-                    "-c",
-                    "user.name=forge",
-                    "-c",
-                    "user.email=forge@local",
-                    "commit",
-                    "-qm",
-                    &format!("baseline: firefox {version}"),
-                ],
-                &engine,
-            )?;
+        ) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!(
+                "fetch: extraction failed; the existing engine/ was not touched: {e}"
+            ));
+        }
+        if let Err(e) = fs::write(staging.join(".forge-fetch-ok"), &want) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!(
+                "fetch: cannot write the extraction marker; the existing engine/ was not \
+                 touched: {e}"
+            ));
+        }
+        // Baseline commit before publishing, so a git failure leaves the live tree alone.
+        if !staging.join(".git").exists() {
+            let baseline = (|| -> Result<(), String> {
+                run_cmd("git", &["init", "-q"], &staging)?;
+                let exclude = staging.join(".git/info/exclude");
+                if let Some(parent) = exclude.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                let mut text = fs::read_to_string(&exclude).unwrap_or_default();
+                if !text.lines().any(|line| line.trim() == ".forge-fetch-ok") {
+                    text.push_str(".forge-fetch-ok\n");
+                    fs::write(&exclude, text).map_err(|e| e.to_string())?;
+                }
+                run_cmd("git", &["add", "-A"], &staging)?;
+                run_cmd(
+                    "git",
+                    &[
+                        "-c",
+                        "user.name=forge",
+                        "-c",
+                        "user.email=forge@local",
+                        "commit",
+                        "-qm",
+                        &format!("baseline: firefox {version}"),
+                    ],
+                    &staging,
+                )?;
+                Ok(())
+            })();
+            if let Err(e) = baseline {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(format!(
+                    "fetch: cannot record the extraction baseline; the existing engine/ was not \
+                     touched: {e}"
+                ));
+            }
+        }
+        println!("fetch: resetting engine/ to the approved archive");
+        let backup = if engine.exists() {
+            let backup = root.join("out").join(format!(
+                "engine-before-fetch-{}-{nonce}",
+                std::process::id()
+            ));
+            if let Err(e) = fs::rename(&engine, &backup) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(format!(
+                    "fetch: cannot move the existing engine/ to {}; refusing to discard \
+                     unexported work or local history: {e}",
+                    backup.display()
+                ));
+            }
+            Some(backup)
+        } else {
+            None
+        };
+        if let Err(e) = fs::rename(&staging, &engine) {
+            let _ = fs::remove_dir_all(&staging);
+            if let Some(backup) = &backup {
+                let _ = fs::rename(backup, &engine);
+            }
+            return Err(format!(
+                "fetch: cannot install the extracted tree as engine/: {e}"
+            ));
+        }
+        if let Some(backup) = &backup {
+            println!(
+                "fetch: previous engine/ kept at {} (delete it once its work is exported)",
+                backup.display()
+            );
         }
     } else {
         println!("fetch: engine/ already at {version}");
@@ -1374,6 +1509,13 @@ fn cmd_lint(root: &Path) -> Result<(), String> {
 // preserving the §6.3 headers. Fails (before writing anything) when the
 // engine tree holds changes no patch covers, so the series never silently
 // drops upstream drift.
+/// Paths the export drift check ignores: derived or bookkeeping files that no
+/// patch owns. The fetch marker changed when the signer pin was added, and a
+/// baseline made before that must not be reported as uncovered source drift.
+fn export_ignores(path: &str) -> bool {
+    path == ".forge-fetch-ok" || path.starts_with("third_party/rust/") || path.starts_with("astra/")
+}
+
 fn cmd_export(root: &Path) -> Result<(), String> {
     let engine = root.join("engine");
     if !engine.join("mach").exists() {
@@ -1446,16 +1588,7 @@ fn cmd_export(root: &Path) -> Result<(), String> {
     let uncovered: Vec<&str> = touched
         .lines()
         .map(str::trim)
-        .filter(|f| {
-            !f.is_empty()
-            && !covered.contains_key(*f)
-            // Vendored Rust sources are reproducible derived artifacts
-            // (`mach vendor rust` in import regenerates them; see §6.4).
-            && !f.starts_with("third_party/rust/")
-            // Overlay output (engine/astra/) is applied by `forge overlay`
-            // from overlay/ (source of truth), never patch content.
-            && !f.starts_with("astra/")
-        })
+        .filter(|f| !f.is_empty() && !covered.contains_key(*f) && !export_ignores(f))
         .collect();
     if !uncovered.is_empty() {
         let mut msg =
@@ -2478,6 +2611,18 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    const APPROVED_FINGERPRINT: &str = "14F26682D0916CDD81E37B6D61B7B526D98F0353";
+    const UNAPPROVED_FINGERPRINT: &str = "44FFE4861C34322FA45AE0953599B07EC6C1DFC5";
+
+    fn validsig_status(signing: &str, primary: Option<&str>) -> String {
+        let primary_field = primary.map(|fpr| format!(" {fpr}")).unwrap_or_default();
+        format!("[GNUPG:] VALIDSIG {signing} 2026-11-30 1796090000 0 4 0 22 10 00{primary_field}\n")
+    }
+
+    fn approved_status() -> String {
+        validsig_status(APPROVED_FINGERPRINT, None)
+    }
+
     fn fetch_root(tag: &str, signature_url: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!(
             "astra-forge-fetch-{tag}-{}-{}",
@@ -2493,7 +2638,8 @@ mod tests {
             format!(
                 "version = \"160.0.1\"\n\
                  url = \"https://dist.example/firefox-src.tar.xz\"\n\
-                 signature_url = \"{signature_url}\"\n"
+                 signature_url = \"{signature_url}\"\n\
+                 signing_key_fingerprint = \"{APPROVED_FINGERPRINT}\"\n"
             ),
         )
         .unwrap();
@@ -2511,6 +2657,10 @@ mod tests {
 
     fn written_path<'a>(args: &'a [&'a str]) -> &'a str {
         args[args.iter().position(|a| *a == "-o").expect("curl -o") + 1]
+    }
+
+    fn tar_dir<'a>(args: &'a [&'a str]) -> &'a str {
+        args[args.iter().position(|a| *a == "-C").expect("tar -C") + 1]
     }
 
     fn assert_not_extracted(root: &Path, calls: &[String]) {
@@ -2558,7 +2708,7 @@ mod tests {
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
         fs::write(
             engine.join(".forge-fetch-ok"),
-            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+            format!("160.0.1\nhttps://dist.example/firefox-src.tar.xz\n{APPROVED_FINGERPRINT}\n"),
         )
         .unwrap();
         let calls = std::cell::RefCell::new(Vec::<String>::new());
@@ -2576,7 +2726,7 @@ mod tests {
         assert!(err.contains("BAD signature"), "{err}");
         assert_eq!(calls.len(), 1, "no download and no extraction: {calls:?}");
         assert!(
-            calls[0].starts_with("gpg --verify ")
+            calls[0].starts_with("gpg --status-fd 1 --verify ")
                 && calls[0].contains("firefox-src.tar.xz.asc")
                 && calls[0].contains("firefox-src.tar.xz"),
             "the cached pair is verified: {calls:?}"
@@ -2613,7 +2763,7 @@ mod tests {
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
         fs::write(
             engine.join(".forge-fetch-ok"),
-            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+            format!("160.0.1\nhttps://dist.example/firefox-src.tar.xz\n{APPROVED_FINGERPRINT}\n"),
         )
         .unwrap();
         let calls = std::cell::RefCell::new(Vec::<String>::new());
@@ -2627,7 +2777,7 @@ mod tests {
                     fs::write(out, b"fresh signature").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
-                "gpg" => Ok(String::new()),
+                "gpg" => Ok(approved_status()),
                 other => panic!("unexpected command {other}"),
             }
         };
@@ -2708,7 +2858,7 @@ mod tests {
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
         fs::write(
             engine.join(".forge-fetch-ok"),
-            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+            format!("160.0.1\nhttps://dist.example/firefox-src.tar.xz\n{APPROVED_FINGERPRINT}\n"),
         )
         .unwrap();
         let calls = std::cell::RefCell::new(Vec::<String>::new());
@@ -2717,14 +2867,17 @@ mod tests {
                 .borrow_mut()
                 .push(format!("{prog} {}", args.join(" ")));
             match prog {
-                "gpg" => Ok(String::new()),
+                "gpg" => Ok(approved_status()),
                 other => panic!("unexpected command {other}"),
             }
         };
         cmd_fetch_with(&root, &run_cmd).unwrap();
         let calls = calls.borrow();
         assert_eq!(calls.len(), 1, "no download: {calls:?}");
-        assert!(calls[0].starts_with("gpg --verify "), "{calls:?}");
+        assert!(
+            calls[0].starts_with("gpg --status-fd 1 --verify "),
+            "{calls:?}"
+        );
         assert_eq!(
             fs::read(dist.join("firefox-src.tar.xz.asc")).unwrap(),
             b"cached signature"
@@ -2838,7 +2991,6 @@ mod tests {
             "good-sig",
             "https://dist.example/signed/firefox-src.tar.xz.asc",
         );
-        let engine = root.join("engine");
         let steps = std::cell::RefCell::new(Vec::<String>::new());
         let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
             steps.borrow_mut().push(prog.to_string());
@@ -2848,9 +3000,10 @@ mod tests {
                     fs::write(out, b"payload").map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
-                "gpg" => Ok(String::new()),
+                "gpg" => Ok(approved_status()),
                 "tar" => {
-                    fs::write(engine.join("mach"), b"#!/bin/sh\n").map_err(|e| e.to_string())?;
+                    fs::write(Path::new(tar_dir(args)).join("mach"), b"#!/bin/sh\n")
+                        .map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
                 "git" => Ok(String::new()),
@@ -2873,5 +3026,385 @@ mod tests {
         assert!(root.join("engine/mach").exists());
         assert!(root.join("engine/.forge-fetch-ok").exists());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_a_valid_signature_from_an_unapproved_key() {
+        let root = fetch_root(
+            "wrong-signer",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(validsig_status(UNAPPROVED_FINGERPRINT, None)),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("not from the approved release key"), "{err}");
+        assert!(err.contains(UNAPPROVED_FINGERPRINT), "{err}");
+        assert_not_extracted(&root, calls.as_slice());
+        assert_eq!(
+            dist_entries(&root),
+            Vec::<String>::new(),
+            "a valid but unapproved signer is not promoted"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_verification_without_a_signing_identity() {
+        let root = fetch_root("no-identity", "https://dist.example/firefox-src.tar.xz.asc");
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            calls
+                .borrow_mut()
+                .push(format!("{prog} {}", args.join(" ")));
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        let calls = calls.borrow();
+        assert!(err.contains("no VALIDSIG signing identity"), "{err}");
+        assert_not_extracted(&root, calls.as_slice());
+        assert_eq!(dist_entries(&root), Vec::<String>::new());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn verify_signature_accepts_a_subkey_of_the_approved_key() {
+        let root = Path::new(".");
+        let asc = Path::new("release.asc");
+        let archive = Path::new("release.tar.xz");
+        let subkey = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let run_cmd = |prog: &str, _args: &[&str], _dir: &Path| -> Result<String, String> {
+            assert_eq!(prog, "gpg");
+            Ok(validsig_status(subkey, Some(APPROVED_FINGERPRINT)))
+        };
+        verify_signature(root, asc, archive, APPROVED_FINGERPRINT, &run_cmd).unwrap();
+
+        let unapproved = |_: &str, _: &[&str], _: &Path| -> Result<String, String> {
+            Ok(validsig_status(subkey, Some(UNAPPROVED_FINGERPRINT)))
+        };
+        let err =
+            verify_signature(root, asc, archive, APPROVED_FINGERPRINT, &unapproved).unwrap_err();
+        assert!(err.contains("not from the approved release key"), "{err}");
+    }
+
+    #[test]
+    fn verify_signature_accepts_a_lowercase_pin() {
+        let run_cmd =
+            |_: &str, _: &[&str], _: &Path| -> Result<String, String> { Ok(approved_status()) };
+        verify_signature(
+            Path::new("."),
+            Path::new("release.asc"),
+            Path::new("release.tar.xz"),
+            &APPROVED_FINGERPRINT.to_ascii_lowercase(),
+            &run_cmd,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_a_mistyped_signing_key() {
+        let root = fetch_root(
+            "mistyped-key",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let short = &APPROVED_FINGERPRINT[..39];
+        fs::write(
+            root.join("upstream.toml"),
+            format!(
+                "version = \"160.0.1\"\n\
+                 url = \"https://dist.example/firefox-src.tar.xz\"\n\
+                 signature_url = \"https://dist.example/firefox-src.tar.xz.asc\"\n\
+                 signing_key_fingerprint = \"{short}\"\n"
+            ),
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, _args: &[&str], _dir: &Path| -> Result<String, String> {
+            panic!("nothing may run with a short fingerprint: {prog}")
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(err.contains("40-character"), "{err}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_refuses_without_a_configured_signing_key() {
+        let root = fetch_root(
+            "no-pinned-key",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        fs::write(
+            root.join("upstream.toml"),
+            "version = \"160.0.1\"\n\
+             url = \"https://dist.example/firefox-src.tar.xz\"\n\
+             signature_url = \"https://dist.example/firefox-src.tar.xz.asc\"\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, _args: &[&str], _dir: &Path| -> Result<String, String> {
+            panic!("nothing may run without an approved signer: {prog}")
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(err.contains("signing_key_fingerprint"), "{err}");
+        assert!(!root.join("out/dist").exists(), "nothing downloaded");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_re_extracts_a_tree_extracted_before_the_signer_pin() {
+        let root = fetch_root("old-marker", "https://dist.example/firefox-src.tar.xz.asc");
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let steps = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            steps.borrow_mut().push(prog.to_string());
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Ok(String::new()),
+                "git" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        let steps = steps.borrow();
+        assert!(
+            steps.iter().any(|s| s == "tar"),
+            "a marker without the signer pin is not trusted: {steps:?}"
+        );
+        let marker = fs::read_to_string(engine.join(".forge-fetch-ok")).unwrap();
+        assert!(marker.contains(APPROVED_FINGERPRINT), "{marker}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_resets_the_engine_tree_before_extraction() {
+        let root = fetch_root("reset-tree", "https://dist.example/firefox-src.tar.xz.asc");
+        let engine = root.join("engine");
+        fs::create_dir_all(engine.join("obj-astra-windows")).unwrap();
+        fs::write(engine.join("mach"), b"old mach\n").unwrap();
+        fs::write(
+            engine.join("obj-astra-windows/.mozconfig"),
+            b"ac_add_options --enable-evil\n",
+        )
+        .unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Ok(String::new()),
+                "git" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        assert!(
+            !engine.join("obj-astra-windows/.mozconfig").exists(),
+            "a file the approved archive does not contain must not survive re-extraction"
+        );
+        assert!(!engine.join("mach").exists(), "the old mach is replaced");
+        let backups: Vec<String> = fs::read_dir(root.join("out"))
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                name.starts_with("engine-before-fetch-").then_some(name)
+            })
+            .collect();
+        assert_eq!(
+            backups.len(),
+            1,
+            "the previous tree is kept once: {backups:?}"
+        );
+        let backup = root.join("out").join(&backups[0]);
+        assert!(
+            backup.join("obj-astra-windows/.mozconfig").exists(),
+            "unexported work stays recoverable"
+        );
+        assert!(
+            backup.join(".forge-fetch-ok").exists(),
+            "the previous marker stays with its tree"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_leaves_the_engine_tree_when_extraction_fails() {
+        let root = fetch_root(
+            "extract-fails",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"old mach\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Err("tar: unexpected EOF".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(
+            err.contains("the existing engine/ was not touched"),
+            "{err}"
+        );
+        assert_eq!(
+            fs::read(engine.join("mach")).unwrap(),
+            b"old mach\n",
+            "a failed extraction leaves the live tree in place"
+        );
+        let scratch: Vec<String> = fs::read_dir(root.join("out"))
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                (name.starts_with("engine-fetch-") || name.starts_with("engine-before-fetch-"))
+                    .then_some(name)
+            })
+            .collect();
+        assert!(
+            scratch.is_empty(),
+            "no staging or backup left behind: {scratch:?}"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_leaves_the_engine_tree_when_the_baseline_fails() {
+        let root = fetch_root(
+            "baseline-fails",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"old mach\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Ok(String::new()),
+                "git" => Err("git: cannot commit baseline".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(
+            err.contains("cannot record the extraction baseline"),
+            "{err}"
+        );
+        assert_eq!(
+            fs::read(engine.join("mach")).unwrap(),
+            b"old mach\n",
+            "a baseline failure leaves the live tree in place"
+        );
+        let scratch: Vec<String> = fs::read_dir(root.join("out"))
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                (name.starts_with("engine-fetch-") || name.starts_with("engine-before-fetch-"))
+                    .then_some(name)
+            })
+            .collect();
+        assert!(
+            scratch.is_empty(),
+            "staging is removed on failure: {scratch:?}"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn export_ignores_bookkeeping_without_hiding_source_drift() {
+        assert!(export_ignores(".forge-fetch-ok"));
+        assert!(export_ignores("third_party/rust/serde/src/lib.rs"));
+        assert!(export_ignores("astra/chrome/browser.css"));
+        assert!(!export_ignores("browser/base/content/browser.xhtml"));
+        assert!(!export_ignores("obj-astra-windows/.mozconfig"));
+    }
+
+    #[test]
+    fn configured_release_key_matches_the_one_every_script_imports() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let configured = read_upstream(&repo)
+            .get("signing_key_fingerprint")
+            .cloned()
+            .expect("upstream.toml must pin the approved signing key");
+        assert_eq!(
+            configured.len(),
+            40,
+            "{configured} is not a full fingerprint"
+        );
+        assert!(
+            configured.chars().all(|c| c.is_ascii_hexdigit()),
+            "{configured} is not hexadecimal"
+        );
+        for script in ["setup.sh", "tools/bootstrap.sh"] {
+            let text = fs::read_to_string(repo.join(script)).unwrap();
+            let spelled = |flag: &str| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.starts_with('#'))
+                    .any(|line| line.contains(flag) && line.contains(&configured))
+            };
+            assert!(
+                spelled("--list-keys") && spelled("--recv-keys"),
+                "{script} must both check and import the configured key {configured}"
+            );
+        }
     }
 }
