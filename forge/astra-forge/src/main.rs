@@ -445,6 +445,11 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     let want = format!("{version}\n{url}\n{approved_fingerprint}\n");
     let have = fs::read_to_string(&marker).unwrap_or_default();
     if have != want || !engine.join("mach").exists() {
+        println!("fetch: resetting engine/ to the approved archive");
+        if engine.exists() {
+            fs::remove_dir_all(&engine).map_err(|e| format!("fetch: cannot reset engine/: {e}"))?;
+        }
+        fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
         println!("fetch: extracting to engine/");
         run_cmd(
             "tar",
@@ -461,6 +466,15 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
         // Baseline commit so applied patches are real diffs.
         if !engine.join(".git").exists() {
             run_cmd("git", &["init", "-q"], &engine)?;
+            let exclude = engine.join(".git/info/exclude");
+            if let Some(parent) = exclude.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut text = fs::read_to_string(&exclude).unwrap_or_default();
+            if !text.lines().any(|line| line.trim() == ".forge-fetch-ok") {
+                text.push_str(".forge-fetch-ok\n");
+                fs::write(&exclude, text).map_err(|e| e.to_string())?;
+            }
             run_cmd("git", &["add", "-A"], &engine)?;
             run_cmd(
                 "git",
@@ -1438,6 +1452,13 @@ fn cmd_lint(root: &Path) -> Result<(), String> {
 // preserving the §6.3 headers. Fails (before writing anything) when the
 // engine tree holds changes no patch covers, so the series never silently
 // drops upstream drift.
+/// Paths the export drift check ignores: derived or bookkeeping files that no
+/// patch owns. The fetch marker changed when the signer pin was added, and a
+/// baseline made before that must not be reported as uncovered source drift.
+fn export_ignores(path: &str) -> bool {
+    path == ".forge-fetch-ok" || path.starts_with("third_party/rust/") || path.starts_with("astra/")
+}
+
 fn cmd_export(root: &Path) -> Result<(), String> {
     let engine = root.join("engine");
     if !engine.join("mach").exists() {
@@ -1510,16 +1531,7 @@ fn cmd_export(root: &Path) -> Result<(), String> {
     let uncovered: Vec<&str> = touched
         .lines()
         .map(str::trim)
-        .filter(|f| {
-            !f.is_empty()
-            && !covered.contains_key(*f)
-            // Vendored Rust sources are reproducible derived artifacts
-            // (`mach vendor rust` in import regenerates them; see §6.4).
-            && !f.starts_with("third_party/rust/")
-            // Overlay output (engine/astra/) is applied by `forge overlay`
-            // from overlay/ (source of truth), never patch content.
-            && !f.starts_with("astra/")
-        })
+        .filter(|f| !f.is_empty() && !covered.contains_key(*f) && !export_ignores(f))
         .collect();
     if !uncovered.is_empty() {
         let mut msg =
@@ -3131,6 +3143,53 @@ mod tests {
         let marker = fs::read_to_string(engine.join(".forge-fetch-ok")).unwrap();
         assert!(marker.contains(APPROVED_FINGERPRINT), "{marker}");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_resets_the_engine_tree_before_extraction() {
+        let root = fetch_root("reset-tree", "https://dist.example/firefox-src.tar.xz.asc");
+        let engine = root.join("engine");
+        fs::create_dir_all(engine.join("obj-astra-windows")).unwrap();
+        fs::write(engine.join("mach"), b"old mach\n").unwrap();
+        fs::write(
+            engine.join("obj-astra-windows/.mozconfig"),
+            b"ac_add_options --enable-evil\n",
+        )
+        .unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Ok(String::new()),
+                "git" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        assert!(
+            !engine.join("obj-astra-windows/.mozconfig").exists(),
+            "a file the approved archive does not contain must not survive re-extraction"
+        );
+        assert!(!engine.join("mach").exists(), "the old mach is replaced");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn export_ignores_bookkeeping_without_hiding_source_drift() {
+        assert!(export_ignores(".forge-fetch-ok"));
+        assert!(export_ignores("third_party/rust/serde/src/lib.rs"));
+        assert!(export_ignores("astra/chrome/browser.css"));
+        assert!(!export_ignores("browser/base/content/browser.xhtml"));
+        assert!(!export_ignores("obj-astra-windows/.mozconfig"));
     }
 
     #[test]
