@@ -442,7 +442,7 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     )?;
     // Extract (idempotent marker).
     let marker = engine.join(".forge-fetch-ok");
-    let want = format!("{version}\n{url}\n");
+    let want = format!("{version}\n{url}\n{approved_fingerprint}\n");
     let have = fs::read_to_string(&marker).unwrap_or_default();
     if have != want || !engine.join("mach").exists() {
         println!("fetch: extracting to engine/");
@@ -2635,7 +2635,7 @@ mod tests {
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
         fs::write(
             engine.join(".forge-fetch-ok"),
-            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+            format!("160.0.1\nhttps://dist.example/firefox-src.tar.xz\n{APPROVED_FINGERPRINT}\n"),
         )
         .unwrap();
         let calls = std::cell::RefCell::new(Vec::<String>::new());
@@ -2690,7 +2690,7 @@ mod tests {
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
         fs::write(
             engine.join(".forge-fetch-ok"),
-            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+            format!("160.0.1\nhttps://dist.example/firefox-src.tar.xz\n{APPROVED_FINGERPRINT}\n"),
         )
         .unwrap();
         let calls = std::cell::RefCell::new(Vec::<String>::new());
@@ -2785,7 +2785,7 @@ mod tests {
         fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
         fs::write(
             engine.join(".forge-fetch-ok"),
-            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+            format!("160.0.1\nhttps://dist.example/firefox-src.tar.xz\n{APPROVED_FINGERPRINT}\n"),
         )
         .unwrap();
         let calls = std::cell::RefCell::new(Vec::<String>::new());
@@ -3093,6 +3093,43 @@ mod tests {
         let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
         assert!(err.contains("signing_key_fingerprint"), "{err}");
         assert!(!root.join("out/dist").exists(), "nothing downloaded");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_re_extracts_a_tree_extracted_before_the_signer_pin() {
+        let root = fetch_root("old-marker", "https://dist.example/firefox-src.tar.xz.asc");
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"#!/bin/sh\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let steps = std::cell::RefCell::new(Vec::<String>::new());
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            steps.borrow_mut().push(prog.to_string());
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Ok(String::new()),
+                "git" => Ok(String::new()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        cmd_fetch_with(&root, &run_cmd).unwrap();
+        let steps = steps.borrow();
+        assert!(
+            steps.iter().any(|s| s == "tar"),
+            "a marker without the signer pin is not trusted: {steps:?}"
+        );
+        let marker = fs::read_to_string(engine.join(".forge-fetch-ok")).unwrap();
+        assert!(marker.contains(APPROVED_FINGERPRINT), "{marker}");
         fs::remove_dir_all(&root).unwrap();
     }
 
