@@ -445,42 +445,65 @@ fn cmd_fetch_with(root: &Path, run_cmd: CommandRunner<'_>) -> Result<(), String>
     let want = format!("{version}\n{url}\n{approved_fingerprint}\n");
     let have = fs::read_to_string(&marker).unwrap_or_default();
     if have != want || !engine.join("mach").exists() {
-        println!("fetch: resetting engine/ to the approved archive");
-        if engine.exists() {
-            let nonce = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let backup = root.join("out").join(format!(
-                "engine-before-fetch-{}-{nonce}",
-                std::process::id()
-            ));
-            fs::rename(&engine, &backup).map_err(|e| {
-                format!(
-                    "fetch: cannot move the existing engine/ to {}; refusing to discard \
-                     unexported work or local history: {e}",
-                    backup.display()
-                )
-            })?;
-            println!(
-                "fetch: previous engine/ kept at {} (delete it once its work is exported)",
-                backup.display()
-            );
-        }
-        fs::create_dir_all(&engine).map_err(|e| e.to_string())?;
-        println!("fetch: extracting to engine/");
-        run_cmd(
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let staging = root
+            .join("out")
+            .join(format!("engine-fetch-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+        println!("fetch: extracting to a staging tree");
+        if let Err(e) = run_cmd(
             "tar",
             &[
                 "--strip-components=1",
                 "-xJf",
                 &tarball.to_string_lossy(),
                 "-C",
-                &engine.to_string_lossy(),
+                &staging.to_string_lossy(),
             ],
             root,
-        )?;
-        fs::write(&marker, want).map_err(|e| e.to_string())?;
+        ) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!(
+                "fetch: extraction failed; the existing engine/ was not touched: {e}"
+            ));
+        }
+        fs::write(staging.join(".forge-fetch-ok"), &want).map_err(|e| e.to_string())?;
+        println!("fetch: resetting engine/ to the approved archive");
+        let backup = if engine.exists() {
+            let backup = root.join("out").join(format!(
+                "engine-before-fetch-{}-{nonce}",
+                std::process::id()
+            ));
+            if let Err(e) = fs::rename(&engine, &backup) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(format!(
+                    "fetch: cannot move the existing engine/ to {}; refusing to discard \
+                     unexported work or local history: {e}",
+                    backup.display()
+                ));
+            }
+            Some(backup)
+        } else {
+            None
+        };
+        if let Err(e) = fs::rename(&staging, &engine) {
+            let _ = fs::remove_dir_all(&staging);
+            if let Some(backup) = &backup {
+                let _ = fs::rename(backup, &engine);
+            }
+            return Err(format!(
+                "fetch: cannot install the extracted tree as engine/: {e}"
+            ));
+        }
+        if let Some(backup) = &backup {
+            println!(
+                "fetch: previous engine/ kept at {} (delete it once its work is exported)",
+                backup.display()
+            );
+        }
         // Baseline commit so applied patches are real diffs.
         if !engine.join(".git").exists() {
             run_cmd("git", &["init", "-q"], &engine)?;
@@ -2620,6 +2643,10 @@ mod tests {
         args[args.iter().position(|a| *a == "-o").expect("curl -o") + 1]
     }
 
+    fn tar_dir<'a>(args: &'a [&'a str]) -> &'a str {
+        args[args.iter().position(|a| *a == "-C").expect("tar -C") + 1]
+    }
+
     fn assert_not_extracted(root: &Path, calls: &[String]) {
         assert!(
             !calls.iter().any(|c| c.starts_with("tar ")),
@@ -2960,7 +2987,8 @@ mod tests {
                 }
                 "gpg" => Ok(approved_status()),
                 "tar" => {
-                    fs::write(engine.join("mach"), b"#!/bin/sh\n").map_err(|e| e.to_string())?;
+                    fs::write(Path::new(tar_dir(args)).join("mach"), b"#!/bin/sh\n")
+                        .map_err(|e| e.to_string())?;
                     Ok(String::new())
                 }
                 "git" => Ok(String::new()),
@@ -3218,6 +3246,57 @@ mod tests {
         assert!(
             backup.join(".forge-fetch-ok").exists(),
             "the previous marker stays with its tree"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn fetch_leaves_the_engine_tree_when_extraction_fails() {
+        let root = fetch_root(
+            "extract-fails",
+            "https://dist.example/firefox-src.tar.xz.asc",
+        );
+        let engine = root.join("engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("mach"), b"old mach\n").unwrap();
+        fs::write(
+            engine.join(".forge-fetch-ok"),
+            "160.0.1\nhttps://dist.example/firefox-src.tar.xz\n",
+        )
+        .unwrap();
+        let run_cmd = |prog: &str, args: &[&str], _dir: &Path| -> Result<String, String> {
+            match prog {
+                "curl" => {
+                    let out = written_path(args);
+                    fs::write(out, b"payload").map_err(|e| e.to_string())?;
+                    Ok(String::new())
+                }
+                "gpg" => Ok(approved_status()),
+                "tar" => Err("tar: unexpected EOF".into()),
+                other => panic!("unexpected command {other}"),
+            }
+        };
+        let err = cmd_fetch_with(&root, &run_cmd).unwrap_err();
+        assert!(
+            err.contains("the existing engine/ was not touched"),
+            "{err}"
+        );
+        assert_eq!(
+            fs::read(engine.join("mach")).unwrap(),
+            b"old mach\n",
+            "a failed extraction leaves the live tree in place"
+        );
+        let scratch: Vec<String> = fs::read_dir(root.join("out"))
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                (name.starts_with("engine-fetch-") || name.starts_with("engine-before-fetch-"))
+                    .then_some(name)
+            })
+            .collect();
+        assert!(
+            scratch.is_empty(),
+            "no staging or backup left behind: {scratch:?}"
         );
         fs::remove_dir_all(&root).unwrap();
     }
