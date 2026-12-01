@@ -6,3 +6,4 @@
  *  imports the host's own source so the two cannot disagree. */
 export const HEADING_LINE_MAX: number;
 export function headingText(line: string): string | null;
+export function withoutHeadingMarker(line: string): string;

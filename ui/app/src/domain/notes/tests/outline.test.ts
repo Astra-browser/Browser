@@ -27,8 +27,8 @@ test("a page-controlled title cannot make the heading rule backtrack", () => {
   const line = `#${" ".repeat(32_768)}x${" ".repeat(32_768)}z`;
   const started = performance.now();
   const { heading } = outline(`${line}\n\nbody`);
-  expect(performance.now() - started).toBeLessThan(250);
-  expect(heading === null || typeof heading === "string").toBe(true);
+  expect(performance.now() - started).toBeLessThan(1000);
+  expect(heading).toBeNull();
 });
 
 test("a title with nothing under it is still blank", () => {

@@ -52,7 +52,7 @@
 // holds Firefox internals, so Node contract tests import this by path.
 
 import { emit } from "./Events.sys.mjs";
-import { headingText } from "./NotesHeading.sys.mjs";
+import { headingText, withoutHeadingMarker } from "./NotesHeading.sys.mjs";
 
 /** Largest page the UI may ask for; it asks for 100 while listing. */
 const MAX_PAGE_LIMIT = 1000;
@@ -171,7 +171,7 @@ function describe(markdown) {
     }
     if (!/^\s*(?:```|~~~|---\s*$)/u.test(line)) {
       const text = plain(
-        line.slice(0, 4 * PREVIEW_CHARS).replace(/^\s{0,3}#{1,6}\s+/u, ""),
+        withoutHeadingMarker(line.slice(0, 4 * PREVIEW_CHARS)),
       );
       if (text) preview += (preview ? " " : "") + text;
       if (preview.length > PREVIEW_CHARS) break;
