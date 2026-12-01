@@ -874,6 +874,93 @@ const reset = __setFaviconBackend({ raster: async () => raster(1) });
   check("F-032: the icon is never buffered as a blob", blobCalls === 0);
 }
 
+// === F-030: a fallback request carries no space identity ===================
+// The fallback fetches from the chrome window, whose origin attributes are the
+// default space's. With credentials "include" a page visited in an isolated
+// space is fetched with the default container's cookies, so the site can tie
+// the isolated visit to that identity. A favicon needs no cookie, so every
+// fallback request has to reach the wire anonymous.
+{
+  const DEFAULT_COOKIE = "sid=default-space";
+  const requests = [];
+
+  /** A chrome window whose fetch attaches the default space's cookie unless the
+   *  request is anonymous, and a referrer unless the request suppresses it. */
+  const win = {
+    fetch: async (url, options = {}) => {
+      requests.push({
+        url,
+        cookie: options.credentials === "omit" ? null : DEFAULT_COOKIE,
+        referrer: options.referrerPolicy === "no-referrer" ? "" : "chrome://astra/",
+      });
+      if (url.endsWith("/favicon.ico")) {
+        return { ok: false };
+      }
+      if (url === "https://isolated.example/page") {
+        return {
+          ok: true,
+          headers: { get: () => "text/html" },
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode('<link rel="icon" href="/space-icon.png">'),
+              );
+              controller.close();
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        headers: { get: () => "image/png" },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(300));
+            controller.close();
+          },
+        }),
+      };
+    },
+    URL: globalThis.URL,
+    DOMParser: class {
+      parseFromString() {
+        return {
+          querySelectorAll: () => [
+            {
+              getAttribute(name) {
+                return name === "rel" ? "icon" : name === "href" ? "/space-icon.png" : null;
+              },
+            },
+          ],
+        };
+      }
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+
+  const source = await __fetchIconSource(
+    { defaultView: win },
+    "https://isolated.example/page",
+  );
+  check("F-030: the isolated page still resolves its icon", typeof source === "string");
+  check(
+    "F-030: the conventional icon, the page and the declared icon are all requested",
+    requests.length === 3,
+    `requests ${requests.length}`,
+  );
+  check(
+    "F-030: no fallback request carries a cookie",
+    requests.every((request) => request.cookie === null),
+    `cookies sent to ${requests.filter((request) => request.cookie !== null).map((request) => request.url).join(", ")}`,
+  );
+  check(
+    "F-030: no fallback request carries a referrer",
+    requests.every((request) => request.referrer === ""),
+    `referrer sent to ${requests.filter((request) => request.referrer !== "").map((request) => request.url).join(", ")}`,
+  );
+}
+
 reset();
 __resetFaviconsForTests();
 console.log(`\nfavicons_model: ${passed} passed, ${failed} failed`);
