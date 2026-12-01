@@ -112,7 +112,8 @@ function applyInstallChoices(
  * permission store before the install runs. The engine reads that store when it
  * loads the add-on's manifest, and it raises no prompt for a package Astra
  * reviewed, so this is both the seam and the only moment the choices can take
- * effect in this session. Returns the writes so a failed install can undo them.
+ * effect in this session. Each write records the state it replaced, so a failed
+ * install can put the store back instead of inverting the request.
  */
 async function writeReviewChoices(
   id,
@@ -148,12 +149,22 @@ async function writeReviewChoices(
   }
   const written = [];
   for (const [key, name, grant] of wanted) {
+    let before = null;
+    try {
+      const current = await permissions.get(id);
+      before = Array.isArray(current?.[key]) && current[key].includes(name);
+    } catch {
+      before = null;
+    }
+    // Without the state it would replace, a write could not be undone: skip it
+    // rather than leave a grant behind on a failed install.
+    if (before === null || before === grant) continue;
     const delta = { permissions: [], origins: [], data_collection: [] };
     delta[key] = [name];
     try {
       if (grant) await permissions.add(id, delta);
       else await permissions.remove(id, delta);
-      written.push([key, name, grant]);
+      written.push({ key, name, before });
     } catch {
       // A refused write leaves the add-on at the state the review showed as its
       // default; the install itself is what reports failure.
@@ -162,7 +173,7 @@ async function writeReviewChoices(
   return written;
 }
 
-/** Undo the writes of a choice that never described a completed install. */
+/** Put back exactly the state each write replaced, never the request inverted. */
 async function undoReviewChoices(id, written) {
   if (id === "" || written.length === 0) return;
   let permissions = null;
@@ -173,12 +184,12 @@ async function undoReviewChoices(id, written) {
   } catch {
     return;
   }
-  for (const [key, name, grant] of written) {
+  for (const { key, name, before } of written) {
     const delta = { permissions: [], origins: [], data_collection: [] };
     delta[key] = [name];
     try {
-      if (grant) await permissions.remove(id, delta);
-      else await permissions.add(id, delta);
+      if (before) await permissions.add(id, delta);
+      else await permissions.remove(id, delta);
     } catch {
       // Best effort: the add-on was never installed under this id.
     }
@@ -785,7 +796,7 @@ export const WebExtensions = {
       String(prompt_id) === "" ? null : PROMPTS.get(String(prompt_id));
     if (!entry) throw fail("this prompt is no longer available");
     PROMPTS.delete(String(prompt_id));
-    if (_activePrompt?.prompt_id === prompt_id) _activePrompt = null;
+    if (_activePrompt?.prompt_id === String(prompt_id)) _activePrompt = null;
     try {
       if (accept === true) {
         applyInstallChoices(entry.custom, {
