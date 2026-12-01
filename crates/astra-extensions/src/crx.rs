@@ -37,6 +37,9 @@ const MAGIC: &[u8; 4] = b"Cr24";
 const SIGNATURE_CONTEXT: &[u8] = b"CRX3 SignedData\x00";
 const MAX_HEADER: usize = 1 << 20;
 const MAX_PACKAGE: usize = 96 * 1024 * 1024;
+/// Every RSA proof costs one exponentiation over the complete signed message.
+/// Real Web Store packages carry one or two (D-85); four is twice that.
+const MAX_RSA_PROOFS: usize = 4;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CrxError {
@@ -50,7 +53,11 @@ pub enum CrxError {
     Version(u32),
     #[error("CRX3 has no RSA proof")]
     NoRsaProof,
-    #[error("CRX signature did not verify")]
+    #[error("CRX3 header names more than {MAX_RSA_PROOFS} RSA proofs")]
+    TooManyProofs,
+    #[error("CRX3 header repeats an RSA proof")]
+    DuplicateProof,
+    #[error("CRX3 signature did not verify")]
     BadSignature,
     #[error("CRX public key is not a DER RSA key")]
     BadPublicKey,
@@ -112,8 +119,34 @@ impl<'a> Crx<'a> {
         let signed_header_data = parsed
             .signed_header_data
             .ok_or_else(|| CrxError::Header("no signed_header_data".into()))?;
-        let expected_id = parse_signed_data(&signed_header_data)?;
+        // A proof whose key does not hash to the publisher id SignedData names
+        // can never be the package identity, so reject it by hashing the small
+        // public key instead of the complete signed message.
+        let expected_id = parse_signed_data(&signed_header_data)?.ok_or(CrxError::BadSignedData)?;
+        if parsed.rsa_proofs.is_empty() {
+            return Err(CrxError::NoRsaProof);
+        }
 
+        let mut named = false;
+        let mut candidates: Vec<(&Proof, &[u8])> = Vec::new();
+        for proof in &parsed.rsa_proofs {
+            if publisher_id(&proof.public_key) != expected_id {
+                continue;
+            }
+            named = true;
+            if let Some(pkcs1) = spki_to_pkcs1(&proof.public_key) {
+                candidates.push((proof, pkcs1));
+            }
+        }
+        if !named {
+            return Err(CrxError::IdMismatch);
+        }
+        if candidates.is_empty() {
+            return Err(CrxError::BadPublicKey);
+        }
+
+        // Only now, with at most `MAX_RSA_PROOFS` proofs whose keys the header
+        // already names, is the signed message assembled.
         let mut message =
             Vec::with_capacity(SIGNATURE_CONTEXT.len() + 4 + signed_header_data.len() + zip.len());
         message.extend_from_slice(SIGNATURE_CONTEXT);
@@ -121,35 +154,23 @@ impl<'a> Crx<'a> {
         message.extend_from_slice(&signed_header_data);
         message.extend_from_slice(zip);
 
-        let mut verified: Option<(Vec<u8>, [u8; 16])> = None;
-        for proof in &parsed.rsa_proofs {
-            let Some(pkcs1) = spki_to_pkcs1(&proof.public_key) else {
-                continue;
-            };
+        let mut verified: Option<Vec<u8>> = None;
+        for (proof, pkcs1) in candidates {
             // Chrome still serves legacy 1024-bit publisher keys (for example
             // Tampermonkey). Verification-only; Astra never signs with this.
             let key =
                 UnparsedPublicKey::new(&RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY, pkcs1);
-            if key.verify(&message, &proof.signature).is_err() {
-                continue;
+            if key.verify(&message, &proof.signature).is_ok() {
+                verified = Some(proof.public_key.clone());
+                break;
             }
-            let id = publisher_id(&proof.public_key);
-            // The signed header names the publisher. A proof from another key
-            // (a CRX3 "secondary" proof) is not the package identity.
-            if let Some(expected) = expected_id {
-                if expected != id {
-                    continue;
-                }
-            }
-            verified = Some((proof.public_key.clone(), id));
-            break;
         }
 
-        let (public_key, id_bytes) = verified.ok_or(CrxError::BadSignature)?;
+        let public_key = verified.ok_or(CrxError::BadSignature)?;
         Ok(Self {
             zip,
             public_key,
-            id_bytes,
+            id_bytes: expected_id,
             header_len,
         })
     }
@@ -190,7 +211,20 @@ fn parse_header(mut buf: &[u8]) -> Result<Header, CrxError> {
                     return Err(CrxError::Header("proof overruns header".into()));
                 }
                 let (body, rest) = rest.split_at(len);
+                if out.rsa_proofs.len() >= MAX_RSA_PROOFS {
+                    return Err(CrxError::TooManyProofs);
+                }
                 if let Some(proof) = parse_proof(body)? {
+                    // A repeated public key is the shape F-009 exploits: the
+                    // same proof record copied against a changed payload would
+                    // otherwise be verified once per record.
+                    if out
+                        .rsa_proofs
+                        .iter()
+                        .any(|seen| seen.public_key == proof.public_key)
+                    {
+                        return Err(CrxError::DuplicateProof);
+                    }
                     out.rsa_proofs.push(proof);
                 }
                 buf = rest;
