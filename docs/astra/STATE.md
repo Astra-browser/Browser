@@ -2955,3 +2955,29 @@ real daily log file unredacted. The length-preserving `🌟` control was masked.
 |---|---|---|---|
 | SEC-F007 | done (PR open) | `security/f-007-log-redaction` | `crates/astra-core/src/logging.rs`: `mask_marker` now lowercases into a `FoldedText` that maps every folded byte back to its source character range, so the marker search keeps full Unicode folding while boundaries, the `Bearer` peek and value extraction use source offsets; a marker after a length-changing character and a homoglyph marker (`api_Key`, `toKen`) both mask. `is_secret_key` keeps full Unicode lowercasing because it returns only a decision. Base: `redact_text("İ password=PW7-secret")` returned the input unchanged, the real daily file held the value, and `DiagnosticsBundle::to_redacted_json` leaked the same line; head: `İ password=[REDACTED]` in all three. New checks `crates/astra-core/tests/f007_log_redaction.rs` (6 tests: five fail on `2c7637c7`, the homoglyph check fails on the ASCII-only intermediate `c8d5f023` and passes on base and head). `cargo test -p astra-core` 135 passed; clippy clean apart from three pre-existing doc-list warnings in `src/bin/astra_core.rs`; `cargo fmt --check` only pre-existing `astra_core.rs`/`core_binary.rs` diffs. Evidence: `.scratch/security-verify/f007-repro.txt`; proof `docs/astra/security/F-007-live-proof.json`; rationale `DECISIONS.md` D-79. |
 
+
+## Security F-009 - CRX3 verification work is bounded by the header (2026-12-01, `security/f-009-crx-proof-bound`)
+
+Finding F-009 (https://gitlab.com/kyoiske/astra/-/issues/41, medium, CWE-407
+in `crates/astra-extensions/src/crx.rs`). Phase 1 recorded STILL-PRESENT on
+`d85c35fb`: `parse_v3` assembled the complete signed message and ran one RSA
+verification over it for every attacker-supplied `sha256_with_rsa` proof until
+one succeeded. The proof list is repeated and only the header is capped, so a
+copied 559-byte proof record fits 1,875 times in the 1 MiB header limit (1,868
+records for the fixture proof the check derives its count from) and costs one
+full-package hash plus exponentiation per record. Measured on the base with
+a release build: a 17,825,375-byte file (maximal header, 16 MiB payload) took
+16,960,859 us; a 16 MiB payload with 32 copied proofs took 262,893 us against
+11,484 us for one proof, about 8.2 ms per extra proof, and at the 96 MiB package
+cap the same header extrapolates to roughly 94 s. `astra_core` handles
+`extensions.inspect` synchronously, so that is a stalled frame.
+
+Real packages bound the limit rather than a guess: nine Chrome Web Store CRX3
+files (Tampermonkey, Dark Reader, Grammarly, Google Translate, AdBlock,
+Ghostery, React DevTools, uBlock Origin Lite, Privacy Badger) have 1,048-4,936
+byte headers, 1-2 RSA proofs and one ECDSA proof, and exactly one RSA proof key
+hashes to the `crx_id` the signed header names in every one of them.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |
