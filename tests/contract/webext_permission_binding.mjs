@@ -57,7 +57,7 @@ const engine = {
   fileInstalls: [],
   permissionCalls: [],
   installRan: false,
-  privateGrants: {},
+  store: {},
 };
 globalThis.ChromeUtils = {
   importESModule(uri) {
@@ -85,30 +85,37 @@ globalThis.ChromeUtils = {
       return { PrivateBrowsingUtils: { permanentPrivateBrowsing: false } };
     }
     if (uri.endsWith("ExtensionPermissions.sys.mjs")) {
+      const bucket = (id) =>
+        (engine.store[id] ??= {
+          permissions: [],
+          origins: [],
+          data_collection: [],
+        });
+      const change = (id, delta, op) => {
+        engine.permissionCalls.push({
+          op,
+          id,
+          delta,
+          atInstall: engine.installRan === true,
+        });
+        const target = bucket(id);
+        for (const key of ["permissions", "origins", "data_collection"]) {
+          for (const name of delta[key] ?? []) {
+            const at = target[key].indexOf(name);
+            if (op === "add" && at < 0) target[key].push(name);
+            if (op === "remove" && at >= 0) target[key].splice(at, 1);
+          }
+        }
+      };
       return {
         ExtensionPermissions: {
-          add: async (id, delta) => {
-            engine.permissionCalls.push({
-              op: "add",
-              id,
-              delta,
-              atInstall: engine.installRan === true,
-            });
-          },
-          remove: async (id, delta) => {
-            engine.permissionCalls.push({
-              op: "remove",
-              id,
-              delta,
-              atInstall: engine.installRan === true,
-            });
-          },
-          get: async (id) =>
-            engine.privateGrants[id] ?? {
-              permissions: [],
-              origins: [],
-              data_collection: [],
-            },
+          add: async (id, delta) => change(id, delta, "add"),
+          remove: async (id, delta) => change(id, delta, "remove"),
+          get: async (id) => ({
+            permissions: [...bucket(id).permissions],
+            origins: [...bucket(id).origins],
+            data_collection: [...bucket(id).data_collection],
+          }),
         },
       };
     }
@@ -466,13 +473,10 @@ check(
 );
 check(
   "the review's declined technical-data choice is applied too (D-89)",
-  engine.permissionCalls.some(
-    (call) =>
-      call.op === "remove" &&
-      call.id === FIREFOX_INSTALL_ID &&
-      call.delta.data_collection.includes("technicalAndInteraction"),
-  ),
-  JSON.stringify(engine.permissionCalls),
+  engine.store[FIREFOX_INSTALL_ID]?.data_collection.includes(
+    "technicalAndInteraction",
+  ) !== true,
+  JSON.stringify(engine.store[FIREFOX_INSTALL_ID]),
 );
 check(
   "the choice is in the store before the add-on installs (D-89)",
@@ -529,30 +533,81 @@ check(
 check(
   "an install the engine refuses leaves no grant behind (D-89)",
   (() => {
-    const adds = engine.permissionCalls.filter((call) => call.op === "add");
-    const removes = engine.permissionCalls.filter(
-      (call) => call.op === "remove",
-    );
-    const sameEntry = (a, b) => {
-      const key = ["permissions", "origins", "data_collection"].find(
-        (name) => a.delta[name].length > 0,
-      );
-      return key && a.delta[key][0] === b.delta[key]?.[0];
+    const left = engine.store["refused@astra.test"] ?? {
+      permissions: [],
+      data_collection: [],
     };
     return (
-      adds.length === 2 &&
-      removes.length === 2 &&
-      removes.every((remove) => adds.some((add) => sameEntry(add, remove)))
+      left.permissions.length === 0 && left.data_collection.length === 0
     );
   })(),
-  JSON.stringify(engine.permissionCalls),
+  JSON.stringify(engine.store["refused@astra.test"] ?? null),
+);
+
+// --- a refused install restores what it replaced, never the request --------
+// The add-on already holds private-window access and no data-collection
+// consent; the person declines both, then the engine refuses the install. Undo
+// must put back the grant it removed and must not grant what was declined.
+const RESTORED_ID = "restored@astra.test";
+engine.store[RESTORED_ID] = {
+  permissions: ["internal:privateBrowsingAllowed"],
+  origins: [],
+  data_collection: [],
+};
+engine.installs.push({
+  id: RESTORED_ID,
+  installed: true,
+  addon: { id: RESTORED_ID },
+});
+engine.fileInstalls.push({
+  addon: {
+    id: RESTORED_ID,
+    name: "Restored",
+    version: "2.0",
+    permissions: 1,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
+  },
+  async install() {
+    throw new Error("refused by the engine");
+  },
+});
+const restoredReview = await WebExtensions.prepareFile({
+  path: "/tmp/restored.xpi",
+});
+engine.permissionCalls.length = 0;
+try {
+  await WebExtensions.confirm({
+    review_id: restoredReview.review_id,
+    private_windows: false,
+    technical_data: false,
+  });
+} catch {
+  // The refusal is the point; the store's end state is what is checked.
+}
+check(
+  "a refused install restores the access the person kept (D-89)",
+  engine.store[RESTORED_ID]?.permissions.includes(
+    "internal:privateBrowsingAllowed",
+  ) === true,
+  JSON.stringify(engine.store[RESTORED_ID]),
+);
+check(
+  "a refused install does not grant what the person declined (D-89)",
+  engine.store[RESTORED_ID]?.data_collection.includes(
+    "technicalAndInteraction",
+  ) === false,
+  JSON.stringify(engine.store[RESTORED_ID]),
 );
 
 // --- a replacement review starts from the installed add-on's grant --------
 // Otherwise the review sheet's default would revoke access the person never
 // touched, now that confirm writes that answer to the store.
 const REPLACED_ID = "replaced@astra.test";
-engine.privateGrants[REPLACED_ID] = {
+engine.store[REPLACED_ID] = {
   permissions: ["internal:privateBrowsingAllowed"],
   origins: [],
   data_collection: [],
@@ -593,13 +648,10 @@ try {
 }
 check(
   "a replacement review does not revoke the access it started with (D-89)",
-  engine.permissionCalls.some(
-    (call) =>
-      call.op === "add" &&
-      call.id === REPLACED_ID &&
-      call.delta.permissions.includes("internal:privateBrowsingAllowed"),
-  ),
-  JSON.stringify(engine.permissionCalls),
+  engine.store[REPLACED_ID]?.permissions.includes(
+    "internal:privateBrowsingAllowed",
+  ) === true,
+  JSON.stringify(engine.store[REPLACED_ID]),
 );
 
 off();
