@@ -57,6 +57,7 @@ const engine = {
   fileInstalls: [],
   permissionCalls: [],
   installRan: false,
+  privateGrants: {},
 };
 globalThis.ChromeUtils = {
   importESModule(uri) {
@@ -102,6 +103,12 @@ globalThis.ChromeUtils = {
               atInstall: engine.installRan === true,
             });
           },
+          get: async (id) =>
+            engine.privateGrants[id] ?? {
+              permissions: [],
+              origins: [],
+              data_collection: [],
+            },
         },
       };
     }
@@ -538,6 +545,60 @@ check(
       removes.every((remove) => adds.some((add) => sameEntry(add, remove)))
     );
   })(),
+  JSON.stringify(engine.permissionCalls),
+);
+
+// --- a replacement review starts from the installed add-on's grant --------
+// Otherwise the review sheet's default would revoke access the person never
+// touched, now that confirm writes that answer to the store.
+const REPLACED_ID = "replaced@astra.test";
+engine.privateGrants[REPLACED_ID] = {
+  permissions: ["internal:privateBrowsingAllowed"],
+  origins: [],
+  data_collection: [],
+};
+engine.installs.push({
+  id: REPLACED_ID,
+  installed: true,
+  addon: { id: REPLACED_ID },
+});
+engine.fileInstalls.push({
+  addon: {
+    id: REPLACED_ID,
+    name: "Replaced",
+    version: "2.0",
+    permissions: 1,
+    installPermissions: { permissions: ["tabs"], origins: [] },
+  },
+  async install() {
+    engine.installRan = true;
+  },
+});
+const replacedReview = await WebExtensions.prepareFile({
+  path: "/tmp/replaced.xpi",
+});
+check(
+  "a replacement review shows the access the add-on already holds (D-89)",
+  replacedReview.private_allowed === true,
+  String(replacedReview.private_allowed),
+);
+engine.permissionCalls.length = 0;
+try {
+  await WebExtensions.confirm({
+    review_id: replacedReview.review_id,
+    private_windows: replacedReview.private_allowed === true,
+  });
+} catch {
+  // The fake install has no prompt to answer; the write is what is checked.
+}
+check(
+  "a replacement review does not revoke the access it started with (D-89)",
+  engine.permissionCalls.some(
+    (call) =>
+      call.op === "add" &&
+      call.id === REPLACED_ID &&
+      call.delta.permissions.includes("internal:privateBrowsingAllowed"),
+  ),
   JSON.stringify(engine.permissionCalls),
 );
 
