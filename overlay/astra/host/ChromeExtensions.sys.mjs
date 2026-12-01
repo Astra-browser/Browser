@@ -33,6 +33,16 @@ export function __setCoreCallForTests(fn) {
   _coreCall = typeof fn === "function" ? fn : null;
 }
 
+// The host module that owns the extension permission prompt decides whether an
+// installation may answer its own prompt. ChromeExtensions only reports the
+// exact installation it is about to run: neither module approves anything by
+// itself, and neither approves by display name (F-037).
+let _installApproval = null;
+/** Test seam: the host module subscribes; it is the only caller. */
+export function setInstallApproval(fn) {
+  _installApproval = typeof fn === "function" ? fn : null;
+}
+
 const BLOCKED_MESSAGE =
   "Astra refused this package: it combines a known mining service with remote code or data exfiltration";
 const ARCHIVE_ONLY = "Astra installs Chrome packages from .crx or .zip archives, not folders";
@@ -590,6 +600,17 @@ async function installStaged(staged, report) {
       install = null;
     }
     if (!install) throw fail("install_failed", "the engine could not read the package");
+    // The reviewed installation is the only one this install may answer a
+    // prompt for, and only for the permissions it declares in its manifest.
+    let approvals = null;
+    try {
+      approvals = _installApproval?.({
+        id,
+        permissions: install.addon?.installPermissions ?? null,
+      });
+    } catch {
+      approvals = null;
+    }
     try {
       await install.install();
     } catch (error) {
@@ -600,6 +621,12 @@ async function installStaged(staged, report) {
         "install_failed",
         `the engine refused the install: ${String(error?.message ?? error)}${details}`,
       );
+    } finally {
+      try {
+        approvals?.();
+      } catch {
+        // The approval window closes with this installation either way.
+      }
     }
   }
 

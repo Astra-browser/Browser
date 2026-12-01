@@ -114,8 +114,11 @@ When the engine raises an install permission prompt (for example from an AMO
 listing), Astra replaces the engine doorhanger with its own sheet: the same
 required permissions, the data-collection disclosure and the two optional
 install choices, answered through `web_extension_answer_prompt`. A review that
-already listed the package's permissions answers the engine prompt silently
-with the choices made in the review.
+already listed the package's permissions answers that installation's own
+prompt silently with the choices made in the review; the approval names the
+engine's exact extension id and permission set for the package being installed,
+so another extension's request, or a prompt that only shares a display name,
+reaches the sheet instead (D-89).
 
 - Domain: `ui/app/src/domain/extensions/gallery.ts` (types + helpers),
   `gallery-data.ts` (mirrored data), `extension-permissions.ts` (prompt
