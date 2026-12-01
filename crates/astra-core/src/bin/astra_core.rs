@@ -19,8 +19,11 @@
 //!                      browser crash cannot leave a zombie holding the file.
 //! - `extensions.capabilities` — what the extension intake supports.
 //! - `extensions.inspect` — `{path, source}` → a package report. Read-only.
-//! - `extensions.stage` — `{path, source, dest}` → an adapted XPI and the
-//!   report it is bound to. The Host API performs the AddonManager install.
+//! - `extensions.stage` — `{path, source, dest, expected_sha256}` → an adapted
+//!   XPI and the report it is bound to. `expected_sha256` is the digest the
+//!   caller reviewed; the command is refused without it and a source that no
+//!   longer carries it is refused before anything is written. The Host API
+//!   performs the AddonManager install.
 //!
 //! Durability: every save is one SQLite transaction (WAL + synchronous
 //! default), so kill -9 after a `session.save` reply keeps the row.
@@ -243,7 +246,25 @@ fn handle(store: &Store, env: &Envelope) -> Envelope {
                 );
             };
             let source = extension_source(&env.payload);
-            match astra_extensions::stage(Path::new(path), source, Path::new(dest)) {
+            let expected = match env.payload.get("expected_sha256") {
+                Some(Value::String(value)) => value.as_str(),
+                None | Some(Value::Null) => {
+                    return fail(
+                        env,
+                        "invalid_payload",
+                        "extensions.stage needs expected_sha256, the digest the package was reviewed under",
+                    )
+                }
+                Some(_) => {
+                    return fail(
+                        env,
+                        "invalid_payload",
+                        "extensions.stage expected_sha256 must be a string",
+                    )
+                }
+            };
+            match astra_extensions::stage(Path::new(path), source, Path::new(dest), Some(expected))
+            {
                 Ok(staged) => ok(env, json!({ "staged": staged })),
                 Err(error) => fail(env, "extensions_failed", error.to_string()),
             }

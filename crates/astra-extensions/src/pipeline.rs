@@ -842,11 +842,29 @@ fn write_all(path: &Path, bytes: &[u8]) -> Result<(), ExtensionsError> {
 
 /// Re-read, adapt, and write `dest/package.xpi` plus `dest/report.json`.
 /// `dest` must not exist; the caller uses a fresh per-review directory.
-pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, ExtensionsError> {
+///
+/// `expected_sha256` is the digest the caller reviewed. Staging reads the
+/// source a second time (the review is read-only), so a source the provider
+/// replaced in between would otherwise build and install an artifact no one
+/// reviewed. When the digest is given, the bytes this call read must carry it,
+/// or nothing is written.
+pub fn stage(
+    path: &Path,
+    source: Source,
+    dest: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<StagedPackage, ExtensionsError> {
     if dest.exists() {
         return Err(ExtensionsError::Exists(dest.display().to_string()));
     }
     let analysis = analyze(path, source)?;
+    if let Some(expected) = expected_sha256 {
+        if analysis.report.package_sha256.is_empty() || analysis.report.package_sha256 != expected {
+            return Err(ExtensionsError::Stage(
+                "the package changed after it was reviewed".into(),
+            ));
+        }
+    }
     let parent = dest
         .parent()
         .ok_or_else(|| ExtensionsError::Stage("destination has no parent".into()))?;
