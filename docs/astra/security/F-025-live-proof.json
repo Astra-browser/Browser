@@ -1,0 +1,66 @@
+{
+  "finding": "F-025",
+  "issue": "https://gitlab.com/kyoiske/astra/-/issues/57",
+  "branch": "security/f-025-version-sanitizer",
+  "method": "ChromeExtensions.confirm is driven with a forged CRX report whose manifest version (or identity) is a traversal component, after __setCoreCallForTests stubs inspect and stage and globalThis.IOUtils records every path passed to remove({ recursive: true }). The module is the unmodified source from each commit; no browser boot is needed because the sink is the module's own IOUtils call.",
+  "base": {
+    "commit": "d85c35fb",
+    "versions": {
+      ".": {
+        "confirm": "rejected: unavailable the engine cannot install extensions (the probe has no engine modules, so the install boundary is where it stops)",
+        "recursive_deletes": [
+          "/tmp/astra-profile/astra/extensions/chrome/packages/ddkjiahejlhfcafbddmgiahcphecmpfh@chrome.astra/.",
+          "/tmp/astra-profile/astra/extensions/chrome/staging/chrome-review-1",
+          "/tmp/astra-profile/astra/extensions/chrome/packages/ddkjiahejlhfcafbddmgiahcphecmpfh@chrome.astra/."
+        ],
+        "verdict": "TRAVERSAL: the identity's package directory is deleted"
+      },
+      "..": {
+        "confirm": "rejected: unavailable the engine cannot install extensions (the probe has no engine modules, so the install boundary is where it stops)",
+        "recursive_deletes": [
+          "/tmp/astra-profile/astra/extensions/chrome/packages/ddkjiahejlhfcafbddmgiahcphecmpfh@chrome.astra/..",
+          "/tmp/astra-profile/astra/extensions/chrome/staging/chrome-review-1",
+          "/tmp/astra-profile/astra/extensions/chrome/packages/ddkjiahejlhfcafbddmgiahcphecmpfh@chrome.astra/.."
+        ],
+        "verdict": "TRAVERSAL: the whole package store is deleted"
+      },
+      "../../escape@chrome.astra": {
+        "confirm": "rejected: unavailable the engine cannot install extensions",
+        "recursive_deletes": [
+          "/tmp/astra-profile/astra/extensions/chrome/packages/../../escape@chrome.astra/1.0"
+        ],
+        "verdict": "TRAVERSAL: the identity escapes the store"
+      }
+    }
+  },
+  "head": {
+    "commit": "head of security/f-025-version-sanitizer (the PR records the final sha)",
+    "versions": {
+      ".": {
+        "confirm": "rejected: invalid_version the package version is not a safe directory name, so Astra refused it",
+        "recursive_deletes": [
+          "/tmp/astra-profile/astra/extensions/chrome/staging/chrome-review-1"
+        ],
+        "verdict": "CONTAINED: only the staging directory is removed"
+      },
+      "..": {
+        "confirm": "rejected: invalid_version the package version is not a safe directory name, so Astra refused it",
+        "recursive_deletes": [
+          "/tmp/astra-profile/astra/extensions/chrome/staging/chrome-review-1"
+        ],
+        "verdict": "CONTAINED: only the staging directory is removed"
+      },
+      "../../escape@chrome.astra": {
+        "confirm": "rejected: invalid_identity the package identity is not a safe directory name, so Astra refused it",
+        "recursive_deletes": [
+          "/tmp/astra-profile/astra/extensions/chrome/staging/chrome-review-1"
+        ],
+        "verdict": "CONTAINED: only the staging directory is removed"
+      }
+    }
+  },
+  "checks": {
+    "tests/contract/chrome_extensions.mjs": "113 checks, 0 failed (base: the store-path rows do not exist and confirm records the traversal delete)",
+    "crates/astra-extensions/src/tests.rs::a_traversal_version_is_refused_at_intake": "passes; runs the shared version-rules table through the manifest parser and fails with the guards or the UTF-16 length rule reverted"
+  }
+}

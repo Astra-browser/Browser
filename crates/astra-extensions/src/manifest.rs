@@ -124,6 +124,23 @@ pub enum ManifestError {
     UnsupportedVersion(u32),
     #[error("manifest is missing {0}")]
     Missing(&'static str),
+    #[error("version is not a safe directory name: {0:?}")]
+    InvalidVersion(String),
+}
+
+/// True when the version can be exactly one directory name in the package
+/// store: no path separator, no control character, and no empty dot-separated
+/// component ("." , ".." and "1..2" all carry one).
+fn is_store_safe_version(version: &str) -> bool {
+    const MAX_LEN: usize = 128;
+    // Counted in UTF-16 units, the unit the Host API's `String.length` uses, so
+    // the two enforcement points accept and refuse the same versions.
+    !version.is_empty()
+        && version.encode_utf16().count() <= MAX_LEN
+        && !version
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
+        && version.split('.').all(|part| !part.is_empty())
 }
 
 pub fn parse(bytes: &[u8], source: Source) -> Result<ParsedManifest, ManifestError> {
@@ -149,6 +166,13 @@ pub fn parse(bytes: &[u8], source: Source) -> Result<ParsedManifest, ManifestErr
         .to_string();
     if name.is_empty() || version.is_empty() {
         return Err(ManifestError::Missing("name or version"));
+    }
+    // The version becomes a directory name in the Host API's package store
+    // (`ChromeExtensions.sys.mjs`). A dot-only version ("." or "..") has an
+    // empty dot-separated component, and so does a leading, trailing or
+    // doubled dot; such a value is a traversal component, never a version.
+    if !is_store_safe_version(&version) {
+        return Err(ManifestError::InvalidVersion(version));
     }
     // A Chrome-sourced package stays a Chrome package even when it ships a
     // Firefox-shaped `browser_specific_settings` (several do). Otherwise the
