@@ -86,6 +86,7 @@ function promptStub(promptId) {
   };
 }
 
+/** Set the two optional install choices on the engine's live prompt object. */
 function applyInstallChoices(
   custom,
   { privateWindows = false, technicalData = true } = {},
@@ -107,20 +108,63 @@ function applyInstallChoices(
 }
 
 /**
- * The review sheet's optional install choices, applied to the installed add-on
- * through the engine's own permission store (the seam ExtensionsUI uses after
- * its prompt). The engine raises no prompt for a package Astra reviewed, so this
- * is where those choices take effect.
+ * The review sheet's optional install choices, written to the add-on's
+ * permission store before the install runs. The engine reads that store when it
+ * loads the add-on's manifest, and it raises no prompt for a package Astra
+ * reviewed, so this is both the seam and the only moment the choices can take
+ * effect in this session. Returns the writes so a failed install can undo them.
  */
-async function applyReviewChoices(
+async function writeReviewChoices(
   id,
   review,
   { privateWindows = false, technicalData = true } = {},
 ) {
-  if (id === "" || !review) return;
+  if (id === "" || !review) return [];
   const showPrivate = review.show_private === true;
   const showTechnical = review.show_technical === true;
-  if (!showPrivate && !showTechnical) return;
+  if (!showPrivate && !showTechnical) return [];
+  let permissions = null;
+  try {
+    permissions = ChromeUtils.importESModule(
+      "resource://gre/modules/ExtensionPermissions.sys.mjs",
+    ).ExtensionPermissions;
+  } catch {
+    return [];
+  }
+  const wanted = [];
+  if (showPrivate) {
+    wanted.push([
+      "permissions",
+      "internal:privateBrowsingAllowed",
+      privateWindows === true,
+    ]);
+  }
+  if (showTechnical) {
+    wanted.push([
+      "data_collection",
+      "technicalAndInteraction",
+      technicalData !== false,
+    ]);
+  }
+  const written = [];
+  for (const [key, name, grant] of wanted) {
+    const delta = { permissions: [], origins: [], data_collection: [] };
+    delta[key] = [name];
+    try {
+      if (grant) await permissions.add(id, delta);
+      else await permissions.remove(id, delta);
+      written.push([key, name, grant]);
+    } catch {
+      // A refused write leaves the add-on at the state the review showed as its
+      // default; the install itself is what reports failure.
+    }
+  }
+  return written;
+}
+
+/** Undo the writes of a choice that never described a completed install. */
+async function undoReviewChoices(id, written) {
+  if (id === "" || written.length === 0) return;
   let permissions = null;
   try {
     permissions = ChromeUtils.importESModule(
@@ -129,30 +173,14 @@ async function applyReviewChoices(
   } catch {
     return;
   }
-  const updates = [];
-  if (showPrivate) {
-    updates.push([
-      "permissions",
-      "internal:privateBrowsingAllowed",
-      privateWindows === true,
-    ]);
-  }
-  if (showTechnical) {
-    updates.push([
-      "data_collection",
-      "technicalAndInteraction",
-      technicalData !== false,
-    ]);
-  }
-  for (const [key, name, grant] of updates) {
+  for (const [key, name, grant] of written) {
     const delta = { permissions: [], origins: [], data_collection: [] };
     delta[key] = [name];
     try {
-      if (grant) await permissions.add(id, delta);
-      else await permissions.remove(id, delta);
+      if (grant) await permissions.remove(id, delta);
+      else await permissions.add(id, delta);
     } catch {
-      // A failed choice leaves the add-on at the state the review showed as its
-      // default; the install itself is already done.
+      // Best effort: the add-on was never installed under this id.
     }
   }
 }
@@ -942,15 +970,19 @@ export const WebExtensions = {
       throw fail("the package does not match the review");
     }
     REVIEWS.delete(review_id || reviewId);
+    const extensionId = String(entry.review.id ?? "");
+    // The engine reads these when it loads the add-on, so they go in before the
+    // install; an install the engine refuses takes them out again.
+    const written = await writeReviewChoices(extensionId, entry.review, {
+      privateWindows: private_windows === true,
+      technicalData: technical_data !== false,
+    });
     try {
       await entry.install.install();
-      await applyReviewChoices(String(entry.review.id ?? ""), entry.review, {
-        privateWindows: private_windows === true,
-        technicalData: technical_data !== false,
-      });
       scheduleActions();
       return null;
     } catch {
+      await undoReviewChoices(extensionId, written);
       throw fail("the engine refused the install");
     }
   },
