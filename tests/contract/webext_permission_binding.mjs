@@ -1,0 +1,661 @@
+#!/usr/bin/env node
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+// D-89 contract: the host module never answers an extension permission prompt
+// on its own; a prompt is answered only by the person, and the review sheet's
+// optional install choices are applied to the installed add-on directly.
+//
+// F-037: the prompt hook kept one approval for the whole module and matched it
+// to a prompt by display name, or by an empty name that matched every prompt,
+// so an unrelated extension's optional-permission request was accepted while a
+// different package was being reviewed. The engine's prompt carries no
+// extension identity, and the request that produced it can be observed in an
+// earlier task than the prompt is created, so no binding to the reviewed
+// installation can be enforced; the ambient approval is therefore gone. These
+// checks drive the real modules with a fake engine: a prompt raised during a
+// review, during the reviewed install, or under the reviewed package's own name
+// must reach the app, and the person's answer must still work.
+//
+// Usage: node tests/contract/webext_permission_binding.mjs
+// Exit 0 on PASS, 1 on FAIL. Stdlib only.
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+import { HOST, check, passed, failed } from "./lib/harness.mjs";
+
+// --- the engine surface these modules reach through globals -----------------
+globalThis.Ci = { nsIFile: function NsIFile() {} };
+globalThis.Cc = {};
+globalThis.Services = {
+  dirsvc: { get: () => ({ path: "/tmp/astra-f037-contract" }) },
+  prefs: {
+    // A build that accepts unsigned packages installs through AddonManager.
+    getBoolPref: (name, fallback) =>
+      name === "xpinstall.signatures.required"
+        ? false
+        : name === "extensions.dataCollectionPermissions.enabled"
+          ? true
+          : fallback,
+    getStringPref: (name, fallback) => fallback,
+    setStringPref: () => {},
+  },
+};
+globalThis.IOUtils = {
+  makeDirectory: async () => {},
+  write: async () => {},
+  writeJSON: async () => {},
+  readJSON: async () => {
+    throw new Error("no record yet");
+  },
+  remove: async () => {},
+  move: async () => {},
+  getChildren: async () => [],
+};
+
+const engine = {
+  installs: [],
+  fileInstalls: [],
+  permissionCalls: [],
+  installRan: false,
+  store: {},
+};
+globalThis.ChromeUtils = {
+  importESModule(uri) {
+    if (uri.endsWith("AddonManager.sys.mjs")) {
+      return {
+        AddonManager: {
+          PERM_CAN_CHANGE_PRIVATEBROWSING_ACCESS: 1,
+          readyPromise: Promise.resolve(),
+          getAddonByID: async (id) =>
+            engine.installs.find((entry) => entry.id === id && entry.installed)
+              ?.addon ?? null,
+          getInstallForFile: async () =>
+            engine.fileInstalls.shift() ??
+            engine.installs.find((entry) => entry.install && !entry.installed)
+              ?.install ??
+            null,
+        },
+      };
+    }
+    if (uri.endsWith("FileUtils.sys.mjs")) {
+      return { FileUtils: { File: function File() {} } };
+    }
+    if (uri.endsWith("IOUtils.sys.mjs")) return { IOUtils: globalThis.IOUtils };
+    if (uri.endsWith("PrivateBrowsingUtils.sys.mjs")) {
+      return { PrivateBrowsingUtils: { permanentPrivateBrowsing: false } };
+    }
+    if (uri.endsWith("ExtensionPermissions.sys.mjs")) {
+      const bucket = (id) =>
+        (engine.store[id] ??= {
+          permissions: [],
+          origins: [],
+          data_collection: [],
+        });
+      const change = (id, delta, op) => {
+        engine.permissionCalls.push({
+          op,
+          id,
+          delta,
+          atInstall: engine.installRan === true,
+        });
+        const target = bucket(id);
+        for (const key of ["permissions", "origins", "data_collection"]) {
+          for (const name of delta[key] ?? []) {
+            const at = target[key].indexOf(name);
+            if (op === "add" && at < 0) target[key].push(name);
+            if (op === "remove" && at >= 0) target[key].splice(at, 1);
+          }
+        }
+      };
+      return {
+        ExtensionPermissions: {
+          add: async (id, delta) => change(id, delta, "add"),
+          remove: async (id, delta) => change(id, delta, "remove"),
+          get: async (id) => ({
+            permissions: [...bucket(id).permissions],
+            origins: [...bucket(id).origins],
+            data_collection: [...bucket(id).data_collection],
+          }),
+        },
+      };
+    }
+    if (uri.endsWith("Extension.sys.mjs")) {
+      return {
+        ExtensionData: {
+          formatPermissionStrings: (info) => {
+            const dataCollection = info?.permissions?.data_collection?.length
+              ? {
+                  msg: "Send technical and interaction data",
+                  collectsTechnicalAndInteractionData: true,
+                }
+              : undefined;
+            return {
+              msgs: (info?.permissions?.permissions ?? []).map(
+                (name) => `Ask for ${name}`,
+              ),
+              dataCollectionPermissions: dataCollection,
+            };
+          },
+        },
+      };
+    }
+    throw new Error(`unexpected engine module ${uri}`);
+  },
+};
+
+const chrome = await import(
+  pathToFileURL(path.join(HOST, "ChromeExtensions.sys.mjs")).href
+);
+const web = await import(
+  pathToFileURL(path.join(HOST, "WebExtensions.sys.mjs")).href
+);
+const { WebExtensions } = web;
+const { addEventListener } = await import(
+  pathToFileURL(path.join(HOST, "Events.sys.mjs")).href
+);
+
+// --- the prompt hook, driven through the real modules ----------------------
+const seen = [];
+const off = addEventListener((event) => seen.push(event));
+const accepted = [];
+const win = {
+  closed: false,
+  addEventListener() {},
+  PopupNotifications: { show() {} },
+  gBrowser: null,
+};
+WebExtensions.install({ window: win });
+
+/** Show the engine's addon-webext-permissions panel for `name`. */
+function showPrompt(name, origin, probe = {}) {
+  const answer = { name, origin, by: "open" };
+  accepted.push(answer);
+  win.PopupNotifications.show(
+    null,
+    "addon-webext-permissions",
+    `Add ${name}`,
+    null,
+    {
+      callback: () => {
+        answer.by = "accepted";
+      },
+    },
+    [
+      {
+        callback: () => {
+          answer.by = "refused";
+        },
+      },
+    ],
+    {
+      name,
+      popupIconURL: null,
+      customElementOptions: {
+        strings: {
+          header: `Add ${name}`,
+          msgs: [`Read and change your data on ${origin}.test`],
+          addonName: name,
+        },
+        showIncognitoCheckbox: true,
+        grantPrivateBrowsingAllowed: false,
+        onPrivateBrowsingAllowedChanged: (value) => {
+          probe.privateWindows = value;
+        },
+        showTechnicalAndInteractionCheckbox: true,
+        grantTechnicalAndInteractionDataCollection: true,
+        onTechnicalAndInteractionDataChanged: (value) => {
+          probe.technicalData = value;
+        },
+      },
+    },
+  );
+  return answer;
+}
+
+const publishedPrompt = () =>
+  seen
+    .filter(
+      (event) =>
+        event.type === "web-extension-prompt-changed" &&
+        event.data?.prompt !== null,
+    )
+    .map((event) => event.data.prompt);
+
+const CHROME_ID = "a".repeat(32);
+const CHROME_INSTALL_ID = `${CHROME_ID}@chrome.astra`;
+const REVIEWED = {
+  permissions: ["storage"],
+  origins: ["https://reviewed.test/*"],
+};
+const REPORT = {
+  source: "chrome",
+  format: "crx3",
+  identity: {
+    install_id: CHROME_INSTALL_ID,
+    chrome_id: CHROME_ID,
+    kind: "chrome_key",
+  },
+  signature: { verified: "sha256_with_rsa" },
+  package_sha256: "a".repeat(64),
+  manifest: {
+    manifest_version: 3,
+    name: "Reviewed",
+    version: "1.0",
+    permissions: ["storage"],
+  },
+  adapted_manifest: {
+    manifest_version: 3,
+    name: "Reviewed",
+    version: "1.0",
+    permissions: ["storage"],
+    host_permissions: ["https://reviewed.test/*"],
+  },
+  compatibility: { verdict: "ok", limitations: [], unsupported: [], apis: [] },
+  security: { level: "none", blocked: false, summary: "", findings: [] },
+  warnings: [],
+};
+
+// --- a prompt during staging is never answered by the review ---------------
+chrome.__setCoreCallForTests((name) => {
+  if (name === "extensions.inspect") return { report: REPORT };
+  if (name === "extensions.stage") {
+    showPrompt("Attacker", "attacker");
+    throw new Error("stop after the probe");
+  }
+  throw new Error(`unexpected core call ${name}`);
+});
+const staged = await chrome.ChromeExtensions.prepareFile({
+  path: "/tmp/reviewed.crx",
+  source: "chrome",
+});
+seen.length = 0;
+accepted.length = 0;
+let stagingError = null;
+try {
+  await WebExtensions.confirm({ review_id: staged.review_id });
+} catch (error) {
+  stagingError = error;
+}
+check(
+  "a prompt raised while a package is being reviewed is not accepted (F-037)",
+  accepted[0]?.by === "open",
+  accepted[0]?.by,
+);
+check(
+  "that prompt reaches the app for an independent answer (F-037)",
+  publishedPrompt().some((prompt) => prompt.name === "Attacker"),
+);
+check(
+  "the staging probe stopped the confirm instead of installing",
+  String(stagingError?.message) === "stop after the probe",
+);
+
+// --- the reviewed install answers nothing on its own ----------------------
+const install = {
+  addon: { id: CHROME_INSTALL_ID, installPermissions: REVIEWED },
+  async install() {
+    // The engine creates the prompt in a later task than the request, so even a
+    // request for the reviewed package must not be answered by the module.
+    await Promise.resolve();
+    showPrompt("Reviewed", "attacker");
+    showPrompt("Reviewed", "reviewed");
+    installEntry.installed = true;
+  },
+};
+const installEntry = {
+  id: CHROME_INSTALL_ID,
+  addon: { id: CHROME_INSTALL_ID },
+  install,
+};
+engine.installs.push(installEntry);
+chrome.__setCoreCallForTests((name) => {
+  if (name === "extensions.inspect") return { report: REPORT };
+  if (name === "extensions.stage") {
+    return {
+      staged: {
+        report: REPORT,
+        xpi_path: "/tmp/reviewed.xpi",
+        xpi_sha256: "a".repeat(64),
+        work_dir: "/tmp/stage",
+      },
+    };
+  }
+  throw new Error(`unexpected core call ${name}`);
+});
+const reviewed = await chrome.ChromeExtensions.prepareFile({
+  path: "/tmp/reviewed.crx",
+  source: "chrome",
+});
+seen.length = 0;
+accepted.length = 0;
+let installError = null;
+try {
+  await WebExtensions.confirm({ review_id: reviewed.review_id });
+} catch (error) {
+  installError = error;
+}
+check(
+  "a prompt that shares the reviewed display name is not accepted (F-037)",
+  accepted[0]?.by === "open",
+  accepted[0]?.by,
+);
+check(
+  "even the reviewed package's own prompt is not answered by the module (D-89)",
+  accepted[1]?.by === "open",
+  accepted[1]?.by,
+);
+check(
+  "both prompts reach the app",
+  publishedPrompt().filter((prompt) => prompt.name === "Reviewed").length === 2,
+);
+check(
+  "the reviewed install completes",
+  installError === null && installEntry.installed === true,
+  String(installError?.message ?? ""),
+);
+check(
+  "a later prompt is not answered either, so nothing outlives the review (D-89)",
+  (() => {
+    showPrompt("Reviewed", "late");
+    return accepted[2]?.by === "open";
+  })(),
+);
+check(
+  "a review that offers no install choices writes no permission (D-89)",
+  engine.permissionCalls.length === 0,
+  JSON.stringify(engine.permissionCalls),
+);
+
+// --- the person's answer still resolves the engine prompt ------------------
+const answerProbe = {};
+showPrompt("Answeree", "answeree", answerProbe);
+const pending = publishedPrompt().find((prompt) => prompt.name === "Answeree");
+let answerError = null;
+try {
+  await WebExtensions.answerPrompt({
+    prompt_id: pending?.prompt_id ?? "",
+    accept: true,
+    private_windows: true,
+    technical_data: false,
+  });
+} catch (error) {
+  answerError = error;
+}
+check(
+  "the person's answer resolves the engine prompt (D-89)",
+  answerError === null && accepted.at(-1)?.by === "accepted",
+  String(answerError?.message ?? accepted.at(-1)?.by ?? ""),
+);
+check(
+  "the person's install choices reach the engine prompt",
+  answerProbe.privateWindows === true && answerProbe.technicalData === false,
+);
+check(
+  "the sheet is told to close once answered",
+  seen.some(
+    (event) =>
+      event.type === "web-extension-prompt-changed" &&
+      event.data?.prompt === null,
+  ),
+);
+
+// --- a Firefox review applies its own choices to the installed add-on -----
+const FIREFOX_INSTALL_ID = "firefox@astra.test";
+const firefoxInstall = {
+  addon: {
+    id: FIREFOX_INSTALL_ID,
+    name: "Firefox",
+    version: "1.0",
+    permissions: 1,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
+  },
+  async install() {
+    await Promise.resolve();
+    engine.installRan = true;
+    showPrompt("Firefox", "impostor");
+    showPrompt("Firefox", "reviewed");
+  },
+};
+engine.fileInstalls.push(firefoxInstall);
+const firefoxReview = await WebExtensions.prepareFile({
+  path: "/tmp/firefox.xpi",
+});
+check(
+  "a Firefox review names the package it read",
+  firefoxReview.id === FIREFOX_INSTALL_ID,
+  firefoxReview.id,
+);
+check(
+  "the review offers the install choices it can apply",
+  firefoxReview.show_private === true && firefoxReview.show_technical === true,
+);
+seen.length = 0;
+accepted.length = 0;
+engine.permissionCalls.length = 0;
+let firefoxError = null;
+try {
+  await WebExtensions.confirm({
+    review_id: firefoxReview.review_id,
+    private_windows: true,
+    technical_data: false,
+  });
+} catch (error) {
+  firefoxError = error;
+}
+check(
+  "a same-named request from another extension is not accepted (F-037)",
+  accepted[0]?.by === "open",
+  accepted[0]?.by,
+);
+check(
+  "the reviewed Firefox package's own prompt is not answered either (D-89)",
+  accepted[1]?.by === "open",
+  accepted[1]?.by,
+);
+check(
+  "the Firefox install completes",
+  firefoxError === null,
+  String(firefoxError?.message ?? ""),
+);
+check(
+  "the review's private-window choice is applied to the installed add-on (D-89)",
+  engine.permissionCalls.some(
+    (call) =>
+      call.op === "add" &&
+      call.id === FIREFOX_INSTALL_ID &&
+      call.delta.permissions.includes("internal:privateBrowsingAllowed"),
+  ),
+  JSON.stringify(engine.permissionCalls),
+);
+check(
+  "the review's declined technical-data choice is applied too (D-89)",
+  engine.store[FIREFOX_INSTALL_ID]?.data_collection.includes(
+    "technicalAndInteraction",
+  ) !== true,
+  JSON.stringify(engine.store[FIREFOX_INSTALL_ID]),
+);
+check(
+  "the choice is in the store before the add-on installs (D-89)",
+  engine.permissionCalls.length > 0 &&
+    engine.permissionCalls.every((call) => call.atInstall === false),
+  JSON.stringify(engine.permissionCalls.map((call) => call.atInstall)),
+);
+check(
+  "a choice write names only the one entry, never an origin (D-89)",
+  engine.permissionCalls.every(
+    (call) =>
+      call.delta.origins.length === 0 &&
+      call.delta.permissions.length + call.delta.data_collection.length === 1,
+  ),
+  JSON.stringify(engine.permissionCalls),
+);
+
+// --- an install the engine refuses leaves no grant behind -----------------
+const refusedInstall = {
+  addon: {
+    id: "refused@astra.test",
+    name: "Refused",
+    version: "1.0",
+    permissions: 1,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
+  },
+  async install() {
+    throw new Error("refused by the engine");
+  },
+};
+engine.fileInstalls.push(refusedInstall);
+const refusedReview = await WebExtensions.prepareFile({
+  path: "/tmp/refused.xpi",
+});
+engine.permissionCalls.length = 0;
+let refusedError = null;
+try {
+  await WebExtensions.confirm({
+    review_id: refusedReview.review_id,
+    private_windows: true,
+  });
+} catch (error) {
+  refusedError = error;
+}
+check(
+  "an install the engine refuses is reported",
+  String(refusedError?.message).includes("refused"),
+  String(refusedError?.message ?? "no error"),
+);
+check(
+  "an install the engine refuses leaves no grant behind (D-89)",
+  (() => {
+    const left = engine.store["refused@astra.test"] ?? {
+      permissions: [],
+      data_collection: [],
+    };
+    return (
+      left.permissions.length === 0 && left.data_collection.length === 0
+    );
+  })(),
+  JSON.stringify(engine.store["refused@astra.test"] ?? null),
+);
+
+// --- a refused install restores what it replaced, never the request --------
+// The add-on already holds private-window access and no data-collection
+// consent; the person declines both, then the engine refuses the install. Undo
+// must put back the grant it removed and must not grant what was declined.
+const RESTORED_ID = "restored@astra.test";
+engine.store[RESTORED_ID] = {
+  permissions: ["internal:privateBrowsingAllowed"],
+  origins: [],
+  data_collection: [],
+};
+engine.installs.push({
+  id: RESTORED_ID,
+  installed: true,
+  addon: { id: RESTORED_ID },
+});
+engine.fileInstalls.push({
+  addon: {
+    id: RESTORED_ID,
+    name: "Restored",
+    version: "2.0",
+    permissions: 1,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
+  },
+  async install() {
+    throw new Error("refused by the engine");
+  },
+});
+const restoredReview = await WebExtensions.prepareFile({
+  path: "/tmp/restored.xpi",
+});
+engine.permissionCalls.length = 0;
+try {
+  await WebExtensions.confirm({
+    review_id: restoredReview.review_id,
+    private_windows: false,
+    technical_data: false,
+  });
+} catch {
+  // The refusal is the point; the store's end state is what is checked.
+}
+check(
+  "a refused install restores the access the person kept (D-89)",
+  engine.store[RESTORED_ID]?.permissions.includes(
+    "internal:privateBrowsingAllowed",
+  ) === true,
+  JSON.stringify(engine.store[RESTORED_ID]),
+);
+check(
+  "a refused install does not grant what the person declined (D-89)",
+  engine.store[RESTORED_ID]?.data_collection.includes(
+    "technicalAndInteraction",
+  ) === false,
+  JSON.stringify(engine.store[RESTORED_ID]),
+);
+
+// --- a replacement review starts from the installed add-on's grant --------
+// Otherwise the review sheet's default would revoke access the person never
+// touched, now that confirm writes that answer to the store.
+const REPLACED_ID = "replaced@astra.test";
+engine.store[REPLACED_ID] = {
+  permissions: ["internal:privateBrowsingAllowed"],
+  origins: [],
+  data_collection: [],
+};
+engine.installs.push({
+  id: REPLACED_ID,
+  installed: true,
+  addon: { id: REPLACED_ID },
+});
+engine.fileInstalls.push({
+  addon: {
+    id: REPLACED_ID,
+    name: "Replaced",
+    version: "2.0",
+    permissions: 1,
+    installPermissions: { permissions: ["tabs"], origins: [] },
+  },
+  async install() {
+    engine.installRan = true;
+  },
+});
+const replacedReview = await WebExtensions.prepareFile({
+  path: "/tmp/replaced.xpi",
+});
+check(
+  "a replacement review shows the access the add-on already holds (D-89)",
+  replacedReview.private_allowed === true,
+  String(replacedReview.private_allowed),
+);
+engine.permissionCalls.length = 0;
+try {
+  await WebExtensions.confirm({
+    review_id: replacedReview.review_id,
+    private_windows: replacedReview.private_allowed === true,
+  });
+} catch {
+  // The fake install has no prompt to answer; the write is what is checked.
+}
+check(
+  "a replacement review does not revoke the access it started with (D-89)",
+  engine.store[REPLACED_ID]?.permissions.includes(
+    "internal:privateBrowsingAllowed",
+  ) === true,
+  JSON.stringify(engine.store[REPLACED_ID]),
+);
+
+off();
+console.log(
+  `\nwebext permission binding contract: ${failed === 0 ? "PASS" : "FAIL"} (${passed} checks, ${failed} failed)`,
+);
+process.exit(failed === 0 ? 0 : 1);

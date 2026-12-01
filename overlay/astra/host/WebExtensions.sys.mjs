@@ -60,7 +60,6 @@ function savePinnedIds(ids) {
 const PROMPTS = new Map();
 let _nextPrompt = 0;
 let _activePrompt = null;
-let _autoAnswer = null;
 
 const ACTION_WINDOWS = new Set();
 let _actionRevision = 0;
@@ -87,6 +86,7 @@ function promptStub(promptId) {
   };
 }
 
+/** Set the two optional install choices on the engine's live prompt object. */
 function applyInstallChoices(
   custom,
   { privateWindows = false, technicalData = true } = {},
@@ -107,21 +107,99 @@ function applyInstallChoices(
   }
 }
 
+/**
+ * The review sheet's optional install choices, written to the add-on's
+ * permission store before the install runs. The engine reads that store when it
+ * loads the add-on's manifest, and it raises no prompt for a package Astra
+ * reviewed, so this is both the seam and the only moment the choices can take
+ * effect in this session. Each write records the state it replaced, so a failed
+ * install can put the store back instead of inverting the request.
+ */
+async function writeReviewChoices(
+  id,
+  review,
+  { privateWindows = false, technicalData = true } = {},
+) {
+  if (id === "" || !review) return [];
+  const showPrivate = review.show_private === true;
+  const showTechnical = review.show_technical === true;
+  if (!showPrivate && !showTechnical) return [];
+  let permissions = null;
+  try {
+    permissions = ChromeUtils.importESModule(
+      "resource://gre/modules/ExtensionPermissions.sys.mjs",
+    ).ExtensionPermissions;
+  } catch {
+    return [];
+  }
+  const wanted = [];
+  if (showPrivate) {
+    wanted.push([
+      "permissions",
+      "internal:privateBrowsingAllowed",
+      privateWindows === true,
+    ]);
+  }
+  if (showTechnical) {
+    wanted.push([
+      "data_collection",
+      "technicalAndInteraction",
+      technicalData !== false,
+    ]);
+  }
+  const written = [];
+  for (const [key, name, grant] of wanted) {
+    let before = null;
+    try {
+      const current = await permissions.get(id);
+      before = Array.isArray(current?.[key]) && current[key].includes(name);
+    } catch {
+      before = null;
+    }
+    // Without the state it would replace, a write could not be undone: skip it
+    // rather than leave a grant behind on a failed install.
+    if (before === null || before === grant) continue;
+    const delta = { permissions: [], origins: [], data_collection: [] };
+    delta[key] = [name];
+    try {
+      if (grant) await permissions.add(id, delta);
+      else await permissions.remove(id, delta);
+      written.push({ key, name, before });
+    } catch {
+      // A refused write leaves the add-on at the state the review showed as its
+      // default; the install itself is what reports failure.
+    }
+  }
+  return written;
+}
+
+/** Put back exactly the state each write replaced, never the request inverted. */
+async function undoReviewChoices(id, written) {
+  if (id === "" || written.length === 0) return;
+  let permissions = null;
+  try {
+    permissions = ChromeUtils.importESModule(
+      "resource://gre/modules/ExtensionPermissions.sys.mjs",
+    ).ExtensionPermissions;
+  } catch {
+    return;
+  }
+  for (const { key, name, before } of written) {
+    const delta = { permissions: [], origins: [], data_collection: [] };
+    delta[key] = [name];
+    try {
+      if (before) await permissions.add(id, delta);
+      else await permissions.remove(id, delta);
+    } catch {
+      // Best effort: the add-on was never installed under this id.
+    }
+  }
+}
+
 function permissionPrompt(win, { mainAction, secondaryActions, options }) {
   const custom = options?.customElementOptions ?? {};
   const strings = custom.strings ?? {};
   const name = String(options?.name ?? strings.addonName ?? "");
-  const choice = _autoAnswer;
-  if (choice !== null && (choice.name === "" || choice.name === name)) {
-    _autoAnswer = null;
-    applyInstallChoices(custom, choice);
-    try {
-      mainAction?.callback?.();
-    } catch {
-      // The install was cancelled by the engine.
-    }
-    return promptStub("auto");
-  }
 
   const promptId = `ext-prompt-${++_nextPrompt}`;
   const prompt = {
@@ -298,6 +376,26 @@ async function installPermissionDetails(install) {
     privateAllowed = PrivateBrowsingUtils.permanentPrivateBrowsing === true;
   } catch {
     privateAllowed = false;
+  }
+  if (showPrivate) {
+    // A package that replaces an installed add-on starts from that add-on's
+    // current grant, not from the browser-wide default: the review sheet's
+    // answer is written to the store, so a wrong default would revoke access the
+    // person never touched.
+    try {
+      const existing = await manager?.getAddonByID?.(String(addon.id ?? ""));
+      if (existing) {
+        const { ExtensionPermissions } = ChromeUtils.importESModule(
+          "resource://gre/modules/ExtensionPermissions.sys.mjs",
+        );
+        const current = await ExtensionPermissions.get(existing.id);
+        privateAllowed =
+          Array.isArray(current?.permissions) &&
+          current.permissions.includes("internal:privateBrowsingAllowed");
+      }
+    } catch {
+      // Keep the browser-wide default when the existing grant cannot be read.
+    }
   }
   let showTechnical = false;
   try {
@@ -698,7 +796,7 @@ export const WebExtensions = {
       String(prompt_id) === "" ? null : PROMPTS.get(String(prompt_id));
     if (!entry) throw fail("this prompt is no longer available");
     PROMPTS.delete(String(prompt_id));
-    if (_activePrompt?.prompt_id === prompt_id) _activePrompt = null;
+    if (_activePrompt?.prompt_id === String(prompt_id)) _activePrompt = null;
     try {
       if (accept === true) {
         applyInstallChoices(entry.custom, {
@@ -894,20 +992,8 @@ export const WebExtensions = {
     technical_data = true,
   } = {}) {
     const key = review_id || reviewId;
-    const choice = {
-      name: "",
-      privateWindows: private_windows === true,
-      technicalData: technical_data !== false,
-    };
     if (String(key).startsWith("chrome-review-")) {
-      const entry = REVIEWS.get(key);
-      choice.name = String(entry?.review?.name ?? "");
-      _autoAnswer = choice;
-      try {
-        return await ChromeExtensions.confirm({ review_id: key });
-      } finally {
-        _autoAnswer = null;
-      }
+      return ChromeExtensions.confirm({ review_id: key });
     }
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("this review is no longer available");
@@ -915,18 +1001,20 @@ export const WebExtensions = {
       throw fail("the package does not match the review");
     }
     REVIEWS.delete(review_id || reviewId);
-    choice.name = String(entry.review.name ?? "");
-    // A Firefox package has no manifest details before the engine downloads
-    // it. Its permission prompt is the review, so it must reach the app.
-    _autoAnswer = entry.review.warnings.length > 0 ? choice : null;
+    const extensionId = String(entry.review.id ?? "");
+    // The engine reads these when it loads the add-on, so they go in before the
+    // install; an install the engine refuses takes them out again.
+    const written = await writeReviewChoices(extensionId, entry.review, {
+      privateWindows: private_windows === true,
+      technicalData: technical_data !== false,
+    });
     try {
       await entry.install.install();
       scheduleActions();
       return null;
     } catch {
+      await undoReviewChoices(extensionId, written);
       throw fail("the engine refused the install");
-    } finally {
-      _autoAnswer = null;
     }
   },
 
@@ -1175,7 +1263,6 @@ export function __resetWebExtensionsForTests() {
   __resetChromeExtensionsForTests();
   PROMPTS.clear();
   _activePrompt = null;
-  _autoAnswer = null;
   _nextPrompt = 0;
   ACTION_WINDOWS.clear();
   _actionRevision = 0;
