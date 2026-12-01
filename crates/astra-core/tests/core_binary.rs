@@ -206,6 +206,37 @@ fn save_rejects_an_invalid_snapshot_and_keeps_the_old_row() {
 }
 
 #[test]
+fn stage_requires_the_reviewed_digest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::start(&dir.path().join("core.sqlite"));
+
+    // Neither a missing nor a non-string digest may stage unverified.
+    for payload in [
+        json!({"path": "probe.zip", "dest": "staged"}),
+        json!({"path": "probe.zip", "dest": "staged", "expected_sha256": 7}),
+        json!({"path": "probe.zip", "dest": "staged", "expected_sha256": null}),
+    ] {
+        let res = core.call("extensions.stage", payload);
+        assert_eq!(
+            res.error.as_ref().map(|e| e.code.as_str()),
+            Some("invalid_payload")
+        );
+    }
+
+    // A string digest is accepted by the dispatch and reaches staging, which
+    // fails on the missing source with the staging error, not the payload one.
+    let res = core.call(
+        "extensions.stage",
+        json!({"path": "probe.zip", "dest": "staged", "expected_sha256": "a".repeat(64)}),
+    );
+    assert_eq!(
+        res.error.as_ref().map(|e| e.code.as_str()),
+        Some("extensions_failed")
+    );
+    assert_eq!(core.shutdown(), 0);
+}
+
+#[test]
 fn load_without_a_row_is_null_not_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::start(&dir.path().join("empty.sqlite"));
