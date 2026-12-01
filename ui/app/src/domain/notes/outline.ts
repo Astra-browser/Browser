@@ -1,6 +1,8 @@
 /** A note's title and preview as the list shows them while it is being
  *  edited, before the saved file's own description comes back. It runs on
  *  every keystroke, so it reads only as many lines as a preview needs. */
+import { headingText } from "../../../../../overlay/astra/host/NotesHeading.sys.mjs";
+
 const PREVIEW_CHARS = 180;
 const FRONT_MATTER = /^---\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n|$)/u;
 
@@ -37,9 +39,9 @@ export function outline(markdown: string): { heading: string | null; preview: st
     if (!seen) {
       if (line.trim() === "") continue;
       seen = true;
-      const title = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/u.exec(line);
-      if (title) {
-        heading = plain(title[1]!) || null;
+      const title = headingText(line);
+      if (title !== null) {
+        heading = plain(title) || null;
         continue;
       }
     }
