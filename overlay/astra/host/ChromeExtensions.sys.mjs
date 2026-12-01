@@ -18,6 +18,12 @@
 //               build that allows unsigned add-ons installs it persistently.
 //               The review says which one applies.
 //
+// The artifact installed is the artifact staging built from the reviewed
+// package: staging is asked for the reviewed digest, the staged XPI is hashed
+// at the path AddonManager reads, and a restore re-checks the stored copy
+// against its record. A path read once at review and trusted again at install
+// would let the package change between the two.
+//
 // Provenance is recorded in `<ProfD>/astra/extensions/chrome/records.json`
 // with the package hash, the CRX signature result, the verdict and the
 // security level. The store is never trusted over the engine: the XPI is
@@ -543,9 +549,45 @@ async function rememberReview(report, { path, source, fromFile }) {
   return review;
 }
 
+async function artifactDigest(path) {
+  const ioUtils = io();
+  if (!ioUtils || typeof ioUtils.computeHexDigest !== "function") return null;
+  try {
+    const digest = await ioUtils.computeHexDigest(path, "sha256");
+    return typeof digest === "string" && digest !== "" ? digest.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The bytes AddonManager is about to read must be the artifact staging built
+ * from the reviewed package. Staging and install are two reads of a path the
+ * profile writer and the source provider can both reach, so the digest is
+ * checked at the exact path that is installed rather than trusted from the
+ * staging reply.
+ */
+async function verifyArtifact(staged) {
+  const expected = String(staged?.xpi_sha256 ?? "").toLowerCase();
+  if (expected === "") {
+    throw fail("stage_failed", "the adapter produced no package digest, so Astra refused to install it");
+  }
+  const actual = await artifactDigest(staged.xpi_path);
+  if (actual === null) {
+    throw fail("package_unreadable", "the staged package could not be read back, so Astra refused to install it");
+  }
+  if (actual !== expected) {
+    throw fail(
+      "package_mismatch",
+      "the staged package changed after it was built; review the package again before installing",
+    );
+  }
+}
+
 async function installStaged(staged, report) {
   const manager = await addonManager();
   if (!manager) throw fail("unavailable", "the engine cannot install extensions");
+  await verifyArtifact(staged);
   const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
   const file = new FileUtils.File(staged.xpi_path);
   const id = String(report.identity.install_id);
@@ -722,11 +764,19 @@ export const ChromeExtensions = {
     if (entry.report.security?.blocked === true) {
       await refuseReview("blocked", BLOCKED_MESSAGE);
     }
+    const reviewedHash = String(entry.report.package_sha256 ?? "");
+    if (reviewedHash === "") {
+      await refuseReview("stage_failed", "the review carries no package hash, so Astra cannot install it");
+    }
     const destination = `${root()}/staging/${key}`;
     const payload = await coreCall("extensions.stage", {
       path: entry.path,
       source: entry.source,
       dest: destination,
+      // Staging reads the source a second time. The digest makes that read the
+      // reviewed one: a source replaced while the review was open is refused
+      // before any artifact is written.
+      expected_sha256: reviewedHash,
     });
     const staged = payload?.staged;
     if (!staged || typeof staged.xpi_path !== "string") {
@@ -753,6 +803,16 @@ export const ChromeExtensions = {
         "the package changed after review; review it again before installing",
         destination,
       );
+    }
+
+    // Verify before the package store is touched: a refusal must not cost the
+    // installed copy its stored package, which sits at the destination
+    // `moveStaged` would clear.
+    try {
+      await verifyArtifact(staged);
+    } catch (error) {
+      await discardStaging(destination);
+      throw error;
     }
 
     // Move the staged package into its stable home *before* installing: a
@@ -842,6 +902,17 @@ export const ChromeExtensions = {
           const info = await ioUtils?.stat(xpi);
           if (!info || info.size <= 0) throw new Error("missing");
         } catch {
+          record.missing = true;
+          failed += 1;
+          continue;
+        }
+        // The stored package is what this record was bound to. A file changed
+        // since the install is not restored: the user reviewed the recorded
+        // bytes, and a restore must not run different code under the same
+        // provenance.
+        const expectedDigest = String(record.xpi_sha256 ?? "").toLowerCase();
+        const storedDigest = expectedDigest === "" ? null : await artifactDigest(xpi);
+        if (storedDigest === null || storedDigest !== expectedDigest) {
           record.missing = true;
           failed += 1;
           continue;
