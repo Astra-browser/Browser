@@ -2,16 +2,20 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
-// D-89 contract: an extension permission prompt is answered only by the exact
-// installation the person reviewed, named by the engine's own identity.
+// D-89 contract: the host module never answers an extension permission prompt
+// on its own; a prompt is answered only by the person, and the review sheet's
+// optional install choices are applied to the installed add-on directly.
 //
-// F-037: the prompt hook used to keep one approval for the whole module and
-// match it by display name, or by an empty name that matched every prompt, so
-// any extension's optional-permission request was accepted while a different
-// package was being reviewed. These checks drive the real modules with a fake
-// engine: a prompt that is not the reviewed installation's own must reach the
-// app, and the reviewed installation's prompt must still be answered with the
-// choices the review collected.
+// F-037: the prompt hook kept one approval for the whole module and matched it
+// to a prompt by display name, or by an empty name that matched every prompt,
+// so an unrelated extension's optional-permission request was accepted while a
+// different package was being reviewed. The engine's prompt carries no
+// extension identity, and the request that produced it can be observed in an
+// earlier task than the prompt is created, so no binding to the reviewed
+// installation can be enforced; the ambient approval is therefore gone. These
+// checks drive the real modules with a fake engine: a prompt raised during a
+// review, during the reviewed install, or under the reviewed package's own name
+// must reach the app, and the person's answer must still work.
 //
 // Usage: node tests/contract/webext_permission_binding.mjs
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
@@ -25,10 +29,13 @@ globalThis.Cc = {};
 globalThis.Services = {
   dirsvc: { get: () => ({ path: "/tmp/astra-f037-contract" }) },
   prefs: {
-    // A build that accepts unsigned packages installs through AddonManager, so
-    // the install prompt path is the one under test.
+    // A build that accepts unsigned packages installs through AddonManager.
     getBoolPref: (name, fallback) =>
-      name === "xpinstall.signatures.required" ? false : fallback,
+      name === "xpinstall.signatures.required"
+        ? false
+        : name === "extensions.dataCollectionPermissions.enabled"
+          ? true
+          : fallback,
     getStringPref: (name, fallback) => fallback,
     setStringPref: () => {},
   },
@@ -48,6 +55,7 @@ globalThis.IOUtils = {
 const engine = {
   installs: [],
   fileInstalls: [],
+  permissionCalls: [],
 };
 globalThis.ChromeUtils = {
   importESModule(uri) {
@@ -57,8 +65,8 @@ globalThis.ChromeUtils = {
           PERM_CAN_CHANGE_PRIVATEBROWSING_ACCESS: 1,
           readyPromise: Promise.resolve(),
           getAddonByID: async (id) =>
-            engine.installs.find((entry) => entry.id === id && entry.installed)?.addon ??
-            null,
+            engine.installs.find((entry) => entry.id === id && entry.installed)
+              ?.addon ?? null,
           getInstallForFile: async () =>
             engine.fileInstalls.shift() ??
             engine.installs.find((entry) => entry.install && !entry.installed)
@@ -74,14 +82,35 @@ globalThis.ChromeUtils = {
     if (uri.endsWith("PrivateBrowsingUtils.sys.mjs")) {
       return { PrivateBrowsingUtils: { permanentPrivateBrowsing: false } };
     }
+    if (uri.endsWith("ExtensionPermissions.sys.mjs")) {
+      return {
+        ExtensionPermissions: {
+          add: async (id, delta) => {
+            engine.permissionCalls.push({ op: "add", id, delta });
+          },
+          remove: async (id, delta) => {
+            engine.permissionCalls.push({ op: "remove", id, delta });
+          },
+        },
+      };
+    }
     if (uri.endsWith("Extension.sys.mjs")) {
       return {
         ExtensionData: {
-          formatPermissionStrings: (info) => ({
-            msgs: (info?.permissions?.permissions ?? []).map(
-              (name) => `Ask for ${name}`,
-            ),
-          }),
+          formatPermissionStrings: (info) => {
+            const dataCollection = info?.permissions?.data_collection?.length
+              ? {
+                  msg: "Send technical and interaction data",
+                  collectsTechnicalAndInteractionData: true,
+                }
+              : undefined;
+            return {
+              msgs: (info?.permissions?.permissions ?? []).map(
+                (name) => `Ask for ${name}`,
+              ),
+              dataCollectionPermissions: dataCollection,
+            };
+          },
         },
       };
     }
@@ -96,70 +125,8 @@ const web = await import(
   pathToFileURL(path.join(HOST, "WebExtensions.sys.mjs")).href
 );
 const { WebExtensions } = web;
-// Before D-89 the module exposed no binding rule at all, so the checks below
-// fail on that tree instead of aborting the suite.
-const binding = (approval, request) =>
-  typeof web.approvalCoversRequest === "function"
-    ? web.approvalCoversRequest(approval, request)
-    : "not implemented";
-const noteWebExtensionRequest =
-  typeof web.noteWebExtensionRequest === "function"
-    ? web.noteWebExtensionRequest
-    : () => {};
 const { addEventListener } = await import(
   pathToFileURL(path.join(HOST, "Events.sys.mjs")).href
-);
-
-// --- the pure rule ---------------------------------------------------------
-const set = (permissions = [], origins = [], data_collection = []) => ({
-  permissions: [...permissions].sort(),
-  origins: [...origins].sort(),
-  data_collection: [...data_collection].sort(),
-});
-const approval = (id, permissions) => ({ id, permissions, choices: {} });
-const request = (id, permissions) => ({ id, permissions });
-
-check(
-  "an approval answers the exact installation it was armed for (D-89)",
-  binding(
-    approval("reviewed@astra.test", set(["storage"], ["https://a.test/*"])),
-    request("reviewed@astra.test", set(["storage"], ["https://a.test/*"])),
-  ) === true,
-);
-check(
-  "an approval does not answer another extension with the same display name (F-037)",
-  binding(
-    approval("reviewed@astra.test", set(["storage"])),
-    request("attacker@astra.test", set(["storage"])),
-  ) === false,
-);
-check(
-  "an approval without an id answers nothing (F-037)",
-  binding(
-    approval("", set(["storage"])),
-    request("", set(["storage"])),
-  ) === false,
-);
-check(
-  "an approval does not answer a request with no observation (F-037)",
-  binding(
-    approval("reviewed@astra.test", set(["storage"])),
-    null,
-  ) === false,
-);
-check(
-  "an approval does not answer a wider permission set (F-037)",
-  binding(
-    approval("reviewed@astra.test", set(["storage"])),
-    request("reviewed@astra.test", set(["storage", "tabs"])),
-  ) === false,
-);
-check(
-  "an approval does not answer a different origin (F-037)",
-  binding(
-    approval("reviewed@astra.test", set([], ["https://a.test/*"])),
-    request("reviewed@astra.test", set([], ["https://b.test/*"])),
-  ) === false,
 );
 
 // --- the prompt hook, driven through the real modules ----------------------
@@ -209,14 +176,25 @@ function showPrompt(name, origin, probe = {}) {
         onPrivateBrowsingAllowedChanged: (value) => {
           probe.privateWindows = value;
         },
-        showTechnicalAndInteractionCheckbox: false,
+        showTechnicalAndInteractionCheckbox: true,
         grantTechnicalAndInteractionDataCollection: true,
-        onTechnicalAndInteractionDataChanged: () => {},
+        onTechnicalAndInteractionDataChanged: (value) => {
+          probe.technicalData = value;
+        },
       },
     },
   );
   return answer;
 }
+
+const publishedPrompt = () =>
+  seen
+    .filter(
+      (event) =>
+        event.type === "web-extension-prompt-changed" &&
+        event.data?.prompt !== null,
+    )
+    .map((event) => event.data.prompt);
 
 const CHROME_ID = "a".repeat(32);
 const CHROME_INSTALL_ID = `${CHROME_ID}@chrome.astra`;
@@ -227,7 +205,11 @@ const REVIEWED = {
 const REPORT = {
   source: "chrome",
   format: "crx3",
-  identity: { install_id: CHROME_INSTALL_ID, chrome_id: CHROME_ID, kind: "chrome_key" },
+  identity: {
+    install_id: CHROME_INSTALL_ID,
+    chrome_id: CHROME_ID,
+    kind: "chrome_key",
+  },
   signature: { verified: "sha256_with_rsa" },
   package_sha256: "a".repeat(64),
   manifest: {
@@ -276,41 +258,22 @@ check(
 );
 check(
   "that prompt reaches the app for an independent answer (F-037)",
-  seen.some(
-    (event) =>
-      event.type === "web-extension-prompt-changed" &&
-      event.data?.prompt?.name === "Attacker",
-  ),
+  publishedPrompt().some((prompt) => prompt.name === "Attacker"),
 );
 check(
   "the staging probe stopped the confirm instead of installing",
   String(stagingError?.message) === "stop after the probe",
 );
 
-// --- the reviewed installation answers only its own prompt ----------------
-const installProbe = {};
+// --- the reviewed install answers nothing on its own ----------------------
 const install = {
   addon: { id: CHROME_INSTALL_ID, installPermissions: REVIEWED },
   async install() {
-    noteWebExtensionRequest({
-      wrappedJSObject: {
-        browser: null,
-        name: "Attacker",
-        id: "attacker@astra.test",
-        permissions: { permissions: ["tabs"], origins: [] },
-      },
-    });
+    // The engine creates the prompt in a later task than the request, so even a
+    // request for the reviewed package must not be answered by the module.
+    await Promise.resolve();
     showPrompt("Reviewed", "attacker");
-    noteWebExtensionRequest({
-      wrappedJSObject: {
-        info: {
-          addon: { id: CHROME_INSTALL_ID, installPermissions: REVIEWED },
-          permissions: REVIEWED,
-        },
-        target: null,
-      },
-    });
-    showPrompt("Reviewed", "reviewed", installProbe);
+    showPrompt("Reviewed", "reviewed");
     installEntry.installed = true;
   },
 };
@@ -342,29 +305,23 @@ seen.length = 0;
 accepted.length = 0;
 let installError = null;
 try {
-  await WebExtensions.confirm({
-    review_id: reviewed.review_id,
-    private_windows: true,
-    technical_data: false,
-  });
+  await WebExtensions.confirm({ review_id: reviewed.review_id });
 } catch (error) {
   installError = error;
 }
-const impostor = accepted[0];
-const own = accepted[1];
 check(
-  "an unrelated extension with the reviewed display name is not accepted (F-037)",
-  impostor?.by === "open",
-  impostor?.by,
+  "a prompt that shares the reviewed display name is not accepted (F-037)",
+  accepted[0]?.by === "open",
+  accepted[0]?.by,
 );
 check(
-  "the reviewed installation's own prompt is answered silently (D-89)",
-  own?.by === "accepted",
-  own?.by,
+  "even the reviewed package's own prompt is not answered by the module (D-89)",
+  accepted[1]?.by === "open",
+  accepted[1]?.by,
 );
 check(
-  "the review's private-window choice reaches the engine (D-89)",
-  installProbe.privateWindows === true,
+  "both prompts reach the app",
+  publishedPrompt().filter((prompt) => prompt.name === "Reviewed").length === 2,
 );
 check(
   "the reviewed install completes",
@@ -372,62 +329,63 @@ check(
   String(installError?.message ?? ""),
 );
 check(
-  "the reviewed approval is spent, not reused (D-89)",
+  "a later prompt is not answered either, so nothing outlives the review (D-89)",
   (() => {
     showPrompt("Reviewed", "late");
     return accepted[2]?.by === "open";
   })(),
 );
 
-// --- an observation from an earlier task is not reused --------------------
-noteWebExtensionRequest({
-  wrappedJSObject: {
-    info: {
-      addon: { id: CHROME_INSTALL_ID, installPermissions: REVIEWED },
-      permissions: REVIEWED,
-    },
-    target: null,
-  },
-});
-await Promise.resolve();
-showPrompt("Reviewed", "stale");
+// --- the person's answer still resolves the engine prompt ------------------
+const answerProbe = {};
+showPrompt("Answeree", "answeree", answerProbe);
+const pending = publishedPrompt().find((prompt) => prompt.name === "Answeree");
+let answerError = null;
+try {
+  await WebExtensions.answerPrompt({
+    prompt_id: pending?.prompt_id ?? "",
+    accept: true,
+    private_windows: true,
+    technical_data: false,
+  });
+} catch (error) {
+  answerError = error;
+}
 check(
-  "an observation from an earlier task cannot answer a later prompt (F-037)",
-  accepted[3]?.by === "open",
-  accepted[3]?.by,
+  "the person's answer resolves the engine prompt (D-89)",
+  answerError === null && accepted.at(-1)?.by === "accepted",
+  String(answerError?.message ?? accepted.at(-1)?.by ?? ""),
+);
+check(
+  "the person's install choices reach the engine prompt",
+  answerProbe.privateWindows === true && answerProbe.technicalData === false,
+);
+check(
+  "the sheet is told to close once answered",
+  seen.some(
+    (event) =>
+      event.type === "web-extension-prompt-changed" &&
+      event.data?.prompt === null,
+  ),
 );
 
-// --- a Firefox review arms the package, never its name --------------------
+// --- a Firefox review applies its own choices to the installed add-on -----
 const FIREFOX_INSTALL_ID = "firefox@astra.test";
 const firefoxInstall = {
   addon: {
     id: FIREFOX_INSTALL_ID,
     name: "Firefox",
     version: "1.0",
-    installPermissions: { permissions: ["tabs"], origins: [] },
+    permissions: 1,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
   },
   async install() {
-    noteWebExtensionRequest({
-      wrappedJSObject: {
-        browser: null,
-        name: "Firefox",
-        id: "impostor@astra.test",
-        permissions: { permissions: ["tabs"], origins: [] },
-      },
-    });
+    await Promise.resolve();
     showPrompt("Firefox", "impostor");
-    noteWebExtensionRequest({
-      wrappedJSObject: {
-        info: {
-          addon: {
-            id: FIREFOX_INSTALL_ID,
-            installPermissions: { permissions: ["tabs"], origins: [] },
-          },
-          permissions: { permissions: ["tabs"], origins: [] },
-        },
-        target: null,
-      },
-    });
     showPrompt("Firefox", "reviewed");
   },
 };
@@ -440,11 +398,20 @@ check(
   firefoxReview.id === FIREFOX_INSTALL_ID,
   firefoxReview.id,
 );
+check(
+  "the review offers the install choices it can apply",
+  firefoxReview.show_private === true && firefoxReview.show_technical === true,
+);
 seen.length = 0;
 accepted.length = 0;
+engine.permissionCalls.length = 0;
 let firefoxError = null;
 try {
-  await WebExtensions.confirm({ review_id: firefoxReview.review_id });
+  await WebExtensions.confirm({
+    review_id: firefoxReview.review_id,
+    private_windows: true,
+    technical_data: false,
+  });
 } catch (error) {
   firefoxError = error;
 }
@@ -454,14 +421,34 @@ check(
   accepted[0]?.by,
 );
 check(
-  "the reviewed Firefox package's own prompt is answered (D-89)",
-  accepted[1]?.by === "accepted",
+  "the reviewed Firefox package's own prompt is not answered either (D-89)",
+  accepted[1]?.by === "open",
   accepted[1]?.by,
 );
 check(
   "the Firefox install completes",
   firefoxError === null,
   String(firefoxError?.message ?? ""),
+);
+check(
+  "the review's private-window choice is applied to the installed add-on (D-89)",
+  engine.permissionCalls.some(
+    (call) =>
+      call.op === "add" &&
+      call.id === FIREFOX_INSTALL_ID &&
+      call.delta.permissions.includes("internal:privateBrowsingAllowed"),
+  ),
+  JSON.stringify(engine.permissionCalls),
+);
+check(
+  "the review's declined technical-data choice is applied too (D-89)",
+  engine.permissionCalls.some(
+    (call) =>
+      call.op === "remove" &&
+      call.id === FIREFOX_INSTALL_ID &&
+      call.delta.data_collection.includes("technicalAndInteraction"),
+  ),
+  JSON.stringify(engine.permissionCalls),
 );
 
 off();
