@@ -366,6 +366,26 @@ async function installPermissionDetails(install) {
   } catch {
     privateAllowed = false;
   }
+  if (showPrivate) {
+    // A package that replaces an installed add-on starts from that add-on's
+    // current grant, not from the browser-wide default: the review sheet's
+    // answer is written to the store, so a wrong default would revoke access the
+    // person never touched.
+    try {
+      const existing = await manager?.getAddonByID?.(String(addon.id ?? ""));
+      if (existing) {
+        const { ExtensionPermissions } = ChromeUtils.importESModule(
+          "resource://gre/modules/ExtensionPermissions.sys.mjs",
+        );
+        const current = await ExtensionPermissions.get(existing.id);
+        privateAllowed =
+          Array.isArray(current?.permissions) &&
+          current.permissions.includes("internal:privateBrowsingAllowed");
+      }
+    } catch {
+      // Keep the browser-wide default when the existing grant cannot be read.
+    }
+  }
   let showTechnical = false;
   try {
     showTechnical =
