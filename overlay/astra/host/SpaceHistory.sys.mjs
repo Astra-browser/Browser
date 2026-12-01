@@ -34,6 +34,12 @@
 // watermark is dropped on load and on merge. A stale window can no longer
 // resurrect a cleared visit, including after a restart.
 //
+// The Places side of a clear is the bulk forget: the space's eligible
+// addresses go out in calls no larger than the forget bound, and every reply
+// is checked (F-036). A clear whose Places removal did not complete is
+// reported as a failure, and the rows it could not remove stay on the list so
+// the next clear retries them.
+//
 // Isolation: a private window calls `note` with `private: true` and nothing is
 // recorded. A space id that does not belong to the active profile is refused
 // without confirming that it exists.
@@ -45,7 +51,7 @@ import {
   __spacesState,
   __tabsState,
 } from "./Tabs.sys.mjs";
-import { HistoryCall, rangeSeconds } from "./HistoryCall.sys.mjs";
+import { HistoryCall, forgetAll, rangeSeconds } from "./HistoryCall.sys.mjs";
 import { Favicons, originOf } from "./Favicons.sys.mjs";
 import { __nativeBinding } from "./SplitView.sys.mjs";
 
@@ -682,22 +688,35 @@ export const SpaceHistory = {
     for (const row of mine) index.delete(`${row.space_id}\u0000${row.url}`);
     const indexPersisted = flush();
     const urls = mine.map((row) => row.url).filter((url) => !otherUrls.has(url));
-    let removed = 0;
-    if (urls.length > 0) {
-      try {
-        const reply = await HistoryCall.call({ profile, call: { kind: "forget", urls } });
-        if (reply?.kind === "forgotten") removed = Number(reply.removed) || 0;
-      } catch {
-        // The index is still cleared; the panel sees the bounded result.
-      }
-    }
+    const forget = urls.length > 0
+      ? await forgetAll({ profile, urls })
+      : { removed: 0, requested: 0, complete: true, code: null, failed: [] };
     // A clear that could not be written down is not claimed. The in-memory
     // watermark still keeps this process from re-merging the rows, and the
     // index write above still removes them when only the watermark failed.
     if (!watermarkPersisted || !indexPersisted) {
       return err(request_id, "unavailable", "the clear could not be recorded");
     }
-    return ok(request_id, { cleared: mine.length, removed, space_id: space });
+    // A clear that left Places records behind is not claimed, and the rows
+    // that still name them stay on the space's list at the new generation so
+    // the next clear retries them instead of stranding records no row names.
+    if (!forget.complete) {
+      const failed = new Set(forget.failed);
+      for (const row of mine) {
+        if (!failed.has(row.url)) continue;
+        index.set(`${row.space_id}\u0000${row.url}`, { ...row, gen: nextGeneration });
+      }
+      const retryPersisted = failed.size > 0 ? flush() : true;
+      if (!retryPersisted) {
+        return err(request_id, "unavailable", "the clear could not be recorded");
+      }
+      return err(
+        request_id,
+        forget.code ?? "unavailable",
+        `${forget.requested - forget.removed} of ${forget.requested} Places records could not be removed and stay on this space's list`,
+      );
+    }
+    return ok(request_id, { cleared: mine.length, removed: forget.removed, space_id: space });
   },
 
   /** The index size for one space, for the Settings row and the probe. */
