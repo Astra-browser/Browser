@@ -56,6 +56,7 @@ const engine = {
   installs: [],
   fileInstalls: [],
   permissionCalls: [],
+  installRan: false,
 };
 globalThis.ChromeUtils = {
   importESModule(uri) {
@@ -86,10 +87,20 @@ globalThis.ChromeUtils = {
       return {
         ExtensionPermissions: {
           add: async (id, delta) => {
-            engine.permissionCalls.push({ op: "add", id, delta });
+            engine.permissionCalls.push({
+              op: "add",
+              id,
+              delta,
+              atInstall: engine.installRan === true,
+            });
           },
           remove: async (id, delta) => {
-            engine.permissionCalls.push({ op: "remove", id, delta });
+            engine.permissionCalls.push({
+              op: "remove",
+              id,
+              delta,
+              atInstall: engine.installRan === true,
+            });
           },
         },
       };
@@ -335,6 +346,11 @@ check(
     return accepted[2]?.by === "open";
   })(),
 );
+check(
+  "a review that offers no install choices writes no permission (D-89)",
+  engine.permissionCalls.length === 0,
+  JSON.stringify(engine.permissionCalls),
+);
 
 // --- the person's answer still resolves the engine prompt ------------------
 const answerProbe = {};
@@ -385,6 +401,7 @@ const firefoxInstall = {
   },
   async install() {
     await Promise.resolve();
+    engine.installRan = true;
     showPrompt("Firefox", "impostor");
     showPrompt("Firefox", "reviewed");
   },
@@ -448,6 +465,79 @@ check(
       call.id === FIREFOX_INSTALL_ID &&
       call.delta.data_collection.includes("technicalAndInteraction"),
   ),
+  JSON.stringify(engine.permissionCalls),
+);
+check(
+  "the choice is in the store before the add-on installs (D-89)",
+  engine.permissionCalls.length > 0 &&
+    engine.permissionCalls.every((call) => call.atInstall === false),
+  JSON.stringify(engine.permissionCalls.map((call) => call.atInstall)),
+);
+check(
+  "a choice write names only the one entry, never an origin (D-89)",
+  engine.permissionCalls.every(
+    (call) =>
+      call.delta.origins.length === 0 &&
+      call.delta.permissions.length + call.delta.data_collection.length === 1,
+  ),
+  JSON.stringify(engine.permissionCalls),
+);
+
+// --- an install the engine refuses leaves no grant behind -----------------
+const refusedInstall = {
+  addon: {
+    id: "refused@astra.test",
+    name: "Refused",
+    version: "1.0",
+    permissions: 1,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
+  },
+  async install() {
+    throw new Error("refused by the engine");
+  },
+};
+engine.fileInstalls.push(refusedInstall);
+const refusedReview = await WebExtensions.prepareFile({
+  path: "/tmp/refused.xpi",
+});
+engine.permissionCalls.length = 0;
+let refusedError = null;
+try {
+  await WebExtensions.confirm({
+    review_id: refusedReview.review_id,
+    private_windows: true,
+  });
+} catch (error) {
+  refusedError = error;
+}
+check(
+  "an install the engine refuses is reported",
+  String(refusedError?.message).includes("refused"),
+  String(refusedError?.message ?? "no error"),
+);
+check(
+  "an install the engine refuses leaves no grant behind (D-89)",
+  (() => {
+    const adds = engine.permissionCalls.filter((call) => call.op === "add");
+    const removes = engine.permissionCalls.filter(
+      (call) => call.op === "remove",
+    );
+    const sameEntry = (a, b) => {
+      const key = ["permissions", "origins", "data_collection"].find(
+        (name) => a.delta[name].length > 0,
+      );
+      return key && a.delta[key][0] === b.delta[key]?.[0];
+    };
+    return (
+      adds.length === 2 &&
+      removes.length === 2 &&
+      removes.every((remove) => adds.some((add) => sameEntry(add, remove)))
+    );
+  })(),
   JSON.stringify(engine.permissionCalls),
 );
 
