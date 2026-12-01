@@ -17,7 +17,6 @@ import {
   ChromeExtensions,
   __resetChromeExtensionsForTests,
   isChromePackagePath,
-  setInstallApproval,
   storeIdFromUrl,
 } from "./ChromeExtensions.sys.mjs";
 
@@ -61,145 +60,6 @@ function savePinnedIds(ids) {
 const PROMPTS = new Map();
 let _nextPrompt = 0;
 let _activePrompt = null;
-// The one installation the person has already reviewed and confirmed, and the
-// optional install choices made in that review. It is bound to the engine's own
-// description of the installation: the exact extension id and the exact
-// permission set. Nothing else may answer a prompt (F-037).
-let _approval = null;
-let _choices = null;
-// The request the engine is prompting about, recorded from its own observer
-// notification. It is only valid inside the notification that produced it:
-// `noteWebExtensionRequest` clears it in a microtask, so a prompt created in a
-// later task can never be paired with it.
-let _request = null;
-const OBSERVER = {
-  observe(subject) {
-    noteWebExtensionRequest(subject);
-  },
-};
-let _observed = false;
-
-function permissionSet(permissions) {
-  if (!permissions || typeof permissions !== "object") return null;
-  const list = (value) =>
-    Array.isArray(value) ? value.map(String).sort() : [];
-  return {
-    permissions: list(permissions.permissions),
-    origins: list(permissions.origins),
-    data_collection: list(permissions.data_collection),
-  };
-}
-
-function isEmptyPermissionSet(set) {
-  return (
-    set.permissions.length === 0 &&
-    set.origins.length === 0 &&
-    set.data_collection.length === 0
-  );
-}
-
-/** Pure: the request is exactly the permission set the review approved. */
-export function samePermissionSet(a, b) {
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
-    return false;
-  }
-  return ["permissions", "origins", "data_collection"].every(
-    (key) =>
-      Array.isArray(a[key]) &&
-      Array.isArray(b[key]) &&
-      a[key].length === b[key].length &&
-      a[key].every((value, index) => value === b[key][index]),
-  );
-}
-
-/**
- * Pure: the approval answers this request only when the engine named the same
- * extension and the same permission set the review produced.
- */
-export function approvalCoversRequest(approval, request) {
-  return (
-    approval !== null &&
-    request !== null &&
-    approval.id !== "" &&
-    request.id === approval.id &&
-    samePermissionSet(request.permissions, approval.permissions)
-  );
-}
-
-/**
- * Record the exact installation a review approved. The engine's own install
- * object is the only source: an id and a permission set that came from a display
- * name or an empty wildcard cannot be approved for anything.
- */
-function armInstall({ id = "", permissions = null, choices = {} } = {}) {
-  const key = typeof id === "string" ? id : "";
-  const set = permissionSet(permissions);
-  _approval =
-    key !== "" && set !== null && !isEmptyPermissionSet(set)
-      ? { id: key, permissions: set, choices }
-      : null;
-  return () => {
-    _approval = null;
-  };
-}
-
-/**
- * The engine's request behind the next permission prompt. The install topics
- * name the add-on and its install permissions; the optional-permission topic
- * names the extension and the exact set it asks for.
- */
-export function noteWebExtensionRequest(subject) {
-  try {
-    const payload = subject?.wrappedJSObject ?? {};
-    const info = payload.info ?? payload;
-    const id = String(info?.id ?? info?.addon?.id ?? "");
-    const set = permissionSet(info?.permissions ?? null);
-    if (id === "" || set === null || isEmptyPermissionSet(set)) return;
-    const record = { id, permissions: set };
-    _request = record;
-    queueMicrotask(() => {
-      if (_request === record) _request = null;
-    });
-  } catch {
-    // A malformed notification arms nothing; the prompt is shown normally.
-  }
-}
-
-function observeRequests() {
-  if (_observed) return;
-  try {
-    if (typeof Services === "undefined" || !Services?.obs?.addObserver) return;
-    _observed = true;
-    Services.obs.addObserver(OBSERVER, "webextension-permission-prompt");
-    Services.obs.addObserver(
-      OBSERVER,
-      "webextension-optional-permission-prompt",
-    );
-  } catch {
-    // No observer service (Node tests): every prompt reaches the app.
-  }
-}
-
-function stopObservingRequests() {
-  if (!_observed) return;
-  _observed = false;
-  try {
-    Services.obs.removeObserver(OBSERVER, "webextension-permission-prompt");
-    Services.obs.removeObserver(
-      OBSERVER,
-      "webextension-optional-permission-prompt",
-    );
-  } catch {
-    // The observer service is gone during shutdown.
-  }
-}
-
-// A Chrome package is staged and installed by ChromeExtensions, so that module
-// hands over the exact installation it is about to run, with the choices the
-// review collected.
-setInstallApproval(({ id, permissions }) =>
-  armInstall({ id, permissions, choices: _choices ?? {} }),
-);
 
 const ACTION_WINDOWS = new Set();
 let _actionRevision = 0;
@@ -246,25 +106,61 @@ function applyInstallChoices(
   }
 }
 
+/**
+ * The review sheet's optional install choices, applied to the installed add-on
+ * through the engine's own permission store (the seam ExtensionsUI uses after
+ * its prompt). The engine raises no prompt for a package Astra reviewed, so this
+ * is where those choices take effect.
+ */
+async function applyReviewChoices(
+  id,
+  review,
+  { privateWindows = false, technicalData = true } = {},
+) {
+  if (id === "" || !review) return;
+  const showPrivate = review.show_private === true;
+  const showTechnical = review.show_technical === true;
+  if (!showPrivate && !showTechnical) return;
+  let permissions = null;
+  try {
+    permissions = ChromeUtils.importESModule(
+      "resource://gre/modules/ExtensionPermissions.sys.mjs",
+    ).ExtensionPermissions;
+  } catch {
+    return;
+  }
+  const updates = [];
+  if (showPrivate) {
+    updates.push([
+      "permissions",
+      "internal:privateBrowsingAllowed",
+      privateWindows === true,
+    ]);
+  }
+  if (showTechnical) {
+    updates.push([
+      "data_collection",
+      "technicalAndInteraction",
+      technicalData !== false,
+    ]);
+  }
+  for (const [key, name, grant] of updates) {
+    const delta = { permissions: [], origins: [], data_collection: [] };
+    delta[key] = [name];
+    try {
+      if (grant) await permissions.add(id, delta);
+      else await permissions.remove(id, delta);
+    } catch {
+      // A failed choice leaves the add-on at the state the review showed as its
+      // default; the install itself is already done.
+    }
+  }
+}
+
 function permissionPrompt(win, { mainAction, secondaryActions, options }) {
   const custom = options?.customElementOptions ?? {};
   const strings = custom.strings ?? {};
   const name = String(options?.name ?? strings.addonName ?? "");
-  // The request belongs to this prompt: consume it, so a later prompt cannot
-  // reuse the identity of a request it did not come from.
-  const request = _request;
-  _request = null;
-  const approval = _approval;
-  if (approvalCoversRequest(approval, request)) {
-    _approval = null;
-    applyInstallChoices(custom, approval.choices);
-    try {
-      mainAction?.callback?.();
-    } catch {
-      // The install was cancelled by the engine.
-    }
-    return promptStub("auto");
-  }
 
   const promptId = `ext-prompt-${++_nextPrompt}`;
   const prompt = {
@@ -782,7 +678,6 @@ export const WebExtensions = {
   /** Install the prompt bridge and action projection for one chrome window. */
   install({ window: win = null } = {}) {
     if (!win) return false;
-    observeRequests();
     hookPromptWindow(win);
     ACTION_WINDOWS.add(win);
     if (!_actionsOff) {
@@ -1038,21 +933,8 @@ export const WebExtensions = {
     technical_data = true,
   } = {}) {
     const key = review_id || reviewId;
-    const choices = {
-      privateWindows: private_windows === true,
-      technicalData: technical_data !== false,
-    };
     if (String(key).startsWith("chrome-review-")) {
-      // ChromeExtensions stages the reviewed package and hands Astra the exact
-      // install it is about to run; that installation alone may answer its own
-      // prompt, and its choices come from this review.
-      _choices = choices;
-      try {
-        return await ChromeExtensions.confirm({ review_id: key });
-      } finally {
-        _choices = null;
-        _approval = null;
-      }
+      return ChromeExtensions.confirm({ review_id: key });
     }
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("this review is no longer available");
@@ -1060,22 +942,16 @@ export const WebExtensions = {
       throw fail("the package does not match the review");
     }
     REVIEWS.delete(review_id || reviewId);
-    // A review that already listed the package's permissions answers that
-    // installation's prompt silently. The approval is the engine's own install
-    // record, never the display name the prompt carries.
-    const release = armInstall({
-      id: String(entry.review.id ?? ""),
-      permissions: entry.install?.addon?.installPermissions ?? null,
-      choices,
-    });
     try {
       await entry.install.install();
+      await applyReviewChoices(String(entry.review.id ?? ""), entry.review, {
+        privateWindows: private_windows === true,
+        technicalData: technical_data !== false,
+      });
       scheduleActions();
       return null;
     } catch {
       throw fail("the engine refused the install");
-    } finally {
-      release();
     }
   },
 
@@ -1324,10 +1200,6 @@ export function __resetWebExtensionsForTests() {
   __resetChromeExtensionsForTests();
   PROMPTS.clear();
   _activePrompt = null;
-  _approval = null;
-  _choices = null;
-  _request = null;
-  stopObservingRequests();
   _nextPrompt = 0;
   ACTION_WINDOWS.clear();
   _actionRevision = 0;
