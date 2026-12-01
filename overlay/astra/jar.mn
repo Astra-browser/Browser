@@ -68,6 +68,7 @@ astra.jar:
   content/astra/res/host/Migration.sys.mjs (host/Migration.sys.mjs)
   content/astra/res/host/Navigation.sys.mjs (host/Navigation.sys.mjs)
   content/astra/res/host/Notes.sys.mjs (host/Notes.sys.mjs)
+  content/astra/res/host/NotesHeading.sys.mjs (host/NotesHeading.sys.mjs)
   content/astra/res/host/Operations.sys.mjs (host/Operations.sys.mjs)
   content/astra/res/host/PageDialogs.sys.mjs (host/PageDialogs.sys.mjs)
   content/astra/res/host/PageSource.sys.mjs (host/PageSource.sys.mjs)

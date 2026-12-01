@@ -47,10 +47,12 @@
 //   the store is per profile, so no profile reads another's notes. A call
 //   without a profile answers `profile: null`.
 //
-// The only host module this imports is the event pump, to announce changes;
-// it holds no Firefox internals, so Node contract tests import it by path.
+// The host modules this imports are the event pump, to announce changes, and
+// the shared heading rule the editor calls too (`NotesHeading.sys.mjs`); neither
+// holds Firefox internals, so Node contract tests import this by path.
 
 import { emit } from "./Events.sys.mjs";
+import { headingText } from "./NotesHeading.sys.mjs";
 
 /** Largest page the UI may ask for; it asks for 100 while listing. */
 const MAX_PAGE_LIMIT = 1000;
@@ -158,9 +160,9 @@ function describe(markdown) {
         continue;
       }
       seen = true;
-      const title = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/u.exec(line);
-      if (title) {
-        heading = plain(title[1]) || null;
+      const title = headingText(line);
+      if (title !== null) {
+        heading = plain(title) || null;
         if (end === -1) break;
         start = end + 1;
         continue;
