@@ -2,11 +2,11 @@ Patch-Id: ASTRA-0014
 Title: Astra platform passkeys (software WebAuthn authenticator + encrypted vault)
 Tier: P2
 OS: linux
-Windows: deliberately not staged on Windows (ASTRA-0014 stays `OS: linux`). The body applies cleanly to the Windows engine tree and `authrs_bridge` is an unconditional gkrust dependency, but the vault source (`passkeys/engine/src/vault.rs:14,249,255,262`) calls `std::os::unix::fs`, `OpenOptions::mode` and `Permissions::from_mode`, so `astra_passkeys` does not compile on Windows; `system.rs` is already portable (fprintd is Linux-only, every other target reports "no system auth"). Windows passkey create/sign is served by `WinWebAuthnService` (Windows Hello, the locked provider decision), so the Settings vault stays Linux-only until that crate change lands.
+Windows: deliberately not staged on Windows (ASTRA-0014 stays `OS: linux`). The body applies cleanly to the Windows engine tree and `authrs_bridge` is an unconditional gkrust dependency, but the Settings vault is Linux-only; Windows passkey create/sign is served by `WinWebAuthnService` (Windows Hello, the locked provider decision). The vault crate itself builds on any target (D-84 cfg-gates the file modes), which is what lets its unit suite run on both build hosts; there is no system-authentication unlock on any target because no key store outside the profile is wired.
 Upstream-Files: dom/webauthn/authrs_bridge/Cargo.toml, dom/webauthn/authrs_bridge/src/lib.rs, dom/webauthn/components.conf, dom/webauthn/moz.build, modules/libpref/init/StaticPrefList.yaml, toolkit/modules/WebAuthnPromptHelper.sys.mjs, Cargo.lock, Cargo.toml
-Intent: Linux has no platform authenticator, so `WebAuthnService.h` falls back to `authrs_bridge`, which only spoke USB; every resident-key or user-verification request ended at "Touch your security key". This adds a CTAP2.1 `internal` platform token backed by `astra_passkeys` (toolkit/components/astra_passkeys, staged from passkeys/engine): ES256 credentials sealed at rest with AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC) from NSS, a vault key wrapped by PBKDF2-HMAC-SHA256-600k over the CTAP2 PIN hash (the same value ClientPIN transmits, so the WebAuthn path never sees the plaintext PIN twice), `alwaysUv`, system authentication (fprintd) with PIN fallback, persisted rate limits, and a per-transaction lock. `nsIAstraPasskeys` is the Settings seam (status/create/unlock/lock/change PIN/system unlock/list/remove), registered as `@astra/passkeys;1`. `WebAuthnPromptHelper` stands its native doorhanger down when `astra.passkeys.ui` is true so Astra's sheet answers. A request that is not a passkey request still uses the USB path, and a private browsing context is cancelled at the prompt seam before the token can act.
+Intent: Linux has no platform authenticator, so `WebAuthnService.h` falls back to `authrs_bridge`, which only spoke USB; every resident-key or user-verification request ended at "Touch your security key". This adds a CTAP2.1 `internal` platform token backed by `astra_passkeys` (toolkit/components/astra_passkeys, staged from passkeys/engine): ES256 credentials sealed at rest with AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC) from NSS, a vault key wrapped by PBKDF2-HMAC-SHA256-600k over the CTAP2 PIN hash (the same value ClientPIN transmits, so the WebAuthn path never sees the plaintext PIN twice), `alwaysUv`, persisted rate limits, and a per-transaction lock. The vault key has exactly one wrap: the PIN. D-84 removed the device-key wrap because its secret lived beside the vault and turned a copied profile into an offline bypass, so `system_unlock` is refused and every transaction asks for the PIN. `nsIAstraPasskeys` is the Settings seam (status/create/unlock/lock/change PIN/system unlock/list/remove), registered as `@astra/passkeys;1`. `WebAuthnPromptHelper` stands its native doorhanger down when `astra.passkeys.ui` is true so Astra's sheet answers. A request that is not a passkey request still uses the USB path, and a private browsing context is cancelled at the prompt seam before the token can act.
 Risk: medium (new WebAuthn transport and a credential store; the token is only offered when the vault exists and the `security.webauthn.astra_passkeys` pref is on, USB keeps working for non-passkey requests, and the at-rest format fails closed on any MAC mismatch)
-Test: `passkeys/engine` cargo test 16/16 (PBKDF2 vectors, seal tamper, lockout, device unlock, PIN change, corrupt file); `tests/contract/passkeys_model.mjs` 19/19; `wire_coverage.mjs` 51/51; `check-drift.sh` clean; `tools/marionette-probe/passkeys-probe.py` 26/26 on the packaged dev build (create, platform attachment + internal transport, sign in, wrong PIN + retries, browser-wide switch, UVPAA false when off, vault 0600 and no PIN/RP in clear, one credential listed)
+Test: `passkeys/engine` cargo test 16/16 (PBKDF2 vectors, seal tamper, lockout, copied-profile lockout, legacy device-wrapper removal, PIN change, corrupt file); `tests/contract/passkeys_model.mjs` 19/19; `wire_coverage.mjs` 51/51; `check-drift.sh` clean; `tools/marionette-probe/passkeys-probe.py` 26/26 on the packaged dev build (create, platform attachment + internal transport, sign in, wrong PIN + retries, browser-wide switch, UVPAA false when off, vault 0600 and no PIN/RP in clear, one credential listed)
 Verified-On: 153.6.0
 Removal-Plan: delete the pref + component + IDL and drop `astra_passkeys` from gkrust; the vault file is inert without the token. If upstream gains a Linux platform provider, replace `PlatformToken` with that service and keep the vault only as a migration source
 ---
@@ -632,7 +632,7 @@ new file mode 100644
 index 0000000000..d40d83c74f
 --- /dev/null
 +++ b/dom/webauthn/authrs_bridge/src/passkeys_service.rs
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,179 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -708,6 +708,7 @@ index 0000000000..d40d83c74f
 +            "credential_count": status.credential_count,
 +            "pin_retries_left": status.pin_retries_left,
 +            "locked_for_secs": status.locked_for_secs,
++            "read_failed": status.read_failed,
 +        }))
 +        .map_err(|_| NS_ERROR_FAILURE)
 +    }
@@ -816,7 +817,7 @@ new file mode 100644
 index 0000000000..5b051fa96e
 --- /dev/null
 +++ b/dom/webauthn/authrs_bridge/src/platform.rs
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,457 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -825,10 +826,9 @@ index 0000000000..5b051fa96e
 +//!
 +//! A CTAP2.1 platform token (`internal` transport) backed by the encrypted
 +//! `astra_passkeys` vault. Every operation requires user verification:
-+//! `always_uv` is set, the OS verifier (fprintd) is tried first, and the PIN
-+//! from `ClientPIN` unlocks the vault when that is unavailable. The vault is
-+//! the only credential store; nothing is cached in the token between
-+//! transactions.
++//! `always_uv` is set and the PIN from `ClientPIN` unlocks the vault. There is
++//! no OS-verifier shortcut (D-84). The vault is the only credential store;
++//! nothing is cached in the token between transactions.
 +
 +use astra_passkeys::{NewCredential, PinHash, StoredCredential, Vault, VaultError, AAGUID};
 +use authenticator::crypto::{ecdsa_p256_sha256_sign_raw, COSEAlgorithm, COSEKey, SharedSecret};
@@ -862,7 +862,6 @@ index 0000000000..5b051fa96e
 +use std::sync::Arc;
 +use xpcom::interfaces::nsIPrefBranch;
 +
-+const SYSTEM_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 +const UV_RETRIES: u8 = 3;
 +
 +/// The vault path the chrome application publishes at startup. Absent or empty
@@ -1061,16 +1060,9 @@ index 0000000000..5b051fa96e
 +                ..Default::default()
 +            }),
 +            PINSubcommand::GetPinUvAuthTokenUsingUvWithPermissions => {
-+                if !self.status().system_unlock {
-+                    return Err(status_error(StatusCode::UvBlocked));
-+                }
-+                if astra_passkeys::verify_system_auth(SYSTEM_AUTH_TIMEOUT)
-+                    && self.vault.unlock_with_device().is_ok()
-+                {
-+                    self.encrypted_pin_token()
-+                } else {
-+                    Err(status_error(StatusCode::UvBlocked))
-+                }
++                // D-84: no key store outside the profile, so the vault has no
++                // system-unlock path and every transaction asks for the PIN.
++                Err(status_error(StatusCode::UvBlocked))
 +            }
 +            PINSubcommand::GetPinUvAuthTokenUsingPinWithPermissions
 +            | PINSubcommand::GetPINToken => {
@@ -1318,7 +1310,7 @@ new file mode 100644
 index 0000000000..513969c49d
 --- /dev/null
 +++ b/dom/webauthn/nsIAstraPasskeys.idl
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -1330,8 +1322,9 @@ index 0000000000..513969c49d
 + *
 + * The same encrypted vault the in-tree WebAuthn platform token reads. Settings
 + * uses this to create the vault, change the PIN, list/remove credentials and
-+ * toggle the OS verification path. WebAuthn itself never goes through this
-+ * interface: the token talks to the Rust vault directly.
++ * pass the system-unlock request through, which the vault refuses until a key
++ * store outside the profile exists (D-84). WebAuthn itself never goes through
++ * this interface: the token talks to the Rust vault directly.
 + *
 + * `statusJson` and `listJson` are small JSON objects (the vault's own shapes);
 + * PINs and private keys never appear in either.

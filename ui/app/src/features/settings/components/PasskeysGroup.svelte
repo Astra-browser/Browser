@@ -90,7 +90,7 @@
             label={m.passkey_system_auth()}
             labelHidden
             checked={systemUnlock}
-            disabled={busy}
+            disabled={busy || !status.system_auth_available}
             onchange={(checked) => (systemUnlock = checked)}
           />
         </SettingsRow>

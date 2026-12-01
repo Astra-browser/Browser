@@ -252,6 +252,28 @@ if (-not $Cargo) {
     }
 }
 
+# --- passkeys vault unit tests (D-84) ---------------------------------------
+echo "== passkeys vault unit tests"
+if (-not $Cargo) {
+    Write-Host "SKIP passkeys-unit (cargo not installed)"
+    $Skip += 1
+    Add-Result "passkeys" "unit" "SKIP" "cargo not installed" 0
+} else {
+    $started = Get-Date
+    & cargo test --manifest-path (Join-Path $Root "passkeys/engine/Cargo.toml") *> (Join-Path $Out "passkeys-unit.log")
+    $rc = $LASTEXITCODE
+    $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+    if ($rc -eq 0) {
+        Write-Host "PASS passkeys-unit"
+        $Pass += 1
+        Add-Result "passkeys" "unit" "PASS" "" $seconds
+    } else {
+        Write-Host "FAIL passkeys-unit (see $(Join-Path $Out 'passkeys-unit.log'))"
+        $Fail += 1
+        Add-Result "passkeys" "unit" "FAIL" "exit $rc" $seconds
+    }
+}
+
 # --- UI checks --------------------------------------------------------------
 echo "== UI checks"
 $Bun = Get-Command bun -ErrorAction SilentlyContinue
@@ -469,7 +491,7 @@ $Summary = @(
     "pass: $Pass  fail: $Fail  skip: $Skip",
     ""
 )
-foreach ($kind in @("contract", "forge", "ui", "probe")) {
+foreach ($kind in @("contract", "forge", "passkeys", "ui", "probe")) {
     foreach ($row in $Results) {
         if ($row.kind -eq $kind) {
             $line = "{0,-6} {1,-8} {2}" -f $row.status, $row.kind, $row.name

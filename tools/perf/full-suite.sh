@@ -116,6 +116,19 @@ else
   skip=$((skip+1))
 fi
 
+echo "== passkeys vault unit tests"
+if command -v cargo >/dev/null 2>&1; then
+  if cargo test --manifest-path passkeys/engine/Cargo.toml >"$OUT/passkeys-unit.log" 2>&1; then
+    echo "PASS passkeys-unit"
+  else
+    echo "FAIL passkeys-unit (see $OUT/passkeys-unit.log)"
+    fail=1
+  fi
+else
+  echo "SKIP passkeys-unit (cargo not installed)"
+  skip=$((skip+1))
+fi
+
 echo "== UI checks"
 if command -v bun >/dev/null 2>&1; then
   (cd ui && bun run --filter @astra/frame check) || fail=1

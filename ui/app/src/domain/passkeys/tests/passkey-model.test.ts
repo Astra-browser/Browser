@@ -11,6 +11,7 @@ describe("passkey copy", () => {
       "unavailable",
       "not_initialized",
       "unsupported",
+      "vault_unreadable",
     ]) {
       expect(passkeyErrorMessage(code).length).toBeGreaterThan(0);
     }

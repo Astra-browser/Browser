@@ -81,3 +81,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --manifest-path forge/astra-forge/Cargo.toml
+  passkeys-unit:
+    # D-84 (F-039): the vault crate is a path dependency of gkrust, and its
+    # suite needs no engine build. A copied profile must stay locked, no
+    # system-unlock secret may be written, and a legacy device wrapper must be
+    # stripped on read; a regression fails here rather than in review.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --manifest-path passkeys/engine/Cargo.toml
