@@ -805,6 +805,30 @@ async function findAddon(id) {
   }
 }
 
+export async function setAddonEnabled(id, enabled, { persist = false } = {}) {
+  const lock = `addon:${id}`;
+  if (INSTALLING.has(lock)) throw fail("another install for this extension is in progress");
+  INSTALLING.add(lock);
+  try {
+    const addon = await findAddon(id);
+    if (!addon) throw fail("no such extension");
+    if (enabled === true && !(await clearDisabledGrants(id))) {
+      throw fail("the extension stays disabled because new permissions could not be removed");
+    }
+    try {
+      if (enabled === true) await addon.enable();
+      else await addon.disable();
+      if (persist) await ChromeExtensions.setEnabled({ id, enabled }).catch(() => {});
+      scheduleActions();
+      return null;
+    } catch {
+      throw fail("the engine refused the change");
+    }
+  } finally {
+    INSTALLING.delete(lock);
+  }
+}
+
 function fail(message) {
   const error = new Error(message);
   error.code = "host_error";
@@ -976,27 +1000,7 @@ export const WebExtensions = {
   },
 
   async setEnabled({ id = "", enabled = true } = {}) {
-    const lock = `addon:${id}`;
-    if (INSTALLING.has(lock)) throw fail("another install for this extension is in progress");
-    INSTALLING.add(lock);
-    try {
-      const addon = await findAddon(id);
-      if (!addon) throw fail("no such extension");
-      if (enabled === true && !(await clearDisabledGrants(id))) {
-        throw fail("the extension stays disabled because new permissions could not be removed");
-      }
-      try {
-        if (enabled === true) await addon.enable();
-        else await addon.disable();
-        await ChromeExtensions.setEnabled({ id, enabled }).catch(() => {});
-        scheduleActions();
-        return null;
-      } catch {
-        throw fail("the engine refused the change");
-      }
-    } finally {
-      INSTALLING.delete(lock);
-    }
+    return setAddonEnabled(id, enabled, { persist: true });
   },
 
   async uninstall({ id = "" } = {}) {

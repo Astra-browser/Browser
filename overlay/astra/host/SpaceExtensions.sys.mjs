@@ -8,7 +8,7 @@
 // one set of extension processes. A space cannot own a second copy. What a
 // space can own is an *assignment*: which installed extensions are enabled
 // while that space is in front. Switching spaces applies the assignment with
-// `addon.enable()` / `addon.disable()`; nothing is uninstalled and extension
+// the shared add-on activation check. Nothing is uninstalled and extension
 // data stays with the profile.
 //
 // This is an honest profile-scope feature, not process isolation. The Settings
@@ -26,6 +26,7 @@ import {
   __spacesState,
 } from "./Tabs.sys.mjs";
 import { __nativeBinding } from "./SplitView.sys.mjs";
+import { setAddonEnabled } from "./WebExtensions.sys.mjs";
 
 export const ASSIGN_PREF = "astra.extensions.spaces.v1";
 export const BASELINE_PREF = "astra.extensions.user-disabled.v1";
@@ -196,8 +197,7 @@ async function applySpace(spaceId, { force = false, window_id = "" } = {}) {
     const currently = addon.userDisabled !== true;
     if (enable === currently) continue;
     try {
-      if (enable) await addon.enable();
-      else await addon.disable();
+      await setAddonEnabled(addon.id, enable);
       changed += 1;
     } catch {
       // An add-on that refuses a state change keeps its current state; the
@@ -291,10 +291,10 @@ export const SpaceExtensions = {
     }
     if (space === __activeSpaceId()) {
       try {
-        if (enabled) await addon.enable();
-        else await addon.disable();
-      } catch {
-        return err(request_id, "apply_failed", "the engine refused the state change");
+        await setAddonEnabled(id, enabled === true);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "the engine refused the state change";
+        return err(request_id, "apply_failed", message);
       }
     }
     return ok(request_id, { space_id: space, id, enabled: enabled === true, assigned: [...set] });

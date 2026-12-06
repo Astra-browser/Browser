@@ -71,6 +71,8 @@ globalThis.ChromeUtils = {
           getAddonByID: async (id) =>
             engine.installs.find((entry) => entry.id === id && entry.installed)
               ?.addon ?? null,
+          getAddonsByTypes: async () =>
+            engine.installs.filter((entry) => entry.installed).map((entry) => entry.addon),
           getInstallForFile: async () =>
             engine.fileInstalls.shift() ??
             engine.installs.find((entry) => entry.install && !entry.installed)
@@ -842,8 +844,13 @@ engine.installs.push({
   installed: true,
   addon: {
     id: RETAINED_ID,
+    type: "extension",
+    userDisabled: true,
     updateDate: retainedUpdateDate,
-    async enable() { enabledAfterCleanup = true; },
+    async enable() {
+      enabledAfterCleanup = true;
+      this.userDisabled = false;
+    },
   },
 });
 const restartedHost = await import(
@@ -855,11 +862,27 @@ check(
   !enabledAfterCleanup && String(blockedEnable?.message).includes("stays disabled") &&
     [...persistedPrefs.keys()].some(key => key.endsWith(encodeURIComponent(RETAINED_ID))),
 );
-engine.refuseWrite = null;
-await restartedHost.WebExtensions.setEnabled({ id: RETAINED_ID });
+const { SpaceExtensions, ASSIGN_PREF, __resetSpaceExtensionsForTests } =
+  await import("../../overlay/astra/host/SpaceExtensions.sys.mjs");
+persistedPrefs.set(ASSIGN_PREF, JSON.stringify({ "space-1": [RETAINED_ID] }));
+const blockedSpace = await SpaceExtensions.apply({ space_id: "space-1" });
 check(
-  "enablement retries the cleanup and proceeds after the grant is gone",
-  enabledAfterCleanup && !engine.store[RETAINED_ID].permissions.includes(PRIVATE) &&
+  "applying an existing space assignment cannot enable an extension with failed cleanup",
+  blockedSpace.applied === true && blockedSpace.changed === 0 && !enabledAfterCleanup,
+  JSON.stringify(blockedSpace),
+);
+const blockedAssignment = await SpaceExtensions.assign({ space_id: "space-1", id: RETAINED_ID });
+check(
+  "assigning an extension to the active space honors the same cleanup guard",
+  blockedAssignment.error?.code === "apply_failed" && !enabledAfterCleanup,
+  JSON.stringify(blockedAssignment),
+);
+engine.refuseWrite = null;
+const appliedSpace = await SpaceExtensions.apply({ space_id: "space-1" });
+__resetSpaceExtensionsForTests();
+check(
+  "space enablement retries the cleanup and proceeds after the grant is gone",
+  appliedSpace.changed === 1 && enabledAfterCleanup && !engine.store[RETAINED_ID].permissions.includes(PRIVATE) &&
     ![...persistedPrefs.keys()].some(key => key.endsWith(encodeURIComponent(RETAINED_ID))),
 );
 
