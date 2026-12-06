@@ -56,6 +56,7 @@
   import { loadToolSlot } from "$features/tools";
   import * as toolHost from "$session/tools.svelte";
   import * as notices from "$session/notice.svelte";
+  import { webext } from "$domain/webext";
   import { loadSettingsNavigation } from "$features/settings";
   import { bookmarkReveal } from "$features/bookmarks";
   import { loadFocusCover } from "$features/time";
@@ -765,6 +766,17 @@
   }
   // A load that failed over a page still showing leaves that page in place;
   // a notice says the new address did not open.
+  $effect(() => {
+    const outcome = webext.takeDisabledInstall();
+    if (outcome === null) return;
+    notices.show(
+      outcome.grants_may_remain
+        ? "The extension was installed but is disabled. Some newly granted permissions could not be removed."
+        : "The extension was installed but is disabled.",
+      "data",
+    );
+  });
+
   let failureNoticed: string | null = null;
   $effect(() => {
     const tab = tabs.activeTab();

@@ -192,32 +192,56 @@ async function undoReviewChoices(id, written) {
   return restored;
 }
 
-async function clearDisabledGrants(id, grants = []) {
+function pendingGrantCleanupPref(id) {
+  return `astra.webext.pending-grant-cleanup.${encodeURIComponent(id)}`;
+}
+
+function retireGrantCleanup(id) {
+  Services.prefs.clearUserPref(pendingGrantCleanupPref(id));
+  VOLATILE_CLEANUP.delete(id);
+}
+
+async function clearDisabledGrants(id, grants = [], installedAddon = null) {
   if (!id) return true;
-  const pref = `astra.webext.pending-grant-cleanup.${encodeURIComponent(id)}`;
-  const pending = grants.length > 0
-    ? grants.map(({ name }) => name)
-    : VOLATILE_CLEANUP.get(id) ?? JSON.parse(Services.prefs.getStringPref(pref, "[]"));
-  if (!Array.isArray(pending) ||
-      pending.some(name => !OPTIONAL_GRANTS.some(grant => grant.name === name))) {
+  const pref = pendingGrantCleanupPref(id);
+  if (grants.length > 0) {
+    const record = {
+      updateTime: installedAddon?.updateDate?.getTime() ?? null,
+      names: grants.map(({ name }) => name),
+    };
+    VOLATILE_CLEANUP.set(id, record);
+    try {
+      Services.prefs.setStringPref(pref, JSON.stringify(record));
+    } catch {
+      // The current session can still keep enablement blocked.
+    }
+  }
+  const pending = VOLATILE_CLEANUP.get(id) ?? JSON.parse(Services.prefs.getStringPref(pref, "null"));
+  if (pending === null) return true;
+  if (!Array.isArray(pending.names) ||
+      pending.names.some(name => !OPTIONAL_GRANTS.some(grant => grant.name === name))) {
     throw fail("the pending extension permission cleanup could not be read");
   }
-  if (pending.length === 0) return true;
-  if (grants.length > 0) {
-    try {
-      Services.prefs.setStringPref(pref, JSON.stringify(pending));
-    } catch {
-      VOLATILE_CLEANUP.set(id, pending);
+  const manager = await addonManager();
+  if (!manager) return false;
+  const addon = installedAddon ?? await manager.getAddonByID(id);
+  if (!addon) {
+    retireGrantCleanup(id);
+    return true;
+  }
+  if (!installedAddon) {
+    const updateTime = addon.updateDate?.getTime();
+    if (!Number.isFinite(updateTime) || !Number.isFinite(pending.updateTime)) return false;
+    if (updateTime !== pending.updateTime) {
+      retireGrantCleanup(id);
+      return true;
     }
   }
   const restored = await undoReviewChoices(
     id,
-    OPTIONAL_GRANTS.filter(({ name }) => pending.includes(name)),
+    OPTIONAL_GRANTS.filter(({ name }) => pending.names.includes(name)),
   );
-  if (restored) {
-    Services.prefs.clearUserPref(pref);
-    VOLATILE_CLEANUP.delete(id);
-  }
+  if (restored) retireGrantCleanup(id);
   return restored;
 }
 
@@ -1014,7 +1038,7 @@ export const WebExtensions = {
     } catch {
       throw fail("the engine refused to uninstall");
     }
-    await removed;
+    if (await removed) retireGrantCleanup(id);
     await ChromeExtensions.forget({ id }).catch(() => {});
     scheduleActions();
     return null;
@@ -1093,6 +1117,7 @@ export const WebExtensions = {
         const restored = await clearDisabledGrants(
           extensionId,
           written.filter(({ before }) => !before),
+          addon,
         ).catch(() => false);
         scheduleActions();
         return { disabled: true, grants_may_remain: !restored };

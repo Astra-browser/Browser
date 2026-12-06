@@ -10,7 +10,7 @@ import { IS_WINDOWS } from "$shared/platform";
 import * as notices from "$session/notice.svelte";
 import * as sidebarMode from "$session/sidebar-mode.svelte";
 import { theme } from "$domain/appearance";
-import * as webext from "$domain/webext/webext.svelte";
+import { webext } from "$domain/webext";
 import Shell from "../Shell.svelte";
 
 const nativeConfirm = vi.hoisted(() => vi.fn());

@@ -1,13 +1,13 @@
 import {
   commands,
   type WebExtensionAccessRequestView,
+  type WebExtensionConfirmOutcome,
   type WebExtensionPromptView,
   type WebExtensionReview,
   type WebExtensionStoreButtonState,
   type WebExtensionView,
 } from "$shared/ipc/bindings";
 import { events } from "$shared/ipc/native-events";
-import * as notices from "$session/notice.svelte";
 
 let available = $state<boolean | null>(null);
 let installed = $state<WebExtensionView[]>([]);
@@ -16,6 +16,7 @@ let installPrompt = $state<WebExtensionPromptView | null>(null);
 let answeringPrompt = $state(false);
 let preparing = $state(false);
 let confirming = $state(false);
+let disabledInstall = $state.raw<WebExtensionConfirmOutcome | null>(null);
 // The extension just added, until it has started.
 let settling = $state<string | null>(null);
 let failure = $state<string | null>(null);
@@ -37,6 +38,11 @@ export const isPreparing = () => preparing;
 export const isConfirming = () => confirming;
 export const isInstalling = () => preparing || confirming || settling !== null;
 export const error = () => failure;
+export function takeDisabledInstall() {
+  const outcome = disabledInstall;
+  disabledInstall = null;
+  return outcome;
+}
 export const accessRequest = () => accessQueue[0] ?? null;
 export const isAnswering = () => answering;
 export const named = (id: string) => installed.find((extension) => extension.id === id) ?? null;
@@ -205,15 +211,10 @@ export async function confirm(
     );
     if (result.status === "ok") {
       const disabled = result.data?.disabled === true;
-      const warning = disabled
-        ? result.data?.grants_may_remain
-          ? "The extension was installed but is disabled. Some newly granted permissions could not be removed."
-          : "The extension was installed but is disabled."
-        : null;
-      if (warning !== null) notices.show(warning, "data");
+      if (disabled) disabledInstall = result.data;
       if (pendingReview?.review_id === current.review_id) {
         pendingReview = null;
-        failure = warning;
+        failure = null;
       }
       settling = disabled ? null : current.id;
       await refresh();

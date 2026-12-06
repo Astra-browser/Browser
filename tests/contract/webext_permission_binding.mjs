@@ -816,10 +816,11 @@ check(
 );
 
 const RETAINED_ID = "rollback-refused@astra.test";
+const retainedUpdateDate = new Date(1234);
 engine.fileInstalls.push({
   addon: { ...addon, id: RETAINED_ID },
   async install() {
-    return { id: RETAINED_ID, appDisabled: true };
+    return { id: RETAINED_ID, appDisabled: true, updateDate: retainedUpdateDate };
   },
 });
 const retainedReview = await WebExtensions.prepareFile({ path: "/tmp/rollback-refused.xpi" });
@@ -841,6 +842,7 @@ engine.installs.push({
   installed: true,
   addon: {
     id: RETAINED_ID,
+    updateDate: retainedUpdateDate,
     async enable() { enabledAfterCleanup = true; },
   },
 });
@@ -859,6 +861,15 @@ check(
   "enablement retries the cleanup and proceeds after the grant is gone",
   enabledAfterCleanup && !engine.store[RETAINED_ID].permissions.includes(PRIVATE) &&
     ![...persistedPrefs.keys()].some(key => key.endsWith(encodeURIComponent(RETAINED_ID))),
+);
+
+const cleanupPref = `astra.webext.pending-grant-cleanup.${encodeURIComponent(RETAINED_ID)}`;
+persistedPrefs.set(cleanupPref, JSON.stringify({ updateTime: 42, names: [PRIVATE] }));
+engine.store[RETAINED_ID].permissions.push(PRIVATE);
+await restartedHost.WebExtensions.setEnabled({ id: RETAINED_ID });
+check(
+  "an old cleanup record is retired without touching a replacement's new grant",
+  engine.store[RETAINED_ID].permissions.includes(PRIVATE) && !persistedPrefs.has(cleanupPref),
 );
 
 off();

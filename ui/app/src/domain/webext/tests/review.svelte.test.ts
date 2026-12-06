@@ -109,6 +109,6 @@ test("a disabled install clears its review, refreshes and warns of grants left b
   });
   await webext.confirm("review-a");
   expect(webext.review()).toBeNull();
-  expect(webext.error()).toMatch(/newly granted permissions could not be removed/);
+  expect(webext.takeDisabledInstall()).toEqual({ disabled: true, grants_may_remain: true });
   expect(native.list).toHaveBeenCalled();
 });
