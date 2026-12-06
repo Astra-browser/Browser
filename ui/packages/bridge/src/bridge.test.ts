@@ -320,6 +320,10 @@ describe("host transport", () => {
           seen.prepare = args;
           return { review_id: "r1" };
         },
+        confirmForReview: async (args: Record<string, unknown>) => {
+          seen.confirm = args;
+          return { disabled: true, grants_may_remain: true };
+        },
         retry: async (args: Record<string, unknown>) => {
           seen.retry = args;
           return null;
@@ -342,6 +346,10 @@ describe("host transport", () => {
     expect(seen.answer).toMatchObject({ astra_tab_id: "tab-2", answer: "dismiss" });
     await b.invoke("web_extension_prepare", { tabId: "tab-2" });
     expect(seen.prepare).toMatchObject({ tab_id: "tab-2" });
+    await expect(
+      b.invoke("web_extension_confirm", { id: "ext", reviewId: "r1", privateWindows: true }),
+    ).resolves.toEqual({ disabled: true, grants_may_remain: true });
+    expect(seen.confirm).toMatchObject({ id: "ext", review_id: "r1", private_windows: true });
     await b.invoke("web_extension_retry", { profileId: "p", installId: "i" });
     expect(seen.retry).toMatchObject({ profile_id: "p", install_id: "i" });
     await b.invoke("web_extension_set_pinned", { id: "ext", pinned: true });

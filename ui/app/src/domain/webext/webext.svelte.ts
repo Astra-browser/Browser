@@ -1,6 +1,7 @@
 import {
   commands,
   type WebExtensionAccessRequestView,
+  type WebExtensionConfirmOutcome,
   type WebExtensionPromptView,
   type WebExtensionReview,
   type WebExtensionStoreButtonState,
@@ -15,6 +16,7 @@ let installPrompt = $state<WebExtensionPromptView | null>(null);
 let answeringPrompt = $state(false);
 let preparing = $state(false);
 let confirming = $state(false);
+let disabledInstall = $state.raw<WebExtensionConfirmOutcome | null>(null);
 // The extension just added, until it has started.
 let settling = $state<string | null>(null);
 let failure = $state<string | null>(null);
@@ -36,6 +38,11 @@ export const isPreparing = () => preparing;
 export const isConfirming = () => confirming;
 export const isInstalling = () => preparing || confirming || settling !== null;
 export const error = () => failure;
+export function takeDisabledInstall() {
+  const outcome = disabledInstall;
+  disabledInstall = null;
+  return outcome;
+}
 export const accessRequest = () => accessQueue[0] ?? null;
 export const isAnswering = () => answering;
 export const named = (id: string) => installed.find((extension) => extension.id === id) ?? null;
@@ -203,11 +210,13 @@ export async function confirm(
       technicalData,
     );
     if (result.status === "ok") {
+      const disabled = result.data?.disabled === true;
+      if (disabled) disabledInstall = result.data;
       if (pendingReview?.review_id === current.review_id) {
         pendingReview = null;
         failure = null;
       }
-      settling = current.id;
+      settling = disabled ? null : current.id;
       await refresh();
     } else if (pendingReview?.review_id === current.review_id) {
       failure = result.error;

@@ -98,3 +98,17 @@ test("a newly prepared review clears errors from the replaced review", async () 
   expect(webext.review()?.review_id).toBe("review-b");
   expect(webext.error()).toBeNull();
 });
+
+test("a disabled install clears its review, refreshes and warns of grants left behind", async () => {
+  const webext = await import("../webext.svelte");
+  native.prepare.mockResolvedValueOnce({ status: "ok", data: review("review-a") });
+  await webext.prepare("tab");
+  native.confirm.mockResolvedValueOnce({
+    status: "ok",
+    data: { disabled: true, grants_may_remain: true },
+  });
+  await webext.confirm("review-a");
+  expect(webext.review()).toBeNull();
+  expect(webext.takeDisabledInstall()).toEqual({ disabled: true, grants_may_remain: true });
+  expect(native.list).toHaveBeenCalled();
+});

@@ -10,7 +10,10 @@ import { IS_WINDOWS } from "$shared/platform";
 import * as notices from "$session/notice.svelte";
 import * as sidebarMode from "$session/sidebar-mode.svelte";
 import { theme } from "$domain/appearance";
+import { webext } from "$domain/webext";
 import Shell from "../Shell.svelte";
+
+const nativeConfirm = vi.hoisted(() => vi.fn());
 
 vi.mock("../WorkWorkspace.svelte", async () => await import("./StageStub.svelte"));
 
@@ -21,6 +24,23 @@ vi.mock("$shared/ipc/bindings", async () => {
     tabsBootstrap: async () => {},
     sidebarSetHidden: async () => {},
     sidebarSetWidth: async () => {},
+    webExtensionPrepareFile: async () => ({
+      status: "ok",
+      data: {
+        id: "disabled@fixture.test",
+        review_id: "dropped-review",
+        name: "Fixture",
+        version: "1.0",
+        description: "",
+        icon: null,
+        warnings: [],
+        limitations: [],
+        from_file: true,
+        update: false,
+      },
+    }),
+    webExtensionConfirm: nativeConfirm,
+    webExtensionList: async () => ({ status: "ok", data: [] }),
     settingSet: async () => ({ accepted: true, operation_id: null }),
   });
 });
@@ -145,6 +165,53 @@ test("status notices are announced through a live region", async () => {
   await expect
     .poll(() => screen.container.querySelector('[role="status"]')?.textContent?.trim())
     .toBe("Link copied");
+});
+
+test("a dropped extension's disabled result is announced on an ordinary page", async () => {
+  await surface.init();
+  await tabs.init();
+  emitNativeEvent("itemsChanged", boot());
+  const screen = await render(Shell);
+  const off = await webext.listenForDrops();
+  const offPrompt = await webext.listenForPrompt();
+  try {
+    emitNativeEvent("webExtensionDropped", "/fixture.xpi");
+    await expect.poll(() => webext.review()?.review_id).toBe("dropped-review");
+    nativeConfirm.mockImplementationOnce(async () => {
+      emitNativeEvent("webExtensionPromptChanged", {
+        prompt: {
+          prompt_id: "other-prompt",
+          kind: "install",
+          name: "Other extension",
+          header: "Add other extension",
+          messages: [],
+          data_collection: null,
+          icon: null,
+          unsigned: false,
+          accept_text: "Add",
+          cancel_text: "Cancel",
+          show_private: false,
+          private_allowed: false,
+          show_technical: false,
+          technical_allowed: true,
+        },
+      });
+      expect(webext.review()).toBeNull();
+      return { status: "ok", data: { disabled: true, grants_may_remain: true } };
+    });
+    await webext.confirm("dropped-review");
+    expect(webext.review()).toBeNull();
+    expect(webext.prompt()?.prompt_id).toBe("other-prompt");
+    await expect
+      .poll(() => screen.container.querySelector('[role="status"]')?.textContent?.trim())
+      .toMatch(/Some newly granted permissions could not be removed/);
+  } finally {
+    emitNativeEvent("webExtensionPromptChanged", { prompt: null });
+    offPrompt();
+    off();
+    const active = notices.notice();
+    if (active) notices.dismiss(active.id);
+  }
 });
 
 test("reduced-motion setting is reflected on the document root", async () => {

@@ -165,7 +165,7 @@ export const COMMAND_MANIFEST: readonly CommandEntry[] = [
   { name: "web_extension_store_button", module: "WebExtensions", method: "storeButton", args: "none", state: "routed", reason: null },
   { name: "web_extension_choose_file", module: "WebExtensions", method: "chooseFile", args: "none", state: "routed", reason: null },
   { name: "web_extension_prepare_file", module: "WebExtensions", method: "prepareFile", args: "none", state: "routed", reason: null },
-  { name: "web_extension_confirm", module: "WebExtensions", method: "confirm", args: "none", state: "routed", reason: null },
+  { name: "web_extension_confirm", module: "WebExtensions", method: "confirmForReview", args: "none", state: "routed", reason: null },
   { name: "web_extension_cancel", module: "WebExtensions", method: "cancel", args: "none", state: "routed", reason: null },
   { name: "setting_get", module: "Settings", method: "get", args: "none", state: "routed", reason: null },
   { name: "setting_set", module: "Settings", method: "set", args: "none", state: "routed", reason: null },
