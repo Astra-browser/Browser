@@ -879,7 +879,6 @@ check(
 );
 engine.refuseWrite = null;
 const appliedSpace = await SpaceExtensions.apply({ space_id: "space-1" });
-__resetSpaceExtensionsForTests();
 check(
   "space enablement retries the cleanup and proceeds after the grant is gone",
   appliedSpace.changed === 1 && enabledAfterCleanup && !engine.store[RETAINED_ID].permissions.includes(PRIVATE) &&
@@ -894,6 +893,72 @@ check(
   "an old cleanup record is retired without touching a replacement's new grant",
   engine.store[RETAINED_ID].permissions.includes(PRIVATE) && !persistedPrefs.has(cleanupPref),
 );
+
+const switchId = "space-switch-fixture@astra.test";
+let disabledDuringSwitch = 0;
+const switchAddon = {
+  id: switchId,
+  type: "extension",
+  userDisabled: false,
+  async enable() { this.userDisabled = false; },
+  async disable() {
+    disabledDuringSwitch += 1;
+    this.userDisabled = true;
+  },
+};
+engine.installs.push({ id: switchId, addon: switchAddon, installed: true });
+async function holdInstall() {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  engine.fileInstalls.push({
+    addon: { id: switchId, name: "Space fixture" },
+    async install() {
+      started.resolve();
+      await release.promise;
+    },
+  });
+  const review = await WebExtensions.prepareFile({ path: "/tmp/space-fixture.xpi" });
+  const pending = WebExtensions.confirm({ review_id: review.review_id });
+  await started.promise;
+  return async () => {
+    release.resolve();
+    await pending;
+  };
+}
+const waitTurn = () => new Promise(resolve => setImmediate(resolve));
+persistedPrefs.set(ASSIGN_PREF, JSON.stringify({ "space-1": [RETAINED_ID] }));
+const releaseFirst = await holdInstall();
+const excluded = SpaceExtensions.apply({ space_id: "space-1" });
+await waitTurn();
+check("space deactivation waits for the same extension confirmation",
+  disabledDuringSwitch === 0,
+);
+await releaseFirst();
+const settledExclude = await excluded;
+check("the destination disables an excluded extension once confirmation finishes",
+  settledExclude.applied === true && switchAddon.userDisabled === true && disabledDuringSwitch === 1,
+);
+
+const { Tabs, __spacesState } = await import("../../overlay/astra/host/Tabs.sys.mjs");
+await Tabs.createSpace({ name: "Current destination", activate: false });
+const includedSpace = __spacesState().spaces.at(-1).id;
+persistedPrefs.set(ASSIGN_PREF, JSON.stringify({
+  "space-1": [RETAINED_ID],
+  [includedSpace]: [RETAINED_ID, switchId],
+}));
+switchAddon.userDisabled = false;
+const releaseSecond = await holdInstall();
+const earlier = SpaceExtensions.apply({ space_id: "space-1" });
+await waitTurn();
+const latest = SpaceExtensions.apply({ space_id: includedSpace });
+await waitTurn();
+await releaseSecond();
+const [oldResult, newResult] = await Promise.all([earlier, latest]);
+check("a newer space supersedes the waiting deactivation",
+  oldResult.error?.code === "superseded" && newResult.applied === true &&
+    switchAddon.userDisabled === false && disabledDuringSwitch === 1,
+);
+__resetSpaceExtensionsForTests();
 
 off();
 console.log(

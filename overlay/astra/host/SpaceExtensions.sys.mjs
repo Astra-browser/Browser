@@ -33,6 +33,7 @@ export const BASELINE_PREF = "astra.extensions.user-disabled.v1";
 export const MAX_ASSIGNED = 500;
 
 let _listener = null;
+let _application = 0;
 
 function services() {
   try {
@@ -170,17 +171,24 @@ function initialSet(addons) {
   return addons.filter((addon) => addon.userDisabled !== true && addon.isActive === true).map((addon) => addon.id);
 }
 
+function spaceWantsAddon(space, id) {
+  return readAssignments()[space]?.includes(id) === true && !baselineDisabled().has(id);
+}
+
 async function applySpace(spaceId, { force = false, window_id = "" } = {}) {
   if (privateWindow(window_id)) return { applied: false, reason: "private_context" };
   if (perSpaceEnabled() === false) return { applied: false, reason: "disabled" };
   const space = ownedSpace(spaceId);
   if (!space) return { applied: false, reason: "space_not_owned" };
+  const generation = ++_application;
+  const isCurrent = () => generation === _application && perSpaceEnabled() && ownedSpace(space) !== null;
   const manager = await addonManager();
   if (!manager) return { applied: false, reason: "unavailable" };
   const assignments = readAssignments();
   let assigned = assignments[space];
   if (!Array.isArray(assigned)) {
     const all = await allExtensions(manager);
+    if (!isCurrent()) return { applied: false, reason: "superseded" };
     // Capture any add-on the person disabled before this space existed; a
     // space never overrides that explicit choice.
     rememberBaseline(all.filter((addon) => addon.userDisabled === true).map((addon) => addon.id));
@@ -188,24 +196,20 @@ async function applySpace(spaceId, { force = false, window_id = "" } = {}) {
     assignments[space] = assigned;
     writeAssignments(assignments);
   }
-  const wanted = new Set(assigned);
-  const baseline = baselineDisabled();
   const all = await allExtensions(manager);
-  let changed = 0;
-  for (const addon of all) {
-    const enable = wanted.has(addon.id) && !baseline.has(addon.id);
-    const currently = addon.userDisabled !== true;
-    if (enable === currently) continue;
+  if (!isCurrent()) return { applied: false, reason: "superseded" };
+  const results = await Promise.all(all.map(async ({ id }) => {
     try {
-      await setAddonEnabled(addon.id, enable);
-      changed += 1;
+      return await setAddonEnabled(id, false, {
+        spaceIntent: () => isCurrent() ? spaceWantsAddon(space, id) : null,
+      });
     } catch {
-      // An add-on that refuses a state change keeps its current state; the
-      // list reports the truth on the next read.
+      return false;
     }
-  }
+  }));
   void force;
-  return { applied: true, space, changed };
+  if (!isCurrent()) return { applied: false, reason: "superseded" };
+  return { applied: true, space, changed: results.filter(Boolean).length };
 }
 
 function listenToSpaces() {
@@ -291,7 +295,12 @@ export const SpaceExtensions = {
     }
     if (space === __activeSpaceId()) {
       try {
-        await setAddonEnabled(id, enabled === true);
+        const generation = _application;
+        await setAddonEnabled(id, enabled === true, {
+          spaceIntent: () => generation === _application && space === __activeSpaceId()
+            ? spaceWantsAddon(space, id)
+            : null,
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : "the engine refused the state change";
         return err(request_id, "apply_failed", message);
@@ -338,4 +347,5 @@ listenToSpaces();
 export function __resetSpaceExtensionsForTests() {
   _listener?.();
   _listener = null;
+  _application += 1;
 }

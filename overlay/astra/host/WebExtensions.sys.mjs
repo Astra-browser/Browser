@@ -21,7 +21,17 @@ import {
 } from "./ChromeExtensions.sys.mjs";
 
 const REVIEWS = new Map();
-const INSTALLING = new Set();
+const INSTALLING = new Map();
+
+function beginAddonOperation(key) {
+  const { promise, resolve } = Promise.withResolvers();
+  INSTALLING.set(key, promise);
+  return () => {
+    INSTALLING.delete(key);
+    resolve();
+  };
+}
+
 const VOLATILE_CLEANUP = new Map();
 const OPTIONAL_GRANTS = [
   { key: "permissions", name: "internal:privateBrowsingAllowed", before: false },
@@ -475,7 +485,7 @@ async function prepareNativeReview(install, fromFile) {
     }
     throw fail("another install for this extension is in progress");
   }
-  INSTALLING.add(lock);
+  const finish = beginAddonOperation(lock);
   try {
     if (!(await clearDisabledGrants(review.id))) {
       throw fail("the previous install's new permissions could not be removed");
@@ -491,7 +501,7 @@ async function prepareNativeReview(install, fromFile) {
     }
     throw error;
   } finally {
-    INSTALLING.delete(lock);
+    finish();
   }
 }
 
@@ -805,27 +815,36 @@ async function findAddon(id) {
   }
 }
 
-export async function setAddonEnabled(id, enabled, { persist = false } = {}) {
+export async function setAddonEnabled(id, enabled, { persist = false, spaceIntent } = {}) {
   const lock = `addon:${id}`;
-  if (INSTALLING.has(lock)) throw fail("another install for this extension is in progress");
-  INSTALLING.add(lock);
+  while (INSTALLING.has(lock)) {
+    if (!spaceIntent) throw fail("another install for this extension is in progress");
+    if (spaceIntent() === null) return false;
+    await INSTALLING.get(lock);
+  }
+  const finish = beginAddonOperation(lock);
   try {
     const addon = await findAddon(id);
     if (!addon) throw fail("no such extension");
-    if (enabled === true && !(await clearDisabledGrants(id))) {
+    const desired = spaceIntent ? spaceIntent() : enabled;
+    if (desired === null || (spaceIntent && desired === (addon.userDisabled !== true))) {
+      return false;
+    }
+    if (desired === true && !(await clearDisabledGrants(id))) {
       throw fail("the extension stays disabled because new permissions could not be removed");
     }
+    if (spaceIntent && spaceIntent() !== desired) return false;
     try {
-      if (enabled === true) await addon.enable();
+      if (desired === true) await addon.enable();
       else await addon.disable();
-      if (persist) await ChromeExtensions.setEnabled({ id, enabled }).catch(() => {});
+      if (persist) await ChromeExtensions.setEnabled({ id, enabled: desired }).catch(() => {});
       scheduleActions();
-      return null;
+      return true;
     } catch {
       throw fail("the engine refused the change");
     }
   } finally {
-    INSTALLING.delete(lock);
+    finish();
   }
 }
 
@@ -1000,7 +1019,8 @@ export const WebExtensions = {
   },
 
   async setEnabled({ id = "", enabled = true } = {}) {
-    return setAddonEnabled(id, enabled, { persist: true });
+    await setAddonEnabled(id, enabled, { persist: true });
+    return null;
   },
 
   async uninstall({ id = "" } = {}) {
@@ -1091,7 +1111,7 @@ export const WebExtensions = {
     if (INSTALLING.has(installKey)) {
       throw fail("another install for this extension is in progress");
     }
-    INSTALLING.add(installKey);
+    const finish = beginAddonOperation(installKey);
     const written = [];
     try {
       if (!(await clearDisabledGrants(extensionId))) {
@@ -1129,7 +1149,7 @@ export const WebExtensions = {
       scheduleActions();
       return null;
     } finally {
-      INSTALLING.delete(installKey);
+      finish();
     }
   },
 
