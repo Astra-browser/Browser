@@ -252,6 +252,15 @@ const PAGE_TEXT_LIMIT = 512 * 1024;
 /** A fallback icon read must finish within this deadline. */
 const PAGE_FETCH_DEADLINE_MS = 10_000;
 
+/** No cookie, certificate or referrer: the icon is not the visitor (D-86). */
+function anonymousRequest(signal) {
+  return {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    signal,
+  };
+}
+
 /**
  * Consume at most `limit` decoded bytes from a response body, then cancel it.
  * A compressed response can decode to many times its wire size, so the budget
@@ -413,10 +422,7 @@ async function fetchIconSource(doc, pageUrl) {
       return SOURCE_CLOSED;
     }
     try {
-      const response = await win.fetch(src, {
-        credentials: "include",
-        signal: controller?.signal,
-      });
+      const response = await win.fetch(src, anonymousRequest(controller?.signal));
       if (!response.ok) {
         return null;
       }
@@ -445,10 +451,7 @@ async function fetchIconSource(doc, pageUrl) {
     if (tabGone()) {
       return SOURCE_CLOSED;
     }
-    const response = await win.fetch(pageUrl, {
-      credentials: "include",
-      signal: controller?.signal,
-    });
+    const response = await win.fetch(pageUrl, anonymousRequest(controller?.signal));
     if (!response.ok) {
       return null;
     }
