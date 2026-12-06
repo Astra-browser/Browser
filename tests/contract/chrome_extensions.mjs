@@ -375,6 +375,7 @@ for (const unsafeId of ["..", "../..", "a/b", "a\\b", "", "\u0000", "victim@chro
 // The sink itself: drive confirm with a forged version and watch every path
 // IOUtils is asked to delete recursively.
 const removeCalls = [];
+const movedTo = [];
 const packagesDeletes = () =>
   removeCalls.filter((call) => call.target.startsWith(`${PACKAGES}/`));
 globalThis.Cc = {};
@@ -385,7 +386,9 @@ globalThis.IOUtils = {
   },
   async writeJSON() {},
   async makeDirectory() {},
-  async move() {},
+  async move(_source, target) {
+    movedTo.push(target);
+  },
   async getChildren() {
     return [];
   },
@@ -462,15 +465,17 @@ const safeError = await confirmForged("1.0", SAFE_ID);
 check("a safe version reaches the install boundary", String(safeError?.code) === "unavailable", safeError);
 check(
   "the safe install deletes only its own package directory",
-  packagesDeletes().length > 0 &&
-    packagesDeletes().every((call) => call.recursive && call.target === `${PACKAGES}/${SAFE_ID}/1.0`),
+  movedTo.length === 1 &&
+    movedTo[0].startsWith(`${PACKAGES}/${SAFE_ID}/install-`) &&
+    packagesDeletes().length === 1 &&
+    packagesDeletes().every((call) => call.recursive && call.target === movedTo[0]),
   removeCalls,
 );
 check(
   "no recursive delete leaves the package store or the staging area",
   removeCalls.every(
     (call) =>
-      call.target === `${PACKAGES}/${SAFE_ID}/1.0` || call.target.startsWith(STAGING_ROOT),
+      call.target === movedTo[0] || call.target.startsWith(STAGING_ROOT),
   ),
   removeCalls,
 );
@@ -483,6 +488,7 @@ check(
 const F026_ID = "f026@chrome.astra";
 const F026_PACKAGE = "a".repeat(64);
 const F026_REPLACEMENT = "b".repeat(64);
+let placedDigest;
 const f026Report = {
   ...reviewed,
   identity: { install_id: F026_ID, chrome_id: null, kind: "chrome_key" },
@@ -505,7 +511,9 @@ globalThis.IOUtils = {
   },
   async writeJSON() {},
   async makeDirectory() {},
-  async move() {},
+  async move(_source, target) {
+    digestByPath.set(`${target}/package.xpi`, placedDigest);
+  },
   async getChildren() {
     return [];
   },
@@ -514,6 +522,7 @@ globalThis.IOUtils = {
   },
   async remove(target, options) {
     removedPaths.push({ target: String(target), recursive: options?.recursive === true });
+    digestByPath.delete(`${target}/package.xpi`);
   },
   async computeHexDigest(target) {
     const digest = digestByPath.get(String(target));
@@ -565,11 +574,9 @@ globalThis.ChromeUtils = {
 };
 async function confirmArtifact({ stagedDigest, fileDigest, finalDigest = fileDigest }) {
   const staging = `${STAGING_ROOT}/chrome-review-f026`;
-  const installedPath = `${PACKAGES}/${F026_ID}/1.0/package.xpi`;
   confirmPayloads.length = 0;
-  digestByPath.clear();
   digestByPath.set(`${staging}/package.xpi`, fileDigest);
-  digestByPath.set(installedPath, finalDigest);
+  placedDigest = finalDigest;
   mod.__setCoreCallForTests((name, payload) => {
     if (name === "extensions.inspect") return { report: f026Report };
     if (name === "extensions.stage") {
@@ -683,13 +690,13 @@ check(
 );
 
 // A file that changes between the pre-move check and the path AddonManager
-// reads is refused too. The stored copy is already replaced by then, so this
-// row only pins that the replacement never reaches the engine.
+// reads is refused too, while the previous package remains restorable.
 artifactInstalls.length = 0;
 uninstalls.length = 0;
 addonPresent = true;
 recordsDoc = storedRecords();
 mod.__resetChromeExtensionsForTests();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
 const movedThenChanged = await confirmArtifact({
   stagedDigest: F026_PACKAGE,
   fileDigest: F026_PACKAGE,
@@ -701,6 +708,12 @@ check(
   movedThenChanged.error,
 );
 check("a changed-after-move artifact never reaches AddonManager", artifactInstalls.length === 0, artifactInstalls);
+check(
+  "a refused replacement preserves the previous package and restore record",
+  digestByPath.get(storedRecord.xpi_path) === F026_PACKAGE &&
+    recordsDoc.records[F026_ID].xpi_path === storedRecord.xpi_path && uninstalls.length === 0,
+  recordsDoc,
+);
 
 // Positive control for the row above: the same scenario with the artifact the
 // review approved does remove the previous copy, so `uninstalls` is measuring.

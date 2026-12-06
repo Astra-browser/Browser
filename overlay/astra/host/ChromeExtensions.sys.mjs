@@ -50,6 +50,7 @@ const CHROME_ID = /^[a-p]{32}$/u;
 const REVIEW_TTL_MS = 10 * 60 * 1000;
 
 const REVIEWS = new Map();
+const INSTALLING = new Set();
 let _nextReview = 0;
 let _restorePromise = null;
 let _recordsCache = null;
@@ -651,30 +652,25 @@ async function installStaged(staged, report) {
 }
 
 async function moveStaged(staged, installId, version) {
-  // Validate before the recursive delete below: a version or identity that is
-  // not one name would make `packages/<id>/<version>` escape the store.
   const identityRoot = packageIdentityDirectory(packagesRoot(), installId);
   if (identityRoot === null) {
     throw fail("invalid_identity", "the package identity is not a safe directory name, so Astra refused it");
   }
-  const destination = packageStoreDirectory(packagesRoot(), installId, version);
-  if (destination === null) {
+  if (packageStoreDirectory(packagesRoot(), installId, version) === null) {
     throw fail("invalid_version", "the package version is not a safe directory name, so Astra refused it");
   }
   const ioUtils = io();
-  if (!ioUtils) return { work_dir: staged.work_dir, xpi_path: staged.xpi_path };
+  if (!ioUtils) throw fail("unavailable", "the package store is unavailable");
+  const destination = `${identityRoot}/install-${crypto.randomUUID()}`;
   try {
-    await ioUtils.remove(destination, { recursive: true, ignoreAbsent: true });
     await ioUtils.makeDirectory(identityRoot, {
       createAncestors: true,
       ignoreExisting: true,
     });
-    await ioUtils.move(staged.work_dir, destination);
+    await ioUtils.move(staged.work_dir, destination, { noOverwrite: true });
     return { work_dir: destination, xpi_path: `${destination}/package.xpi` };
   } catch {
-    // A temporary add-on keeps reading its source path, so a failed move
-    // must not be hidden: keep the staging path (the record still works).
-    return { work_dir: staged.work_dir, xpi_path: staged.xpi_path };
+    throw fail("stage_failed", "the reviewed package could not be placed in the package store");
   }
 }
 
@@ -805,82 +801,78 @@ export const ChromeExtensions = {
       );
     }
 
-    // Verify before the package store is touched: a refusal must not cost the
-    // installed copy its stored package, which sits at the destination
-    // `moveStaged` would clear.
-    try {
-      await verifyArtifact(staged);
-    } catch (error) {
-      await discardStaging(destination);
-      throw error;
+    const installId = report.identity.install_id;
+    if (INSTALLING.has(installId)) {
+      await refuseReview("install_busy", "another install for this extension is in progress", destination);
     }
-
-    // Move the staged package into its stable home *before* installing: a
-    // temporary add-on keeps reading the XPI it was installed from, so moving
-    // it afterwards makes its background and content scripts unloadable.
-    let placed;
+    INSTALLING.add(installId);
     try {
-      placed = await moveStaged(staged, report.identity.install_id, report.manifest.version);
-    } catch (error) {
-      await discardStaging(destination);
-      throw error;
-    }
-    staged.work_dir = placed.work_dir;
-    staged.xpi_path = placed.xpi_path;
+      let placed;
+      try {
+        await verifyArtifact(staged);
+        placed = await moveStaged(staged, report.identity.install_id, report.manifest.version);
+      } catch (error) {
+        await discardStaging(destination);
+        throw error;
+      }
+      staged.work_dir = placed.work_dir;
+      staged.xpi_path = placed.xpi_path;
 
-    let installed = null;
-    try {
-      installed = await installStaged(staged, report);
-    } catch (error) {
-      await discardStaging(destination, placed.work_dir);
-      throw error;
-    }
+      let installed;
+      try {
+        installed = await installStaged(staged, report);
+      } catch (error) {
+        await discardStaging(destination, placed.work_dir);
+        throw error;
+      }
 
-    const record = {
-      install_id: report.identity.install_id,
-      chrome_id: report.identity.chrome_id ?? null,
-      name: report.manifest.name,
-      version: report.manifest.version,
-      source: report.source,
-      signature: signatureKind(report.signature),
-      verdict: report.compatibility.verdict,
-      security_level: report.security.level,
-      package_sha256: report.package_sha256,
-      xpi_sha256: staged.xpi_sha256,
-      xpi_path: staged.xpi_path,
-      work_dir: staged.work_dir,
-      persistence: installed.persistence,
-      enabled: true,
-      store_url: entry.storeUrl,
-      installed_at: new Date().toISOString(),
-    };
-    record.work_dir = placed.work_dir;
-    record.xpi_path = placed.xpi_path;
-    // Only the current version is kept; older package directories would
-    // accumulate on every update.
-    try {
-      const ioUtils = io();
-      const base = packageIdentityDirectory(packagesRoot(), record.install_id);
-      if (ioUtils && base !== null) {
-        const children = await ioUtils.getChildren(base);
-        const current = placed.work_dir.split("/").pop();
-        for (const child of children) {
-          if (child.split("/").pop() !== current) {
-            await ioUtils.remove(child, { recursive: true, ignoreAbsent: true });
+      const record = {
+        install_id: report.identity.install_id,
+        chrome_id: report.identity.chrome_id ?? null,
+        name: report.manifest.name,
+        version: report.manifest.version,
+        source: report.source,
+        signature: signatureKind(report.signature),
+        verdict: report.compatibility.verdict,
+        security_level: report.security.level,
+        package_sha256: report.package_sha256,
+        xpi_sha256: staged.xpi_sha256,
+        xpi_path: staged.xpi_path,
+        work_dir: staged.work_dir,
+        persistence: installed.persistence,
+        enabled: true,
+        store_url: entry.storeUrl,
+        installed_at: new Date().toISOString(),
+      };
+      try {
+        await putRecord(record);
+      } catch (error) {
+        // The extension is installed. Report the record failure instead of
+        // pretending the install is durable across restart.
+        throw fail("record_failed", `the extension installed but its restore record could not be written: ${String(error?.message ?? error)}`);
+      }
+
+      // A durable record now points to the new package. The previous package
+      // could still be needed until that record has been written.
+      try {
+        const ioUtils = io();
+        const base = packageIdentityDirectory(packagesRoot(), record.install_id);
+        if (ioUtils && base !== null) {
+          const children = await ioUtils.getChildren(base);
+          const current = placed.work_dir.split("/").pop();
+          for (const child of children) {
+            if (child.replaceAll("\\", "/").split("/").pop() !== current) {
+              await ioUtils.remove(child, { recursive: true, ignoreAbsent: true });
+            }
           }
         }
+      } catch {
+        // Pruning is housekeeping; the install and record are already valid.
       }
-    } catch {
-      // Pruning is housekeeping; the install and record are already valid.
+      return installed.persistence;
+    } finally {
+      INSTALLING.delete(installId);
     }
-    try {
-      await putRecord(record);
-    } catch (error) {
-      // The extension is installed. Report the record failure instead of
-      // pretending the install is durable across restart.
-      throw fail("record_failed", `the extension installed but its restore record could not be written: ${String(error?.message ?? error)}`);
-    }
-    return installed.persistence;
   },
 
   /** Restore session-installed packages after a browser restart. */
