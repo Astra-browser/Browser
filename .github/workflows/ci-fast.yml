@@ -13,6 +13,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/state-check.py
+  no-any:
+    # ADR-0001: `any`, `@ts-ignore` and `as unknown as` fail the build. The
+    # scan is textual, so it needs no install or engine build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node tools/no-any.mjs
   setup-dry-run:
     # The public install path stays one command. A dry run checks the script's
     # plan, options and platform bridge without installing or building.
@@ -62,3 +72,21 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tools/contract-runner/run.py --fixture-only
       - run: python3 tests/contract/p1t11-contract.py --fixture-only
+  forge-unit:
+    # astra-forge's own unit tests. The crate has no dependencies, so this
+    # runs in seconds and needs no engine build. It pins build-integrity
+    # invariants that must fail the build, including F-023: an archive is
+    # extracted only after its configured detached signature verifies.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --manifest-path forge/astra-forge/Cargo.toml
+  passkeys-unit:
+    # D-84 (F-039): the vault crate is a path dependency of gkrust, and its
+    # suite needs no engine build. A copied profile must stay locked, no
+    # system-unlock secret may be written, and a legacy device wrapper must be
+    # stripped on read; a regression fails here rather than in review.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --manifest-path passkeys/engine/Cargo.toml

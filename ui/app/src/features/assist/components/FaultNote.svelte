@@ -8,7 +8,8 @@
   import "$shared/ui/Shine/shine.css";
   import "./assist.css";
 
-  let { fault, onretry }: { fault: PageAssistFaultV1; onretry?: () => void } = $props();
+  let { fault, onretry }: { fault: PageAssistFaultV1; onretry?: (() => void) | undefined } =
+    $props();
 
   const view = $derived(faultView(fault));
   let left = $state(0);

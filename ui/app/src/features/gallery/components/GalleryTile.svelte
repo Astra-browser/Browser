@@ -11,7 +11,7 @@
     want,
   }: {
     item: GalleryItem;
-    src?: string;
+    src?: string | undefined;
     failed?: boolean;
     onopen: (event: MouseEvent) => void;
     want: (item: GalleryItem) => void;

@@ -103,6 +103,32 @@ for t in "${CONTRACTS[@]}"; do
   fi
 done
 
+echo "== forge unit tests"
+if command -v cargo >/dev/null 2>&1; then
+  if cargo test --manifest-path forge/astra-forge/Cargo.toml >"$OUT/forge-unit.log" 2>&1; then
+    echo "PASS forge-unit"
+  else
+    echo "FAIL forge-unit (see $OUT/forge-unit.log)"
+    fail=1
+  fi
+else
+  echo "SKIP forge-unit (cargo not installed)"
+  skip=$((skip+1))
+fi
+
+echo "== passkeys vault unit tests"
+if command -v cargo >/dev/null 2>&1; then
+  if cargo test --manifest-path passkeys/engine/Cargo.toml >"$OUT/passkeys-unit.log" 2>&1; then
+    echo "PASS passkeys-unit"
+  else
+    echo "FAIL passkeys-unit (see $OUT/passkeys-unit.log)"
+    fail=1
+  fi
+else
+  echo "SKIP passkeys-unit (cargo not installed)"
+  skip=$((skip+1))
+fi
+
 echo "== UI checks"
 if command -v bun >/dev/null 2>&1; then
   (cd ui && bun run --filter @astra/frame check) || fail=1
@@ -142,6 +168,7 @@ else
     "sessionstore:tools/perf/stress/sessionstore_probe.py"
     "containers_space:tools/perf/stress/containers_space_probe.py"
     "containers_private:tools/perf/stress/containers_private_move_probe.py"
+    "f028_cold_delete:tools/perf/stress/f028_cold_delete_probe.py"
     "native_nav:tools/perf/stress/native_nav_probe.py"
     "native_windows:tools/perf/stress/native_windows_probe.py"
     "permissions_store:tools/perf/stress/permissions_store_probe.py"

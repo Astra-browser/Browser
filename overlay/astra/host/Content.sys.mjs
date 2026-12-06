@@ -40,9 +40,9 @@ import { Media } from "./Media.sys.mjs";
 import { chooseMedia } from "./MediaSelection.sys.mjs";
 import { Blocker } from "./Blocker.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
-import { __flushSpaceHistory, noteTabVisit } from "./SpaceHistory.sys.mjs";
+import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
-import { releaseSpaceContext, userContextForSpace } from "./Containers.sys.mjs";
+import { userContextForSpace } from "./Containers.sys.mjs";
 import {
   ContentHide,
   createBlockerCosmeticProvider,
@@ -297,6 +297,7 @@ export function makeProgressListener({
   tabIdOf,
   commit = __commitExternal,
   setTitle,
+  onTitle,
   onErrorPage,
   onCommit,
   onStop,
@@ -342,6 +343,7 @@ export function makeProgressListener({
         // into a localized product.
         if (typeof titleBlocked === "function" && titleBlocked(id)) return;
         resolveTitle(id, title);
+        if (typeof onTitle === "function") onTitle(id, title);
       } catch {
         // Ignore listener failures, as above.
       }
@@ -1444,6 +1446,7 @@ export const Content = {
           }
         } else if (typeof title === "string" && title !== "") {
           void Tabs.setTitle({ astra_tab_id: id, title });
+          noteTabTitle(id, title);
         }
       }
       // Sound and mute are native tab attributes; they are the fallback when
@@ -1573,7 +1576,13 @@ export const Content = {
         return result;
       },
       onCommit: (id, url) => {
+        // The native location commit is the single place a visit is recorded:
+        // a model `nav.committed` only starts the load this listener commits,
+        // so noting there too would book one navigation twice.
         if (!isPrivateWindow(win)) noteTabVisit(id, url);
+      },
+      onTitle: (id, title) => {
+        noteTabTitle(id, title);
       },
       onStop: (id, browser) => {
         // A load can stop without a commit (a bfcache traversal, a cancelled
@@ -1777,10 +1786,6 @@ export const Content = {
         }
         return;
       }
-      if (event.type === "space.deleted" && event.data?.space) {
-        releaseSpaceContext(event.data.space);
-        return;
-      }
       if (event.type === "tab.space-changed" && id) {
         const old = tabOf.get(id);
         let url = __tabsState().tabs.get(id)?.url || "about:blank";
@@ -1878,7 +1883,6 @@ export const Content = {
         pending.delete(id);
         loadIn(id, event.data.url, true);
         refreshIcon(id);
-        if (!isPrivateWindow(win)) noteTabVisit(id, event.data.url);
         return;
       }
       if (event.type === "nav.hard-reload" && id) {

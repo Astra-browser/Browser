@@ -21,6 +21,45 @@ import {
 } from "./ChromeExtensions.sys.mjs";
 
 const REVIEWS = new Map();
+const INSTALLING = new Map();
+
+function beginAddonOperation(key, kind = "install") {
+  const { promise, resolve } = Promise.withResolvers();
+  const operation = { kind, promise, resolve };
+  INSTALLING.set(key, operation);
+  return () => {
+    const current = INSTALLING.get(key) === operation;
+    if (current) INSTALLING.delete(key);
+    resolve();
+    if (current) operation.retrySpace?.();
+  };
+}
+
+function busyAddonMessage(key) {
+  return INSTALLING.get(key)?.kind === "activation"
+    ? "this extension is changing its enabled state"
+    : "another install for this extension is in progress";
+}
+
+async function waitForAddonOperation(operation, deadline) {
+  let timer;
+  try {
+    await Promise.race([
+      operation.promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(fail("the extension is busy; retry applying the space")), Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const VOLATILE_CLEANUP = new Map();
+const OPTIONAL_GRANTS = [
+  { key: "permissions", name: "internal:privateBrowsingAllowed", before: false },
+  { key: "data_collection", name: "technicalAndInteraction", before: false },
+];
 let _nextReview = 0;
 // The person's pinned toolbar actions. A pref, not a file: it is a view
 // preference, not extension state.
@@ -59,14 +98,20 @@ function savePinnedIds(ids) {
 
 const PROMPTS = new Map();
 let _nextPrompt = 0;
-let _activePrompt = null;
-let _autoAnswer = null;
 
 const ACTION_WINDOWS = new Set();
 let _actionRevision = 0;
 let _actionPublish = Promise.resolve();
 let _actionTimer = null;
 let _actionsOff = null;
+
+function currentPrompt() {
+  return Array.from(PROMPTS.values()).at(-1)?.prompt ?? null;
+}
+
+function publishPrompt() {
+  emit("web-extension-prompt-changed", { prompt: currentPrompt() });
+}
 
 function promptStub(promptId) {
   return {
@@ -76,17 +121,17 @@ function promptStub(promptId) {
       const entry = PROMPTS.get(promptId);
       if (!entry) return;
       PROMPTS.delete(promptId);
-      if (_activePrompt?.prompt_id === promptId) _activePrompt = null;
       try {
         entry.secondaryActions?.[0]?.callback?.();
       } catch {
         // The engine promise is already gone.
       }
-      emit("web-extension-prompt-changed", { prompt: null });
+      publishPrompt();
     },
   };
 }
 
+/** Set the two optional install choices on the engine's live prompt object. */
 function applyInstallChoices(
   custom,
   { privateWindows = false, technicalData = true } = {},
@@ -107,21 +152,141 @@ function applyInstallChoices(
   }
 }
 
+/**
+ * The review sheet's optional install choices, written to the add-on's
+ * permission store before the install runs. The engine reads that store when it
+ * loads the add-on's manifest, and it raises no prompt for a package Astra
+ * reviewed, so this is both the seam and the only moment the choices can take
+ * effect in this session. Each write records the state it replaced, so a failed
+ * install can put the store back instead of inverting the request.
+ */
+async function writeReviewChoices(
+  id,
+  review,
+  { privateWindows, technicalData },
+  written,
+) {
+  if (id === "" || !review) return;
+  const showPrivate = review.show_private === true;
+  const showTechnical = review.show_technical === true;
+  if (!showPrivate && !showTechnical) return;
+  const permissions = ChromeUtils.importESModule(
+    "resource://gre/modules/ExtensionPermissions.sys.mjs",
+  ).ExtensionPermissions;
+  const wanted = [];
+  if (showPrivate) {
+    wanted.push([
+      "permissions",
+      "internal:privateBrowsingAllowed",
+      privateWindows === true,
+    ]);
+  }
+  if (showTechnical) {
+    wanted.push([
+      "data_collection",
+      "technicalAndInteraction",
+      technicalData !== false,
+    ]);
+  }
+  for (const [key, name, grant] of wanted) {
+    const current = await permissions.get(id);
+    const before = Array.isArray(current?.[key]) && current[key].includes(name);
+    if (before === grant) continue;
+    const delta = { permissions: [], origins: [], data_collection: [] };
+    delta[key] = [name];
+    written.push({ key, name, before });
+    if (grant) await permissions.add(id, delta);
+    else await permissions.remove(id, delta);
+  }
+}
+
+/** Put back exactly the state each write replaced, never the request inverted. */
+async function undoReviewChoices(id, written) {
+  if (id === "" || written.length === 0) return true;
+  let permissions = null;
+  try {
+    permissions = ChromeUtils.importESModule(
+      "resource://gre/modules/ExtensionPermissions.sys.mjs",
+    ).ExtensionPermissions;
+  } catch {
+    return false;
+  }
+  let restored = true;
+  for (const { key, name, before } of written) {
+    const delta = { permissions: [], origins: [], data_collection: [] };
+    delta[key] = [name];
+    try {
+      if (before) await permissions.add(id, delta);
+      else await permissions.remove(id, delta);
+    } catch {
+      restored = false;
+    }
+  }
+  return restored;
+}
+
+function pendingGrantCleanupPref(id) {
+  return `astra.webext.pending-grant-cleanup.${encodeURIComponent(id)}`;
+}
+
+function retireGrantCleanup(id) {
+  Services.prefs.clearUserPref(pendingGrantCleanupPref(id));
+  VOLATILE_CLEANUP.delete(id);
+}
+
+async function clearDisabledGrants(id, grants = [], installedAddon = null) {
+  if (!id) return true;
+  const pref = pendingGrantCleanupPref(id);
+  if (grants.length > 0) {
+    const record = {
+      updateTime: installedAddon?.updateDate?.getTime() ?? null,
+      names: grants.map(({ name }) => name),
+    };
+    VOLATILE_CLEANUP.set(id, record);
+    try {
+      Services.prefs.setStringPref(pref, JSON.stringify(record));
+    } catch {
+      // The current session can still keep enablement blocked.
+    }
+  }
+  let pending;
+  try {
+    pending = VOLATILE_CLEANUP.get(id) ?? JSON.parse(Services.prefs.getStringPref(pref, "null"));
+  } catch {
+    throw fail("the pending extension permission cleanup could not be read");
+  }
+  if (pending === null) return true;
+  if (!Array.isArray(pending.names) ||
+      pending.names.some(name => !OPTIONAL_GRANTS.some(grant => grant.name === name))) {
+    throw fail("the pending extension permission cleanup could not be read");
+  }
+  const manager = await addonManager();
+  if (!manager) return false;
+  const addon = installedAddon ?? await manager.getAddonByID(id);
+  if (!addon) {
+    retireGrantCleanup(id);
+    return true;
+  }
+  if (!installedAddon) {
+    const updateTime = addon.updateDate?.getTime();
+    if (!Number.isFinite(updateTime) || !Number.isFinite(pending.updateTime)) return false;
+    if (updateTime !== pending.updateTime) {
+      retireGrantCleanup(id);
+      return true;
+    }
+  }
+  const restored = await undoReviewChoices(
+    id,
+    OPTIONAL_GRANTS.filter(({ name }) => pending.names.includes(name)),
+  );
+  if (restored) retireGrantCleanup(id);
+  return restored;
+}
+
 function permissionPrompt(win, { mainAction, secondaryActions, options }) {
   const custom = options?.customElementOptions ?? {};
   const strings = custom.strings ?? {};
   const name = String(options?.name ?? strings.addonName ?? "");
-  const choice = _autoAnswer;
-  if (choice !== null && (choice.name === "" || choice.name === name)) {
-    _autoAnswer = null;
-    applyInstallChoices(custom, choice);
-    try {
-      mainAction?.callback?.();
-    } catch {
-      // The install was cancelled by the engine.
-    }
-    return promptStub("auto");
-  }
 
   const promptId = `ext-prompt-${++_nextPrompt}`;
   const prompt = {
@@ -157,8 +322,7 @@ function permissionPrompt(win, { mainAction, secondaryActions, options }) {
     custom,
     prompt,
   });
-  _activePrompt = prompt;
-  emit("web-extension-prompt-changed", { prompt });
+  publishPrompt();
   return promptStub(promptId);
 }
 
@@ -193,8 +357,7 @@ function installConfirmationPrompt(
     custom: {},
     prompt,
   });
-  _activePrompt = prompt;
-  emit("web-extension-prompt-changed", { prompt });
+  publishPrompt();
   return promptStub(promptId);
 }
 
@@ -248,14 +411,13 @@ function unhookPromptWindow(win) {
   for (const [promptId, entry] of PROMPTS) {
     if (entry.window !== win) continue;
     PROMPTS.delete(promptId);
-    if (_activePrompt?.prompt_id === promptId) _activePrompt = null;
     try {
       entry.secondaryActions?.[0]?.callback?.();
     } catch {
       // The window is going away.
     }
   }
-  emit("web-extension-prompt-changed", { prompt: null });
+  publishPrompt();
 }
 
 async function installPermissionDetails(install) {
@@ -309,14 +471,65 @@ async function installPermissionDetails(install) {
   } catch {
     showTechnical = false;
   }
+  let technicalAllowed = true;
+  if (showPrivate || showTechnical) {
+    try {
+      const existing = await manager.getAddonByID(String(addon.id ?? ""));
+      if (existing) {
+        const { ExtensionPermissions } = ChromeUtils.importESModule(
+          "resource://gre/modules/ExtensionPermissions.sys.mjs",
+        );
+        const current = await ExtensionPermissions.get(existing.id);
+        showPrivate = showPrivate && Array.isArray(current?.permissions);
+        showTechnical = showTechnical && Array.isArray(current?.data_collection);
+        privateAllowed = showPrivate && current.permissions.includes("internal:privateBrowsingAllowed");
+        technicalAllowed = showTechnical && current.data_collection.includes("technicalAndInteraction");
+      }
+    } catch {
+      showPrivate = false;
+      showTechnical = false;
+    }
+  }
   return {
     warnings: Array.isArray(strings?.msgs) ? strings.msgs.map(String) : [],
     data_collection: typeof data?.msg === "string" ? data.msg : null,
     show_private: showPrivate,
     private_allowed: privateAllowed,
     show_technical: showTechnical,
-    technical_allowed: true,
+    technical_allowed: technicalAllowed,
   };
+}
+
+async function prepareNativeReview(install, fromFile) {
+  const reviewId = `ext-review-${++_nextReview}`;
+  const review = reviewFor(reviewId, install, fromFile);
+  const lock = `addon:${review.id}`;
+  if (INSTALLING.has(lock)) {
+    try {
+      install.cancel?.();
+    } catch {
+      // Gecko already settled the unused installation.
+    }
+    throw fail(busyAddonMessage(lock));
+  }
+  const finish = beginAddonOperation(lock);
+  try {
+    if (!(await clearDisabledGrants(review.id))) {
+      throw fail("the previous install's new permissions could not be removed");
+    }
+    Object.assign(review, await installPermissionDetails(install));
+    REVIEWS.set(reviewId, { install, review });
+    return review;
+  } catch (error) {
+    try {
+      install.cancel?.();
+    } catch {
+      // Gecko already settled the unused installation.
+    }
+    throw error;
+  } finally {
+    finish();
+  }
 }
 
 function mostRecentBrowserWindow() {
@@ -629,6 +842,47 @@ async function findAddon(id) {
   }
 }
 
+export async function setAddonEnabled(id, enabled, { persist = false, spaceIntent, deadline = Date.now() + 1000 } = {}) {
+  const lock = `addon:${id}`;
+  while (INSTALLING.has(lock)) {
+    if (!spaceIntent) throw fail(busyAddonMessage(lock));
+    if (spaceIntent() === null) return false;
+    const operation = INSTALLING.get(lock);
+    try {
+      await waitForAddonOperation(operation, deadline);
+    } catch (error) {
+      operation.retrySpace = () => {
+        void setAddonEnabled(id, enabled, { spaceIntent }).catch(() => {});
+      };
+      throw error;
+    }
+  }
+  const finish = beginAddonOperation(lock, "activation");
+  try {
+    const addon = await findAddon(id);
+    if (!addon) throw fail("no such extension");
+    const desired = spaceIntent ? spaceIntent() : enabled;
+    if (desired === null || (spaceIntent && desired === (addon.userDisabled !== true))) {
+      return false;
+    }
+    if (desired === true && !(await clearDisabledGrants(id))) {
+      throw fail("the extension stays disabled because new permissions could not be removed");
+    }
+    if (spaceIntent && spaceIntent() !== desired) return false;
+    try {
+      if (desired === true) await addon.enable();
+      else await addon.disable();
+      if (persist) await ChromeExtensions.setEnabled({ id, enabled: desired }).catch(() => {});
+      scheduleActions();
+      return true;
+    } catch {
+      throw fail("the engine refused the change");
+    }
+  } finally {
+    finish();
+  }
+}
+
 function fail(message) {
   const error = new Error(message);
   error.code = "host_error";
@@ -665,8 +919,7 @@ export const WebExtensions = {
     } catch {
       // A preview window has no event target.
     }
-    if (_activePrompt)
-      emit("web-extension-prompt-changed", { prompt: _activePrompt });
+    if (PROMPTS.size > 0) publishPrompt();
     void publishActions();
     return true;
   },
@@ -698,7 +951,6 @@ export const WebExtensions = {
       String(prompt_id) === "" ? null : PROMPTS.get(String(prompt_id));
     if (!entry) throw fail("this prompt is no longer available");
     PROMPTS.delete(String(prompt_id));
-    if (_activePrompt?.prompt_id === prompt_id) _activePrompt = null;
     try {
       if (accept === true) {
         applyInstallChoices(entry.custom, {
@@ -711,9 +963,10 @@ export const WebExtensions = {
       }
     } catch {
       throw fail("the engine refused the answer");
+    } finally {
+      publishPrompt();
+      scheduleActions();
     }
-    emit("web-extension-prompt-changed", { prompt: null });
-    scheduleActions();
     return null;
   },
 
@@ -801,17 +1054,8 @@ export const WebExtensions = {
   },
 
   async setEnabled({ id = "", enabled = true } = {}) {
-    const addon = await findAddon(id);
-    if (!addon) throw fail("no such extension");
-    try {
-      if (enabled === true) await addon.enable();
-      else await addon.disable();
-      await ChromeExtensions.setEnabled({ id, enabled }).catch(() => {});
-      scheduleActions();
-      return null;
-    } catch {
-      throw fail("the engine refused the change");
-    }
+    await setAddonEnabled(id, enabled, { persist: true });
+    return null;
   },
 
   async uninstall({ id = "" } = {}) {
@@ -853,7 +1097,7 @@ export const WebExtensions = {
     } catch {
       throw fail("the engine refused to uninstall");
     }
-    await removed;
+    if (await removed) retireGrantCleanup(id);
     await ChromeExtensions.forget({ id }).catch(() => {});
     scheduleActions();
     return null;
@@ -877,12 +1121,7 @@ export const WebExtensions = {
       install = null;
     }
     if (!install) throw fail("the package could not be read");
-    _nextReview += 1;
-    const reviewId = `ext-review-${_nextReview}`;
-    const review = reviewFor(reviewId, install, true);
-    Object.assign(review, await installPermissionDetails(install));
-    REVIEWS.set(reviewId, { install, review });
-    return review;
+    return prepareNativeReview(install, true);
   },
 
   /** Install the package the review named. */
@@ -894,40 +1133,64 @@ export const WebExtensions = {
     technical_data = true,
   } = {}) {
     const key = review_id || reviewId;
-    const choice = {
-      name: "",
-      privateWindows: private_windows === true,
-      technicalData: technical_data !== false,
-    };
     if (String(key).startsWith("chrome-review-")) {
-      const entry = REVIEWS.get(key);
-      choice.name = String(entry?.review?.name ?? "");
-      _autoAnswer = choice;
-      try {
-        return await ChromeExtensions.confirm({ review_id: key });
-      } finally {
-        _autoAnswer = null;
-      }
+      return ChromeExtensions.confirm({ review_id: key });
     }
     const entry = REVIEWS.get(key);
     if (!entry) throw fail("this review is no longer available");
     if (id !== "" && entry.review.id !== "" && id !== entry.review.id) {
       throw fail("the package does not match the review");
     }
-    REVIEWS.delete(review_id || reviewId);
-    choice.name = String(entry.review.name ?? "");
-    // A Firefox package has no manifest details before the engine downloads
-    // it. Its permission prompt is the review, so it must reach the app.
-    _autoAnswer = entry.review.warnings.length > 0 ? choice : null;
+    const extensionId = String(entry.review.id ?? "");
+    const installKey = extensionId ? `addon:${extensionId}` : `review:${key}`;
+    if (INSTALLING.has(installKey)) {
+      throw fail(busyAddonMessage(installKey));
+    }
+    const finish = beginAddonOperation(installKey);
+    const written = [];
     try {
-      await entry.install.install();
+      if (!(await clearDisabledGrants(extensionId))) {
+        throw fail("the previous install's new permissions could not be removed");
+      }
+      try {
+        await writeReviewChoices(extensionId, entry.review, {
+          privateWindows: private_windows === true,
+          technicalData: technical_data !== false,
+        }, written);
+      } catch {
+        await undoReviewChoices(extensionId, written);
+        throw fail("the extension permission choices could not be saved");
+      }
+      if (!REVIEWS.delete(key)) {
+        await undoReviewChoices(extensionId, written);
+        throw fail("this review is no longer available");
+      }
+      let addon;
+      try {
+        addon = await entry.install.install();
+      } catch {
+        await undoReviewChoices(extensionId, written);
+        throw fail("the engine refused the install");
+      }
+      if (addon?.appDisabled === true || addon?.userDisabled === true) {
+        const restored = await clearDisabledGrants(
+          extensionId,
+          written.filter(({ before }) => !before),
+          addon,
+        ).catch(() => false);
+        scheduleActions();
+        return { disabled: true, grants_may_remain: !restored };
+      }
       scheduleActions();
       return null;
-    } catch {
-      throw fail("the engine refused the install");
     } finally {
-      _autoAnswer = null;
+      finish();
     }
+  },
+
+  async confirmForReview(args) {
+    const result = await WebExtensions.confirm(args);
+    return typeof result === "object" ? result : null;
   },
 
   /** Drop a review without installing. */
@@ -1085,14 +1348,10 @@ export const WebExtensions = {
       install = null;
     }
     if (!install) throw fail("the listing's package could not be read");
-    _nextReview += 1;
-    const reviewId = `ext-review-${_nextReview}`;
-    const review = reviewFor(reviewId, install, false);
-    Object.assign(review, await installPermissionDetails(install));
+    const review = await prepareNativeReview(install, false);
     if (review.name === "" && /^[\w.-]+$/u.test(slug)) {
       review.name = slug.replaceAll("-", " ").replaceAll("_", " ");
     }
-    REVIEWS.set(reviewId, { install, review });
     return review;
   },
 
@@ -1173,9 +1432,11 @@ export const WebExtensions = {
 // calls this.
 export function __resetWebExtensionsForTests() {
   __resetChromeExtensionsForTests();
+  for (const operation of INSTALLING.values()) operation.resolve();
+  INSTALLING.clear();
+  VOLATILE_CLEANUP.clear();
+  REVIEWS.clear();
   PROMPTS.clear();
-  _activePrompt = null;
-  _autoAnswer = null;
   _nextPrompt = 0;
   ACTION_WINDOWS.clear();
   _actionRevision = 0;

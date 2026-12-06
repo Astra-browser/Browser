@@ -52,10 +52,11 @@
   import { events } from "$shared/ipc/native-events";
   import { askSettings, handleNativeSection } from "$features/settings";
   import * as m from "$shared/i18n/messages";
-  import { pageSurface, surface as browserPage } from "$domain/surface";
+  import { pageSurface, surface as browserPage, surfaceView } from "$domain/surface";
   import { loadToolSlot } from "$features/tools";
   import * as toolHost from "$session/tools.svelte";
   import * as notices from "$session/notice.svelte";
+  import { webext } from "$domain/webext";
   import { loadSettingsNavigation } from "$features/settings";
   import { bookmarkReveal } from "$features/bookmarks";
   import { loadFocusCover } from "$features/time";
@@ -765,6 +766,17 @@
   }
   // A load that failed over a page still showing leaves that page in place;
   // a notice says the new address did not open.
+  $effect(() => {
+    const outcome = webext.takeDisabledInstall();
+    if (outcome === null) return;
+    notices.show(
+      outcome.grants_may_remain
+        ? "The extension was installed but is disabled. Some newly granted permissions could not be removed."
+        : "The extension was installed but is disabled.",
+      "data",
+    );
+  });
+
   let failureNoticed: string | null = null;
   $effect(() => {
     const tab = tabs.activeTab();
@@ -1161,7 +1173,7 @@
             <RenderBoundary title={m.surface_render_failed()} retryLabel={m.surface_retry()}>
               {#if pageRow.id === "work" || pageRow.id === "notes" || pageRow.id === "time" || pageRow.id === "gallery"}
                 {#key tabs.profile()?.id}<LazyView
-                    loader={pageRow.loader}
+                    loader={surfaceView(pageRow.loader)}
                     loadingLabel={m.surface_loading()}
                     failureLabel={m.surface_render_failed()}
                     retryLabel={m.surface_retry()}
@@ -1174,7 +1186,7 @@
                   >{/key}
               {:else if pageRow.id === "source"}
                 {#key tabs.activeId()}<LazyView
-                    loader={pageRow.loader}
+                    loader={surfaceView(pageRow.loader)}
                     loadingLabel={m.surface_loading()}
                     failureLabel={m.surface_render_failed()}
                     retryLabel={m.surface_retry()}
@@ -1184,7 +1196,7 @@
                   >{/key}
               {:else}
                 <LazyView
-                  loader={pageRow.loader}
+                  loader={surfaceView(pageRow.loader)}
                   loadingLabel={m.surface_loading()}
                   failureLabel={m.surface_render_failed()}
                   retryLabel={m.surface_retry()}

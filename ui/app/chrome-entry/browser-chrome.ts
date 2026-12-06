@@ -30,7 +30,6 @@ import App from "$app/browser/BrowserApp.svelte";
 const SURFACE = "browser-chrome";
 const SHELL_NS = "astra-shell";
 /** The shell hands over its ready hook (P3-T23). */
-const READY_HOOK = "__ASTRA_READY__";
 /** The first-run document staged beside this one (vite.onboarding.config.ts). */
 const ONBOARDING_PAGE = "./onboarding.html";
 
@@ -58,17 +57,10 @@ function inPrivateWindow(): boolean {
     // A parent that refuses the read keeps the marker check below.
   }
   try {
-    const chrome = globalThis as unknown as {
-      ChromeUtils?: {
-        importESModule: (id: string) => {
-          PrivateBrowsingUtils?: { isWindowPrivate: (win: Window) => boolean };
-        };
-      };
-    };
-    const pbu = chrome.ChromeUtils?.importESModule(
+    const pbu = globalThis.ChromeUtils?.importESModule(
       "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
     )?.PrivateBrowsingUtils;
-    return pbu?.isWindowPrivate((window.parent ?? window) as Window) === true;
+    return pbu?.isWindowPrivate(window.parent ?? window) === true;
   } catch {
     return false;
   }
@@ -79,9 +71,9 @@ function announce(bridge: Bridge): void {
   try {
     // In-tree mount (P3-T23): the shell installs `__ASTRA_READY__` before it
     // imports this module. Same document, same principal — no relay.
-    const hook = (globalThis as Record<string, unknown>)[READY_HOOK];
+    const hook = globalThis.__ASTRA_READY__;
     if (typeof hook === "function") {
-      (hook as (mode: string) => void)(bridge.mode);
+      hook(bridge.mode);
       return;
     }
     if (window.parent && window.parent !== window) {
@@ -152,10 +144,8 @@ try {
   // Probe seam: the live route table, not a direct Host module call. Chrome
   // code already has this capability; it adds no new privilege.
   try {
-    (window as unknown as Record<string, unknown>).__astraInvoke = (
-      name: string,
-      args: Record<string, unknown> = {},
-    ) => bridge.invoke(name, args);
+    window.__astraInvoke = (name: string, args: Record<string, unknown> = {}) =>
+      bridge.invoke(name, args);
   } catch {
     // A locked-down window keeps the app; the probe reports the missing seam.
   }

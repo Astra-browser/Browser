@@ -15,10 +15,10 @@
     subjects: readonly SubjectView[];
     entries: readonly SourceEntryView[];
     fallback: readonly EvidenceReference[];
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
     /** Card mode: one flat list of this many rows, then "+n". */
-    limit?: number;
-    more?: (count: number) => string;
+    limit?: number | undefined;
+    more?: ((count: number) => string) | undefined;
   } = $props();
   const groups = $derived.by(() => {
     const byKey = new SvelteMap<string, SourceEntryView>();
@@ -29,7 +29,6 @@
           evidence: reference,
           title: reference.label,
           role: "",
-          subject: undefined,
         },
     );
     const grouped = new SvelteMap<string, SourceEntryView[]>();

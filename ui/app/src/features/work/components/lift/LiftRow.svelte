@@ -21,11 +21,11 @@
     /** `quiet` for words said rather than done; `live` for the step going on now; `failed` for one that did not finish. */
     tone?: "plain" | "quiet" | "live" | "failed";
     /** A command as it was typed. */
-    mono?: boolean;
+    mono?: boolean | undefined;
     /** Words that read whole rather than on one line. */
     wrap?: boolean;
-    leading?: Snippet;
-    onclick?: () => void;
+    leading?: Snippet | undefined;
+    onclick?: (() => void) | undefined;
   } = $props();
 </script>
 

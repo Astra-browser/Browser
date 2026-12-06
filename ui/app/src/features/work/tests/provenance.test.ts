@@ -1,15 +1,15 @@
 import { expect, test } from "vitest";
 import type { PicksView } from "../lib/board/types";
-import type { PageGroup } from "../lib/project-environment-stage";
 import { provenance } from "../lib/run/provenance";
+import { executionStep } from "./work-fixtures";
 
 const url = (index: number) => `https://dribbble.com/shots/${index}-canvas`;
 const pages = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
     id: `page:run:${index}`,
     url: url(index),
-    steps: [{ id: `read-${index}` }],
-  })) as unknown as PageGroup[];
+    steps: [executionStep({ id: `read-${index}` })],
+  }));
 const picks = (count: number): PicksView => ({
   id: "board",
   kind: "picks",

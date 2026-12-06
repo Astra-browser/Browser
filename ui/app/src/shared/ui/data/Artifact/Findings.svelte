@@ -15,10 +15,10 @@
       confidence: Record<FindingView["confidence"], string>;
       generalKnowledge?: string;
     };
-    onevidence?: (reference: EvidenceReference) => void;
+    onevidence?: ((reference: EvidenceReference) => void) | undefined;
     /** Card mode: this many claims, no detail and no chips, then "+n". */
-    limit?: number;
-    more?: (count: number) => string;
+    limit?: number | undefined;
+    more?: ((count: number) => string) | undefined;
   } = $props();
   const shown = $derived(limit === undefined ? items : items.slice(0, limit));
 </script>

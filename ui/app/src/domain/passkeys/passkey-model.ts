@@ -16,6 +16,8 @@ export function passkeyErrorMessage(code: string | null | undefined): string {
     case "not_initialized":
     case "unsupported":
       return m.passkey_error_unavailable();
+    case "vault_unreadable":
+      return m.passkey_error_vault_unreadable();
     default:
       return "";
   }

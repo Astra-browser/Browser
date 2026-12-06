@@ -35,9 +35,10 @@
 //   reject unknown values.
 //
 // Live binding: in chrome, `ContextualIdentityService` is the source for
-// create/get/list/update/remove and `space.deleted` removes the space's
-// identity (clearData). The in-memory `_identities`/`_jars` remain the Node
-// fallback, so the isolation contract still runs without a binary.
+// create/get/list/update/remove, and `Tabs.deleteSpace` calls
+// `releaseSpaceContext` before it drops the space. The in-memory
+// `_identities`/`_jars` remain the Node fallback, so the isolation contract
+// still runs without a binary.
 //
 // Mapping (S-02 decision):
 // - one Astra space ↔ one contextual identity; `container_ref` on the space
@@ -87,11 +88,78 @@ function liveRecord(identity, ephemeral = false) {
   };
 }
 
+const SPACE_RE = /^space-(\d+)$/u;
+
 function spaceNumber(space) {
-  const m = /^space-(\d+)$/u.exec(String(space ?? ""));
+  const m = SPACE_RE.exec(String(space ?? ""));
   if (!m) return 0;
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n > 1 ? n - 1 : 0;
+}
+
+function identityNameForSpace(space) {
+  return `Astra ${space}`;
+}
+
+/** The identity list this profile persisted, read without trusting the cache. */
+function liveIdentityList(svc) {
+  try {
+    return { identities: svc.getPublicIdentities(), error: null };
+  } catch (error) {
+    return { identities: [], error };
+  }
+}
+
+function contextOfIdentity(identity) {
+  const context = Number(identity?.userContextId);
+  return Number.isSafeInteger(context) && context > 0 ? context : 0;
+}
+
+/** Erase one `userContextId`'s site data, even when its identity row is gone.
+ *  Resolves false when the engine reports any cleaner failed. */
+function eraseContextSiteData(userContextId) {
+  if (!userContextId) return Promise.resolve(true);
+  const services = globalThis.Services;
+  if (!services) return Promise.resolve(true); // Node model: no site data.
+  const clearData = services.clearData;
+  if (!clearData?.deleteDataFromOriginAttributesPattern) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    try {
+      clearData.deleteDataFromOriginAttributesPattern(
+        { userContextId },
+        { onDataDeleted: (failedFlags) => resolve(failedFlags === 0) },
+      );
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/** Erase and confirm: cookies for the context are re-read after each clear so
+ *  a page that is still writing cannot outlive the erase. A context whose
+ *  cleaner fails, or that keeps receiving cookies for a second, is not clean. */
+async function eraseSpaceContext(userContextId) {
+  _jars.delete(userContextId);
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (!(await eraseContextSiteData(userContextId))) return false;
+    const cookies = globalThis.Services?.cookies;
+    if (typeof cookies?.getCookiesWithOriginAttributes !== "function") {
+      return true;
+    }
+    let remaining = [];
+    try {
+      remaining = cookies.getCookiesWithOriginAttributes(
+        JSON.stringify({ userContextId }),
+      );
+    } catch {
+      return true;
+    }
+    if (remaining.length === 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
 }
 
 /**
@@ -109,12 +177,15 @@ export function userContextForSpace(space) {
     return fallback;
   }
   try {
-    const name = `Astra ${space}`;
-    const existing = svc
-      .getPublicIdentities()
-      .find((identity) => identity.name === name);
+    const listed = liveIdentityList(svc);
+    if (listed.error) throw listed.error;
+    const name = identityNameForSpace(space);
+    const existing = listed.identities.find(
+      (identity) => identity.name === name,
+    );
     const identity = existing ?? svc.create(name, "circle", "blue");
-    const context = Number(identity.userContextId) || 0;
+    const context = contextOfIdentity(identity);
+    if (!context) throw new Error("identity has no userContextId");
     _spaceContexts.set(space, context);
     return context;
   } catch {
@@ -124,21 +195,62 @@ export function userContextForSpace(space) {
   }
 }
 
-/** Remove a space's identity and its site data when the space is deleted. */
-export function releaseSpaceContext(space) {
-  const context = _spaceContexts.get(space);
+/**
+ * Delete a space's identity and site data, resolving the owner from the
+ * profile when this process's cache is cold. Resolves true only once the data
+ * is erased and no identity for the space survives.
+ */
+export async function releaseSpaceContext(space) {
+  if (typeof space !== "string" || !SPACE_RE.test(space)) return false;
+  const cached = _spaceContexts.get(space);
   _spaceContexts.delete(space);
-  if (!context) return false;
   const svc = liveIdentityService();
-  if (svc) {
-    try {
-      return svc.remove(context) === true;
-    } catch {
-      return false;
+  if (!svc) {
+    // Numeric fallback: `spaceNumber(space)` is the space's durable context.
+    const context = cached || spaceNumber(space);
+    return context ? eraseSpaceContext(context) : true;
+  }
+  const listed = liveIdentityList(svc);
+  if (listed.error) return false;
+  const identity =
+    listed.identities.find(
+      (entry) => entry.name === identityNameForSpace(space),
+    ) ?? null;
+  // The durable identity beats the cache: a re-minted number can be another
+  // space's, so a cache-only match is never erased.
+  const claimed = contextOfIdentity(identity);
+  let erased = true;
+  if (claimed) {
+    // Erase before dropping the identity row: the row is how a retry resolves
+    // the number, so a failed cleaner must leave it in place.
+    erased = await eraseSpaceContext(claimed);
+    if (erased) {
+      try {
+        svc.remove(claimed);
+      } catch {
+        // The final list below is what decides success.
+      }
     }
   }
-  _jars.delete(context);
-  return true;
+  const fallback = spaceNumber(space);
+  // A pre-identity numeric container leaves data no live identity owns.
+  if (
+    fallback > 0 &&
+    fallback !== claimed &&
+    !listed.identities.some((entry) => contextOfIdentity(entry) === fallback)
+  ) {
+    erased = (await eraseSpaceContext(fallback)) && erased;
+  }
+  if (!erased) return false;
+  // Confirm against the profile after the await: a concurrent load can mint a
+  // replacement identity for the space, and that is not a successful deletion.
+  const after = liveIdentityList(svc);
+  return (
+    after.error === null &&
+    !after.identities.some(
+      (entry) => entry.name === identityNameForSpace(space),
+    )
+  );
 }
 
 function userContextIdOf(cookieStoreId) {
@@ -400,6 +512,7 @@ export function __resetContainersForTests() {
   _identities.clear();
   _tabBindings.clear();
   _jars.clear();
+  _spaceContexts.clear();
   _nextUserContextId = 1;
 }
 

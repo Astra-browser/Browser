@@ -323,7 +323,7 @@ export const commands = {
 	 *  click on it arrives as `zephium:web-extension-store-click`.
 	 */
 	webExtensionStoreButton: (tabId: string, extensionId: string, state: WebExtensionStoreButtonState, label: string) => __TAURI_INVOKE<boolean>("web_extension_store_button", { tabId, extensionId, state, label }),
-	webExtensionConfirm: (id: string, reviewId: string, privateWindows?: boolean, technicalData?: boolean) => typedError<null, string>(__TAURI_INVOKE("web_extension_confirm", { id, reviewId, privateWindows, technicalData })),
+	webExtensionConfirm: (id: string, reviewId: string, privateWindows?: boolean, technicalData?: boolean) => typedError<WebExtensionConfirmOutcome | null, string>(__TAURI_INVOKE("web_extension_confirm", { id, reviewId, privateWindows, technicalData })),
 	webExtensionCancel: (reviewId: string) => __TAURI_INVOKE<void>("web_extension_cancel", { reviewId }),
 	webExtensionList: () => typedError<WebExtensionView[], string>(__TAURI_INVOKE("web_extension_list")),
 	webExtensionSetEnabled: (id: string, enabled: boolean) => typedError<null, string>(__TAURI_INVOKE("web_extension_set_enabled", { id, enabled })),
@@ -3812,6 +3812,7 @@ export type WebExtensionPromptChanged = {
 	prompt: WebExtensionPromptView | null,
 };
 
+export type WebExtensionConfirmOutcome = { disabled: true; grants_may_remain: boolean };
 export type WebExtensionReview = {
 	/**  Identifies the package/profile shown by this particular review. */
 	review_id: string,

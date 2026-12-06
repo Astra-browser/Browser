@@ -35,6 +35,12 @@ const cite: TokenizerExtension = {
 
 const lexer = new Marked({ gfm: true, breaks: false, extensions: [cite] });
 
+/** The number on a `⟦n⟧` token this file's own tokenizer produced. */
+function citeNumber(token: Token): number | null {
+  if (!("n" in token) || typeof token.n !== "number") return null;
+  return token.n;
+}
+
 const safeHref = (href: string) => /^https?:\/\//iu.test(href.trim());
 
 function inline(tokens: readonly Token[] | undefined): Inline[] {
@@ -56,9 +62,11 @@ function inline(tokens: readonly Token[] | undefined): Inline[] {
         else out.push(...children);
         break;
       }
-      case "cite":
-        out.push({ kind: "cite", n: (token as unknown as { n: number }).n, after: "" });
+      case "cite": {
+        const n = citeNumber(token);
+        if (n !== null) out.push({ kind: "cite", n, after: "" });
         break;
+      }
       case "br":
         out.push({ kind: "break" });
         break;

@@ -12,7 +12,8 @@
 
   async function read(): Promise<void> {
     try {
-      entries = (await spaceHistoryStatus(space())).entries;
+      const reply = await spaceHistoryStatus(space());
+      entries = "error" in reply ? 0 : reply.entries;
     } catch {
       entries = 0;
     }
@@ -24,10 +25,16 @@
     note = "";
     try {
       const reply = await spaceHistoryClear(space());
-      note = `${reply.cleared} visits removed for this space`;
+      note =
+        "error" in reply
+          ? "This space's history could not be fully cleared"
+          : `${reply.cleared} visits cleared for this space`;
       await read();
     } catch {
-      note = "This space's history could not be cleared";
+      // A transport failure settles the same way; the count is re-read so the
+      // row never claims more than the clear did.
+      note = "This space's history could not be fully cleared";
+      await read();
     } finally {
       busy = false;
     }

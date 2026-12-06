@@ -14,7 +14,12 @@
   import { displayHost } from "$shared/ui/data/Artifact/artifact";
   import { Cancel01Icon, Tick02Icon } from "../lib/icons";
   import { cellText, type ComparePicture } from "../lib/compare";
-  import { subjectDetail, subjectMarkdown, subjectPage } from "../lib/subject-detail";
+  import {
+    subjectDetail,
+    subjectMarkdown,
+    subjectPage,
+    type SubjectDetail,
+  } from "../lib/subject-detail";
   import { subjectsOf } from "../lib/subjects";
   import * as m from "$shared/i18n/messages";
   type SubjectReference = Extract<WorkEnvironmentReference, { kind: "subject" }>;
@@ -50,11 +55,8 @@
     const artifact = execution?.artifacts.find((artifact) => artifact.id === reference.artifact);
     return artifact ? subjectsOf(artifact)[reference.index] : undefined;
   });
-  const detail = $derived(
-    execution && subject
-      ? subjectDetail(execution, subject)
-      : { facts: [], sources: [], quotes: {}, price: undefined },
-  );
+  const emptyDetail: SubjectDetail = { facts: [], sources: [], quotes: {} };
+  const detail = $derived(execution && subject ? subjectDetail(execution, subject) : emptyDetail);
   const homepage = $derived(subject?.homepage ?? undefined);
   const host = $derived(homepage ? displayHost(homepage) : "");
   let shown = $state(0);

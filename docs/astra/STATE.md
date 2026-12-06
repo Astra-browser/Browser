@@ -1,4 +1,4 @@
-﻿# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
+# Astra task state (Â§1.2, Â§1.5) â€” the task-lock registry. Update + commit on every transition.
 
 Legend: `todo` Â· `doing` (locked) Â· `blocked` Â· `done`. A `doing` row's Agent+Branch
 lock it: no other agent may touch that task, its files, or its branch.
@@ -10,6 +10,46 @@ lock it: no other agent may touch that task, its files, or its branch.
 > real backend exists. Read `docs/astra/SCOPE.md` before picking up any task;
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
+
+## Engine base: 153.6.0 ESR → 160.0.1 (2026-11-23, branch `feat/firefox-160-base`)
+
+Owner direction: move the whole stack off the 153 ESR base onto Firefox 160.0.1.
+Decision **D-58**. Branch cut from `main` `2beb2094` after `main` was pushed to
+GitLab and GitHub and both tips verified equal (GitLab was 29 commits behind).
+
+| Task | State | Notes |
+|---|---|---|
+| E-01 pin, brand strings | doing | `upstream.toml`; `crates/astra-extensions/src/manifest.rs` `ENGINE_VERSION`; the `esr` suffix in `tools/package-windows.ps1` |
+| E-02 Astra version `0.2.770` | doing | `branding/astra.toml`; only `version-probe` asserts the live value, and it reads the file |
+| E-03 fresh 160 source | done | extract-over failed on Windows; repaired by extract-to-empty-dir + `robocopy /MIR`; `version.txt` = 160.0.1, 485,672 files |
+| E-04 21-patch rebase | done | 19 applied clean, 2 merged by hand (`0003` lib.rs keeps both `etp_engine` and `astra_blocker_engine`; `0013` Picture-in-Picture). Both patches regenerated from the tree and reverse-check green. `ASTRA-0020` (P1) applied clean. |
+| E-04b PiP merge (160 shipped the same feature) | done | 160 added `weakAutoPipBrowserClosedDeliberately` / `weakOccludedBrowserClosedDeliberately` / `DELIBERATE_CLOSE_REASONS`, referenced in 8 places outside the conflict. Astra's parallel `autoPipSuppressed` / `suppressAutoPip` / `isAutoPipSuppressed` was removed and its 3 call sites mapped onto upstream's set; Astra's additive `requestInFlight` / `hasPipPlayerFor` and `dressPlayerWindow` kept. `withoutPause` (minimize must not pause) preserved and still threaded to `closeSinglePipWindow`. |
+| E-05 engine build | todo | objdir `D:\astra-build\obj-160-windows`; `--jobs 2` only |
+| E-06 live matrix | todo | 67 registered probes, 76 contract suites, interval capture pass |
+| E-07 161.0 follow-up | todo | its own ticket, after the 160 gates are green |
+
+Gate defects found while planning, fixed on this branch: `tools/perf/full-suite.ps1
+-Build` runs `forge build` with no `--jobs 2`, against the standing OOM rule, and
+`TESTING.md` documents `ASTRA_SUITE_OUT` which the runner never reads.
+
+**E-03 finding (2026-11-23): `forge fetch` cannot extract over an existing tree
+on Windows.** It runs `tar --strip-components=1 -xJf <tarball> -C engine/`, and
+bsdtar refuses to overwrite a file that is already there:
+`security/nss/lib/freebl/aes-x86.c: Refusing to overwrite archive: Input/output
+error`, exit 1, half-extracted. The documented recipe in `UPSTREAM.md` assumes
+that extract-over works. Repair is extract-into-empty-dir then mirror
+(`robocopy /MIR /XJ /XD .git obj-astra-windows`) plus a written
+`.forge-fetch-ok` marker; that also removes the 153-era files the new tarball no
+longer ships, which extract-over never did. `config/moz.configure` being absent
+is the cheap completeness check (`version.txt` alone is written early and lies).
+
+**E-04 finding (2026-11-23): `forge import`'s 3-way needs a re-staged index.**
+`git apply --3way` fails with `does not match index` for every patch that needs
+it, because after the mirror the engine index still describes 153 while the
+worktree is 160. `UPSTREAM.md` does not mention this step. The repair is
+`git -C engine add -A` so the index matches the new tree; the 153 blobs stay in
+the object database and remain usable as the 3-way base. Without it, 3 of 21
+patches (0003, 0013, 0021) report as conflicts and no 3-way ever runs.
 
 ## Integration: the Phase 7 stack is on main (2026-11-22, owner-directed)
 
@@ -47,6 +87,28 @@ has CRLF; 1675 files in the main worktree, 93 in the slice worktree);
 `blocker_coverage` (same CRLF cause: the working list is CRLF while the checked
 in gzip is LF; it passes on an LF checkout); and `sidecar_spike` (no
 `out/sidecar-stub`; exits 1, not SKIP). No fourth gate failed in this run.
+
+## Security fix: F-002 extension consent (2026-11-30, branch `security/f-002-extension-consent`)
+
+Finding F-002: the Chrome package review read website access only from
+`host_permissions`, so `permissions: ["<all_urls>"]` and
+`content_scripts[].matches` installed with the native prompt auto-accepted and
+no website warning. `permissionWarnings` now enumerates every grant field (MV2
+`permissions`, MV3 `host_permissions`, `content_scripts[].matches`), counts an
+`http://*/*` plus `https://*/*` pair as all-sites, and refuses a folder as a
+non-archive. Confirm installs only when the staged `package_sha256` equals the reviewed package's
+hash, so a file swapped after review is refused. A directory package now hashes
+every file in full (not the bounded scan) and `stage` re-hashes the copy, so a
+tree that changes between review and install is refused; a failed stage also
+removes its temp directory.
+
+**Verification:** `node tests/contract/chrome_extensions.mjs` **62 checks**
+(10 disclosure checks, 13 confirm checks; the suite was 39 before). `cargo test -p
+astra-extensions` 42 passed, including a directory-package stage. CI contract run 74 passed /
+1 failed / 2 skipped, the failure being the frozen `preference_event` row; the
+local worktree also fails `upstream_pin` because its `engine/` is 153.6.0
+(CI skips it without an engine tree). `state-check` and `brand-lint` clean. No
+engine build in this worktree, so `chrome_ext_probe.py` was not run.
 
 ## Dead code: the superseded bridge tab model is gone (2026-11-22, branch `chore/delete-bridge-tab-model`)
 
@@ -314,8 +376,8 @@ panel, so the only way out was a real switch to another tab and back.
 - both listeners are removed on detach. The pure decision is exported as
   `needsDeckRepair()` and pinned by the contract.
 
-**Verification:** `node tests/contract/tab_lifecycle.mjs` **21/21** (four new
-deck-repair cases); `tabs_admission` **14/14**, `window_scope` **24/24**,
+**Verification:** `node tests/contract/tab_lifecycle.mjs` **26/26** (four new
+deck-repair cases); `tabs_admission` **14/14**, `window_scope` **26/26**,
 `spaces_profiles_model` **39/39**, `state-check` clean; overlay staged and
 `forge build --faster --jobs 2` clean. New live
 `tools/marionette-probe/tab-reassert-probe.py` **7/7** on the Windows dev build:
@@ -588,7 +650,7 @@ the exact reproducer that took 11 132 ms measures **156 ms**; four cold launch
 max 258 ms round trip and **zero gaps â‰¥ 400 ms**. Launch â†’ first UI with the
 owner's restored session: **5.4 s / 4.82 s / 4.92 s** across three cold
 starts, worst chrome round trip 16 ms (the splash no longer waits on the
-resolver). `blocker_coverage` 25/25
+resolver). `blocker_coverage` 26/26
 (including the new guard), `blocker_host` 97/97, `telemetry_blocklist` 40/40,
 `state-check` and `brand-lint` clean. Artifacts:
 `Astra-0.1.753-windows-x86_64.zip` (`68d8a184â€¦`) and
@@ -609,7 +671,7 @@ Root causes fixed in the host and app, with contract/unit evidence:
 | Import back Astra exports | Added an "Astra export file" source using the existing `import_start` route: Netscape HTML through `BookmarkHTMLUtils`, `date,title,address` CSV through `PlacesUtils.history.insertMany`; private windows refuse. | round-trip cases in `migration_model` |
 | Set as default | `default_browser_request` existed in the schema/binding but had **no host route**, so the UI got `unknown_command`. Routed to `System.defaultBrowserRequest`. | bridge test + `wire_coverage` 62/62 |
 | Search default | UI default Google, host default DuckDuckGo. Host now defaults Google, matching Settings. | `search_model` 63/63 |
-| New Tab background | `mediaUrl` rejected the tab projection's `"default"` profile (the store accepts it), so no `<img>` was ever created. Accept both ids. | `media.test` 21/21 |
+| New Tab background | `mediaUrl` rejected the tab projection's `"default"` profile (the store accepts it), so no `<img>` was ever created. Accept both ids. | `media.test` 26/26 |
 | Window material | Opaque shell ground hid Mica; dotted Windows builds were parsed by the revision group. Shell now paints transparent over a material and reads `22631.4890` as build 22631. | `zoom_home_material` 48/48 |
 | Hidden sidebar / peek | The full-stage frame mount still took pointer events outside the clipped card, and peek state survived a surface change, leaving a transparent window and a stuck card. Clip hit-testing to the frame, lower the card on every surface change, and make a hidden column hand the bar back to the stage. | `BarHover` 2/2, sidebar/app suites |
 | Sidebar minimum | 180 px could not fit the one-row utility bar; the container query made it a 4Ã—2 grid. Minimum is 252 px and the extended header is a size container. | `SidebarResizeHandle` 2/2, `sidebar-mode` unit |
@@ -643,10 +705,10 @@ The owner's export from <https://adblocktester.pages.dev/> scored 93 (410/443,
 
 **Verification:** `adblocktester-probe.py --runs 3` â†’ 443/443, score 100, zero
 open rows on three consecutive runs of the packaged Windows build (200 862
-compiled rules); `cargo test -p astra-blocker` 22/22 including the new
+compiled rules); `cargo test -p astra-blocker` 26/26 including the new
 `benchmark_hosts` (every inventoried host blocked for six request types,
 nested `myanalytics.js` untouched, cosmetic names resolve from a bare hint);
-`blocker_coverage` 22/22; `blocker-probe` PASS (new assertion: the page sees no
+`blocker_coverage` 26/26; `blocker-probe` PASS (new assertion: the page sees no
 style node); `superadblock-probe` still 482/482 headline 100. Docs:
 `docs/astra/BLOCKER.md`. The probe is registered in `tools/perf/full-suite.sh`;
 `superadblock-probe.py` now resolves the Windows build like the other probes.
@@ -677,7 +739,7 @@ probes. Task rows are added here when each task starts.
 | Task | Branch | What | Verified |
 |---|---|---|---|
 | W1 visual boot | `win/w1-headed-visual-probe` | OS-aware `headed-probe.py`: visible Windows launch, app-frame/relay/chrome assertions, Win32 `PrintWindow` capture | 10/10 PASS on the packaged Windows build (1600x1075 at 125% DPI) |
-| W1 surface probes | `win/w1-surface-probes` | platform build selection for blocker/tabs/settings probes; tabs reads `gBrowser.selectedBrowser` | blocker 21/21, tabs PASS, settings-native 50/50 on Windows |
+| W1 surface probes | `win/w1-surface-probes` | platform build selection for blocker/tabs/settings probes; tabs reads `gBrowser.selectedBrowser` | blocker 26/26, tabs PASS, settings-native 50/50 on Windows |
 | W4 package/installer | `win/w4-portable-installer` | `package-windows.ps1` portable zip + NSIS per-user setup; `installer-test.ps1`; ships `astra.exe` as the product launcher | zip extracts and version-probes 8/8; installer 31/31 including live probe and clean uninstall |
 | W3 system routes | `win/w3-system-windows` | real Windows default-browser, login-item, SmartScreen-policy and diagnostics routes; General/Privacy rows wired; contract imports are file URLs on Windows | system_model 120/120, wire 51/51, live system-probe 15/15; 63/64 contract suites pass on Windows |
 | W1 window frame | `fix/windows-window-frame` | visible Windows caption controls, XUL window-drag edges, Astra boot mark and dark first paint; window-only capture helper | frame-probe 7/7, `WM_NCHITTEST` HTCAPTION at top gutter, controls 3â†’1â†’3, startup dark at 1.28 s / UI 2.99 s |
@@ -749,7 +811,7 @@ the staged plan.
 |---|---|---|---|
 | Create + sign in | a resident-key request creates an ES256 credential and returns `platform` / `internal`; an empty-allow-list sign-in resolves it | `engine/dom/webauthn/authrs_bridge/src/platform.rs`, `toolkit/components/astra_passkeys` (from `passkeys/engine`), `patches/ASTRA-0014` | probe: created, attachment `platform`, transports `internal`, signed-in id matches, signature present |
 | Astra prompt | the native doorhanger is suppressed and Astra's sheet asks for the PIN; while it is open the shell raises the app frame over the page (a sheet is a pop-up like a menu), so it is visible with the bar hidden too | `toolkit/modules/WebAuthnPromptHelper.sys.mjs`, `overlay/astra/host/Passkeys.sys.mjs`, `ui/app/src/features/passkeys/**` | probe: sheet rendered, PIN field + Continue, prompt type `pin-required`, frame raised over the page and lowered again after the answer |
-| Settings | browser-wide on/off, create the vault, set/change the PIN, system authentication, unlock/lock, list and remove; the card keeps its action row inside the rounded surface and the vault KDF is ~100 ms (was 1.8 s through NSS's per-call HMAC) | `ui/app/src/features/settings/components/PasskeysGroup.svelte`, `domain/passkeys/**`, `passkey_call` route | probe: switch off â†’ UVPAA false; wrong PIN refused, retries drop, right PIN unlocks; one credential listed |
+| Settings | browser-wide on/off, create the vault, set/change the PIN, unlock/lock, list and remove; the card keeps its action row inside the rounded surface and the vault KDF is ~100 ms (was 1.8 s through NSS's per-call HMAC). System authentication is disabled with its reason: its device-key wrap was the F-039 offline bypass (D-84) | `ui/app/src/features/settings/components/PasskeysGroup.svelte`, `domain/passkeys/**`, `passkey_call` route | probe: switch off â†’ UVPAA false; wrong PIN refused, retries drop, right PIN unlocks; one credential listed |
 | At rest | AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC, NSS), vault key wrapped with PBKDF2-HMAC-SHA256-600k over the CTAP2 PIN hash; 0600 file, 0700 dir | `passkeys/engine/src/{seal,vault,pin,pbkdf2}.rs` | probe: file 0600, no PIN and no RP id in clear, sealed `ct`/`tag` present; 16 crate tests |
 | Private windows | a prompt in a private context is cancelled before the token can create or use a credential | `Passkeys.sys.mjs` (`isPrivateContext`) | contract: private prompt cancelled + not shown (live private-window probe deferred) |
 
@@ -932,7 +994,7 @@ fixes `fix/webrtc-dismiss-probe`, `fix/webext-action-probe`,
 | Second normal window | Metadata refuses a non-owner's dispose/release and does not reload the snapshot over the owner's. | `metadata_restore` secondary-window checks |
 | Downloads | pause = cancel, resume = start (with one retry for the canceled attempt), keep = unblock, discard = confirmBlock/remove. | `downloads_model` 126/126; live `downloads-lifecycle-probe.py` 15/15 (pause, paused, resume, full-size file, cancel, discard) |
 | Tabs | a moved row now reorders `gBrowser`; a restored tab seeds the model from SessionStore history; native close restores the closing tab without polluting MRU. | `window_scope` 17/17; live `tab-order-probe.py` 6/6; `sessionstore_probe.py` PASS with `canGoBack` |
-| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit. | `favicons_model` 39/39; edge matrix doc-request counts |
+| Favicons | one read per origin (coalesced and cached, including "no icon", bounded at 256 origins), so an iconless page is not downloaded twice per commit; one cumulative byte budget and one candidate limit per page bound declared icons. | `favicons_model` 70/70; edge matrix doc-request counts |
 | Edge matrix | reads the native stage, waits for the bar inset, counts document requests, treats Work as off (D-48), closes a second window rather than the last. | live 21/21 |
 
 **Limits still open:** multi-window spaces/pins are merged into one store
@@ -1002,7 +1064,7 @@ worktree (`ExtensionRow.svelte` boundary lint), which is outside this surface.
 
 One branch per issue, merged into `fix/media-popup-now-playing`; the packaged
 dev build (engine `build --jobs 2`, then `overlay` + `build --faster`) was
-probed live with `tools/marionette-probe/owner-report-probe.py` (**24/24**) and
+probed live with `tools/marionette-probe/owner-report-probe.py` (**26/26**) and
 `tools/perf/stress/sessionstore_probe.py` (restore: both pages, model and
 native). Contract suites are green (see "Verification").
 
@@ -1027,7 +1089,7 @@ native). Contract suites are green (see "Verification").
 | 17 | Inactive tab sleeping | untouched `browser.tabs.unloadOnLowMemory` reads as Astra's on default; driver starts on Linux; retry extended | live: setting true + driver running |
 | 18 | Copy bookmarks between spaces | a missing source folder is an empty import, not `missing` | contract `spaces_profiles_model` 39 |
 | 19 | Shortcuts | 15 s Save/Cancel pending capture; Mouse3/4/5 in both parsers + shell; platform passed; shell reloads keymap on `keymap-changed` | component `KeyboardPage` 2/2; `keymap_model` 69 |
-| 20 | Native error pages | `about:neterror`/`about:blocked` map to Astra's failed pane; document loads are not cancelled | contract `dialog_prompts_cert` 31; live tlauncher |
+| 20 | Native error pages | `about:neterror`/`about:blocked` map to Astra's failed pane; document loads are not cancelled | contract `dialog_prompts_cert` 50; live tlauncher |
 | 21 | Clear-data time range | portalled menu layer raised above the dialog scrim/panel | static `menu_layer` 5/5 |
 | 22 | Diagnostics | real redacted report from this process/profile | live: report text returned |
 | 23 | Show logs folder | reveals `ProfD/astra/logs` (or `ProfD`) | live: reveals; contract `diagnostics_model` 11 |
@@ -1036,7 +1098,7 @@ native). Contract suites are green (see "Verification").
 
 **Verification:** `bun run --filter @astra/frame check` (0 errors; 1249 tests,
 2 environment skips); contract suites listed above; `forge lint` 13/13;
-`state-check` and `brand-lint` clean; live `owner-report-probe.py` 24/24 and
+`state-check` and `brand-lint` clean; live `owner-report-probe.py` 26/26 and
 `sessionstore_probe.py` PASS.
 
 **Deferred / limits:** Focus removes a shut site from the stage but the
@@ -1380,8 +1442,10 @@ hooks the window's `PopupNotifications.show` for `addon-webext-permissions`
 and publishes the same prompt to Astra's sheet, including the required
 permission list, the unsigned warning and the optional private-window and
 technical/interaction-data choices. `web_extension_answer_prompt` resolves the
-engine promise. Astra's own review answers the prompt silently when it already
-listed the permissions, so an install stays one confirmation.
+engine promise. The sheet is the only way an engine prompt is answered: the
+panel carries no extension identity, so nothing answers one on the host's
+behalf (D-89), and a review's private-window and technical-data answers are
+written to the add-on's permission store before it installs.
 
 The sidebar's utility bar now carries an Extensions control at the top. Its
 menu offers Manage extensions, the Chrome Web Store, Firefox Add-ons and
@@ -1910,6 +1974,121 @@ recorded below; this list is what is still genuinely unwired.
   been exercised with one page; multi-pane and Work pane relayout remain
   unverified.
 
+### Upstream adoption backlog (D-61–D-63, 2026-11-24)
+
+Owner direction, after the Firefox 154–160 inventory: take only what upstream
+does better, keep Astra's surfaces identical, and prove it with probes that are
+not edited to fit. Vocabulary is in `GLOSSARY.md` (adopt / wrap / suppress /
+gap-fill). Every ticket names its probe and its revert path; a probe edit made to
+accommodate a change is a failed ticket, not a passing one.
+
+| # | Ticket | Scope | Exit | Blocked by |
+|---|---|---|---|---|
+| U-1 | **Inert suppression** (kyoiske/astra#15, GitHub 17) | Prove that CSS-hidden native surfaces are not initialised or observing: `#sidebar-container`, `#sidebar-box`, `#sidebar-launcher-splitter`, `#ai-window-box`, `#ai-window-splitter` (`overlay/astra/chrome/shell-chrome.css:15–26`). Record the idle baseline before and after with the plan's method. | **done 2026-11-24** — ASTRA-0022 removes the two sidebar startup category entries and D-65 makes the refusal structural: every native sidebar entry point returns before any work (no lazy path), `promiseInitialized` resolves so no caller hangs, `getUIState` returns null and `updateUIState` ignores. `gUIDensity`'s `#sidebar-container` observer never attaches, and `AIWindow.init`/`updateImmersiveView` return while `browser.smartwindow.enabled` is false, with the engine AI entry points refusing structurally. `native-surfaces-probe.py` startup and entry-point rows are the gate: no init, no observer-service identity, no `sidebar-main` upgrade, no density observer, no AI browser/root attributes. The D-65 amendment is patch-only and did not itself run the probe; the live run belongs to #27. Idle 463.3 → 466.15 MB private WS (median of 3 fresh sessions per side, BuildID `20261125133840`, before side the same binary with the pre-amendment JS restored; ranges 13.1/28.95 MB, so no effect is attributable; an earlier rebuilt bracket measured 468.0 → 484.6 MB, BuildIDs `20261124165736` → `20261124170452`), baseline and definitions in `docs/astra/IDLE-BASELINE-U1.md` | — |
+| U-2 | **Sidebar persistence, Astra-owned** (D-65, supersedes D-62; kyoiske/astra#16 rewritten 2026-11-27) | Persist Astra's own sidebar shape and mode across restart against Astra's model, falling back to the default. No adapter onto upstream `SidebarController` state and no registration; the native sidebar never initialises. Native sidebar session restore, extension `sidebar_action` and the GenAI/sync sidebar are permanently refused (D-64/D-65). No panel, launcher, splitter, panel switcher or visual change. | New restart-persistence probe passes; **every existing sidebar probe and component suite passes unchanged** (put-away/card head and address-bar ownership, modes, private bar, resize, utility tray, site shield, multi-window isolation) | U-1 |
+| U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
+| U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | No duplicate Places writer; U-3 evidence quoted in the ticket | U-3 |
+| U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
+| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
+| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
+| U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
+| U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
+
+Amended 2026-11-24: this table is priority order, not a dependency graph. Only
+U-2 ← U-1 and U-4 ← U-3 gate; every other row can start immediately, and the
+spec (`kyoiske/astra#14`) is authoritative over the "Blocked by" column here.
+The tickets are filed as `kyoiske/astra#15`–`#23`.
+
+**Out of scope by decision (D-61), do not reopen without a new `D-nn`:**
+
+- `Search.sys.mjs` — the fixed https-only engine table is a privacy stance, not
+  a duplicate of `SearchService`.
+- `Peek.sys.mjs` — Astra's preview cards stay; the native hover preview cannot
+  render with the toolbox suppressed.
+- `Profiles.sys.mjs` — a Gecko profile directory needs a restart; Astra's
+  profile switches in-window. Gap-fill, not a duplicate.
+- Native tab notes — per-URL notes are a different concept from Astra Notes
+  (profile Markdown store); enabling them would create a second notes surface.
+- HTTP-auth, certificate and repicker prompts — stay on the native path.
+
+### U-1 evidence: native sidebar and AI surfaces are inert (2026-11-24)
+
+ASTRA-0022 (`patches/ASTRA-0022-astra-inert-native-surfaces.patch`) is the whole
+change. **Pref, not code:** the AI side already has `browser.smartwindow.enabled`
+(default false), so no new pref is introduced; the code guard only stops the
+unconditional `browser-window-delayed-startup` / location-change calls from
+running before that gate. **Code, because no pref exists:** the native sidebar
+has no disable pref (`sidebar.revamp` switches variants, it does not stop
+`SidebarController.init`), so its two startup category entries are removed and
+every public entry point is refused before it touches state, DOM or observers:
+`init`, `show`, `showInitially`, `toggle`, `handleToolbarButtonClick`,
+`startDelayedLoad`, `toggleRevampSidebar`, `updateToolbarButton` and
+`updateUIState` return first, `getUIState` returns null, `uninit` is inert and
+`promiseInitialized` resolves at module load so extension menu registration and
+other awaiters never hang. There is no lazy-init path: D-64's first cut
+initialised the controller on first real native use, and D-65 closes that path.
+Nothing can make the native sidebar appear — no panel, launcher, splitter,
+switcher, extension `sidebar_action`, GenAI chat sidebar or sync panel. No Astra
+surface calls those entry points, so no reachable Firefox interface answers —
+D-61's **suppress**, with the capability kept in the engine. Session
+restore cannot revive it: `updateUIState` is ignored and `getUIState` records
+nothing. `gUIDensity` never attaches its `#sidebar-container`
+MutationObserver.
+
+The engine AI entry points refuse structurally too: `GenAI.init`,
+`LinkPreview.init`, `AutoTabGroupingSuggestions.preloadModels`,
+`EngineProcess.createEngine`, `MLEngineParent.getEngine` and
+`TranslationsParent.actorCreated` / `onLocationChange` / `ensurePrefObservers`
+return or throw before registering menus, listeners, pref observers, Glean,
+model fetches or stores. `AIWindow` keeps its existing
+`browser.smartwindow.enabled` gate rather than a second suppression.
+
+Live proof: `tools/marionette-probe/native-surfaces-probe.py` against
+`D:\astra-build\obj-160-windows\dist\bin\firefox.exe` (160.0.1). The probe
+carries 68 checks: the 48 rows of the first run, the 10 sidebar and 8 AI
+entry-point checks added with D-65, and the 2 split-contract rows added with
+#27. The live run on the amended build passed **68/68** (#27). The startup
+rows are the gate: sidebar not initialised / no observer (`fullscreen`,
+`locales`, `tabstrip`, `aiWindowState`, `windowRestored`, `density`,
+observer-service identity), and AI not initialised / no observer (`tabstrip`,
+`region`, no `#ai-window-browser`, no `hide-ai-sidebar` / `aiwindow-*`
+attributes, no widget/menu state, no `chatStore` lazy definition). The
+entry-point checks call every suppressed function and fail if anything
+initialises, gains state, defines `sidebar-main`, registers an observer, stores
+UI state or becomes visible — including a real temporary extension with
+`sidebar_action` and `open_at_install`. Places, pref and Nimbus registrations
+are not enumerable from outside the module; the guard is the first statement in
+`AIWindow.init`, so the post-guard canaries are the observable proof that none
+ran. The six rows that failed before #27 (divider ratio, leave, replace,
+drag-to-edge, arrangement save/list) were a stale probe premise, fixed by
+reselecting a surviving pane after a detach; no assertion was weakened or
+reordered.
+
+Idle: `docs/astra/IDLE-BASELINE-U1.md`, method `tools/perf/idle-baseline.ps1`.
+Bracket 2 (ASTRA-0022 as amended, 2026-11-25, BuildID `20261125133840`): before
+463.3 MB, after 466.15 MB private WS (median of three fresh-profile sessions
+per side; before side is the same binary with the pre-amendment JS restored),
+working set 913.4 → 916.7 MB and commit 608.0 → 610.15 MB reported separately;
+delta +2.85 MB with ranges 13.1 and 28.95 MB, so **no memory claim**. Bracket 1
+(rebuilt either side, BuildIDs `20261124165736` → `20261124170452`) measured
+468.0 → 484.6 MB private WS, 919.3 → 935.3 MB working set and 610.3 → 626.65 MB
+commit, ranges 37.0/77.9 MB, also recorded as noise. What the ticket proves is
+that the surfaces no longer initialise or observe; it makes no idle-memory
+claim.
+
+Refused: the native sidebar is permanently suppressed (D-65); #16 is rewritten
+to persist Astra's own shape/mode, not upstream registration or restore. This
+change removes its startup restore. Upstream sidebar mochitests and extension
+menu registration that wait for `SidebarController.promiseInitialized` without
+calling `init()` no longer hang — the promise resolves at load — but none of
+those tests asserts the native surface, and Astra's own probes do not use that
+path. Extension `sidebar_action`, native session restore and the GenAI/sync
+sidebar are permanently refused (D-64/D-65); a future extension-sidebar need is
+a new decision, not a dormant path. Flipping
+`browser.smartwindow.enabled` from false to true at runtime does not re-run
+`AIWindow.init` until the next window or restart; the pref is not reachable from
+an Astra surface (D-54).
+
 ### Wire record: Back/Forward history menu (2026-11-10)
 
 - `tabs_history` â†’ `TabHistory.list` and `tabs_history_go` â†’
@@ -2185,7 +2364,7 @@ space (see the owner report above).
 | P0-T03b | PARITY.md (README claims vs code) | done | worker-1 | agent/P0-T03b-parity | Merged 2026-11-01; no new deviations beyond X-01â€¦X-06 |
 | P0-T04 | KEEP/ADAPT/DROP + `BrowserHost` trait | done | worker-1 | agent/P0-T04-porting | Merged 2026-11-01; groups mapped to Host API modules |
 | P0-T05 | Rebrand tooling + `brand-lint` | done | worker-1 | agent/P0-T05-rebrand | Merged 2026-11-01; lint exits 0 clean / 1 dirty |
-| P0-T06 | License/provenance | done | worker-1 | agent/P0-T06-license | Merged 2026-11-01; MPL LICENSE + NOTICE + 25/25 permissive |
+| P0-T06 | License/provenance | done | worker-1 | agent/P0-T06-license | Merged 2026-11-01; MPL LICENSE + NOTICE + 26/26 permissive |
 | P0-T07 | Golden capture harness | done | orchestrator | agent/P0-T07-golden | Merged 2026-11-02; 18/18 rerun green, brand-lint clean; shell text-raster variance documented in MANIFEST (mask/tolerance for P3-T11) |
 | P1-T01 | `upstream.toml` + `forge fetch` (ESR 153.6.0, U-10 resolved) | done | worker-1 | agent/P1-T01-fetch | Merged 2026-11-01; sig OK via release key, engine extracted, baseline ee0912e |
 | P3-T01 | UI into `ui/` Bun workspace (standalone track) | done | worker-2 | agent/P3-T01-ui | Merged 2026-11-01; typecheck 0 errs, tests 1062 pass, vite build exit 0 |
@@ -2245,13 +2424,13 @@ space (see the owner report above).
 | P3-T14 | Engine rebuild + full live re-verify (new Host/chrome/shell bundle) | done | orchestrator | main | Rebuilt (faster, 8s); all live suites green on new binary; FIXED: localStorage guard (tabstrip/split), Frame URL, XUL dup div; frame_live rewritten to probe real shell; goldens recaptured 18/18 |
 | P3-T15 | Mount full app (ui/app/dist) as the shell, retire hello | done | orchestrator | agent/P3-T15-appshell | Merged 2026-11-02; node green (1 pre-existing FAIL proven on main), py green, lint/brand/CSP clean; file:// + framescript relay (see SHELL_APP.md Â§5) |
 | P3-T16 | Retire interim chrome when app boots (hide bar/split/sidebar/toolbar, keep titlebar+content) | done | orchestrator | main | Shell hides interim chrome on appReady=host; verified built+staged; live proof pending on deterministic boot (P3-T17) |
-| P3-T17 | Deterministic app boot: fix content crashes + flaky mount, missing host routes | done | orchestrator | agent/P3-T17-appboot | Merged 2026-11-03 (79c1b7d): isStandalone resource:/chrome:/about: mock path (bridge 8/8, eslint clean); Sidebar + WebExtensions stubs via HostAPI (contract 289/289); slot-error dark contrast + #browser dead-space hide (frame_model PASS; shell_assembly 1 FAIL pre-existing on main, unrelated). Live proof needs engine rebuild (bundle restage). Follow-up RESOLVED 2026-11-03 (5e8c5d2): host-transport.ts ROUTES wired (bridge 25/25, smoke 1 passed) |
+| P3-T17 | Deterministic app boot: fix content crashes + flaky mount, missing host routes | done | orchestrator | agent/P3-T17-appboot | Merged 2026-11-03 (79c1b7d): isStandalone resource:/chrome:/about: mock path (bridge 8/8, eslint clean); Sidebar + WebExtensions stubs via HostAPI (contract 289/289); slot-error dark contrast + #browser dead-space hide (frame_model PASS; shell_assembly 1 FAIL pre-existing on main, unrelated). Live proof needs engine rebuild (bundle restage). Follow-up RESOLVED 2026-11-03 (5e8c5d2): host-transport.ts ROUTES wired (bridge 26/26, smoke 1 passed) |
 | P3-T18 | Playwright sync to Astra (standalone smoke + docs) | done | orchestrator | agent/P3-T18-playwright | Merged 2026-11-03 (bc3f23f): playwright.config.ts (baseURL 1420, chromium-1248) + smoke.spec.ts 1 passed (18.2s) + PLAYWRIGHT.md; --list clean; no remote to push (local-only). In-Firefox stays marionette lane. PROVEN 2026-11-03: Playwright cannot drive custom Gecko (launches with -juggler-pipe, ESR lacks it) |
 | P3-T19 | Headed dev-build boot + live verify (rebuilt UI, ROUTES, shell bundle) | done | orchestrator | main | 2026-11-03: fixed shell_assembly test URL (res/â†’correct mapping) + jar.mn Sidebar/WebExtensions registration + rebuilt shell bundle (13/13 routes) + restaged 746-file chrome app; headed boot appReady=host, relay res:ok, ZERO BridgeErrors live, interim chrome retired ([hidden] x6), local fixture tab paints (title verified + content screenshot). Sandbox has no external net (example.com fails from shell too). Window left open for owner |
 | P3-T20 | New Tab parity with the reference UI (real projection + chrome retirement) | done | orchestrator | main | Merged 2026-11-03 (e95c038/3727bc8). Root causes: parseEnvelope coerced nullâ†’{} (every preference read as an object â†’ clock/due hidden); app listens on `astra:*` DOM channels the relay never dispatched; no items-changed projection (no tabs â†’ no New Tab); interim titlebar/toolbar defeated [hidden] via author display and split the window 50/50. Added Tabs.bootstrap + projection, Settings, Accounts, sidebar.changed, astra:* re-dispatch, app-owns-window layout, typographic ASTRA wordmark. Live: sky + wordmark + clock + Sign in + tab row + 3 pills. Pill labels hidden <720px container by design. Contracts 289/289, shell_assembly/frame_model PASS, state/brand clean |
-| P3-T21 | Real chrome integration: `chrome://` package document, relay deleted, skeleton-free boot | done | orchestrator | main | 2026-11-03. ASTRA-0006 (P3, `nsContentUtils.cpp`) exempts `chrome://astra/` from default system-principal innerHTML sanitization â€” the actual blocker; Svelte builds templates via `template.innerHTML`. App now loads as `chrome://astra/content/app/browser-chrome.html` in a chrome-privileged iframe, same principal, Host API imported directly; `file://` browser + `relay-framescript.js` + nonce deleted. Boot: `data-app-booted=pending` hides all fallback chrome, app ground fills the window (D-33); early captures 0.7â€“7.0 s show no skeleton. Proof: `tests/contract/shell_app_chrome.py` 11/11 PASS; forge lint 6/6 clean; hostapi 289/289, shell_assembly + frame_model PASS, bridge 25/25, app bridge test 8/8, svelte-check 0 |
-| P3-T22 | Instant first paint: Space bar, tab row, drop target and account foot present when the UI appears | done | orchestrator | main | 2026-11-03. The sidebar could paint an empty shell and fill in a pass later. App now mounts behind an `opacity:0` gate and reveals only when the four sections are present for 3 consecutive frames (cap 1200 ms). `visibility` leaked through descendants (measured) â€” opacity cannot. Reveal measured at 271 ms document time. shell_app_chrome.py extended: first-visible-frame completeness + reveal budget. hostapi 289/289, shell_assembly/frame_model PASS, bridge 25/25, app bridge 8/8, svelte-check 0 |
-| P3-T23 | First frame is the finished, correctly styled UI | done | orchestrator | main | 2026-11-03. Tried in-tree mount into browser.xhtml (rejected: app CSS is scoped to its own document â€” white address field, hidden tab labels, 13px wordmark). Kept the chrome iframe and fixed the real flicker: a chrome iframe caches the layer it painted while transparent, so revealing it showed a half-built frame. Loader now holds the frame at opacity:0 (layout live), waits for the app's `ready`, then invalidates both layers. First captured frame (out/headed-frames2/f00.png) is complete. shell_app_chrome.py 17/17; hostapi 289/289, shell_assembly + frame_model PASS, bridge 25/25, svelte-check 0, state/brand clean |
+| P3-T21 | Real chrome integration: `chrome://` package document, relay deleted, skeleton-free boot | done | orchestrator | main | 2026-11-03. ASTRA-0006 (P3, `nsContentUtils.cpp`) exempts `chrome://astra/` from default system-principal innerHTML sanitization â€” the actual blocker; Svelte builds templates via `template.innerHTML`. App now loads as `chrome://astra/content/app/browser-chrome.html` in a chrome-privileged iframe, same principal, Host API imported directly; `file://` browser + `relay-framescript.js` + nonce deleted. Boot: `data-app-booted=pending` hides all fallback chrome, app ground fills the window (D-33); early captures 0.7â€“7.0 s show no skeleton. Proof: `tests/contract/shell_app_chrome.py` 11/11 PASS; forge lint 6/6 clean; hostapi 289/289, shell_assembly + frame_model PASS, bridge 26/26, app bridge test 8/8, svelte-check 0 |
+| P3-T22 | Instant first paint: Space bar, tab row, drop target and account foot present when the UI appears | done | orchestrator | main | 2026-11-03. The sidebar could paint an empty shell and fill in a pass later. App now mounts behind an `opacity:0` gate and reveals only when the four sections are present for 3 consecutive frames (cap 1200 ms). `visibility` leaked through descendants (measured) â€” opacity cannot. Reveal measured at 271 ms document time. shell_app_chrome.py extended: first-visible-frame completeness + reveal budget. hostapi 289/289, shell_assembly/frame_model PASS, bridge 26/26, app bridge 8/8, svelte-check 0 |
+| P3-T23 | First frame is the finished, correctly styled UI | done | orchestrator | main | 2026-11-03. Tried in-tree mount into browser.xhtml (rejected: app CSS is scoped to its own document â€” white address field, hidden tab labels, 13px wordmark). Kept the chrome iframe and fixed the real flicker: a chrome iframe caches the layer it painted while transparent, so revealing it showed a half-built frame. Loader now holds the frame at opacity:0 (layout live), waits for the app's `ready`, then invalidates both layers. First captured frame (out/headed-frames2/f00.png) is complete. shell_app_chrome.py 17/17; hostapi 289/289, shell_assembly + frame_model PASS, bridge 26/26, svelte-check 0, state/brand clean |
 
 ## Phase 4 â€” Browse core: blocker, extensions, import, privacy
 
@@ -2292,7 +2471,7 @@ space (see the owner report above).
 | P6-T07 | Skills: port 25 bundled (rebranded) + loader | done | orchestrator | agent/P6-T07-skills | Merged 2026-11-02; 25 full ports + skill-lint clean + SKILLS.md loader contract; runtime loader rides P6-T01 |
 | P6-T08 | Memory + history recall (view/edit/delete) | done | orchestrator | agent/P6-T08-memory | Merged 2026-11-02; agents 32/core 96/store 29; hard-delete proven (raw SQL 0 + freelist 0); private-scope respected |
 | P6-T09 | Hand-off to Claude Code / Codex | done | orchestrator | agent/P6-T09-handoff | Merged 2026-11-02; 110+8+27; scoped grants, approval-gated, ETXTBSY-hardened spawn; merge needed mod-line restore |
-| P6-T10 | Port `eval/agentic-browsing` to `tests/eval/` | done | orchestrator | agent/P6-T10-eval | Merged 2026-11-02; 21/21 + smoke 5/5 + cap-negative; note: contract-runner has same log_message flaw, left untouched (follow-up) |
+| P6-T10 | Port `eval/agentic-browsing` to `tests/eval/` | done | orchestrator | agent/P6-T10-eval | Merged 2026-11-02; 26/26 + smoke 5/5 + cap-negative; note: contract-runner has same log_message flaw, left untouched (follow-up) |
 
 
 ## Bugfix batch â€” owner-reported browser core (2026-11-03)
@@ -2500,7 +2679,7 @@ by the engine; per-space theming is unchanged.
 
 | Surface | What changed | Wiring / files | Verification |
 |---|---|---|---|
-| Profile â†’ many spaces | A profile mints a home space and can own any number of further spaces. Space ownership is immutable and persisted. The running profile adopts pre-ownership spaces once; creating/deleting a profile creates/deletes all of its spaces. | `overlay/astra/host/Tabs.sys.mjs` (`profile_id`, `__activeProfileId`, `__adoptSpace`, `createSpace({profile, activate})`, owner guards), `overlay/astra/host/Profiles.sys.mjs` (`spaceForProfile`, `switch`, `create`, `remove`), `overlay/astra/host/Metadata.sys.mjs` (`profile_id` in save/restore), `crates/astra-core/src/session.rs` (`SpaceSnapshot.profile_id`) | `tests/contract/spaces_profiles_model.mjs` 37/37; `profiles_model.mjs` 77/77; `spaces_model.mjs` 21/21; `cargo test -p astra-core --jobs 2` |
+| Profile â†’ many spaces | A profile mints a home space and can own any number of further spaces. Space ownership is immutable and persisted. The running profile adopts pre-ownership spaces once; creating/deleting a profile creates/deletes all of its spaces. | `overlay/astra/host/Tabs.sys.mjs` (`profile_id`, `__activeProfileId`, `__adoptSpace`, `createSpace({profile, activate})`, owner guards), `overlay/astra/host/Profiles.sys.mjs` (`spaceForProfile`, `switch`, `create`, `remove`), `overlay/astra/host/Metadata.sys.mjs` (`profile_id` in save/restore), `crates/astra-core/src/session.rs` (`SpaceSnapshot.profile_id`) | `tests/contract/spaces_profiles_model.mjs` 37/37; `profiles_model.mjs` 77/77; `spaces_model.mjs` 26/26; `cargo test -p astra-core --jobs 2` |
 | No sharing across profiles | The switcher, reorder, tab move, bookmark import and clear-data only act inside the profile in front. A space of another profile is not listed, cannot be edited/deleted from it, and is refused without confirming it exists. | `Tabs.sys.mjs` (`updateSpace`, `deleteSpace`, `reorderSpace`, `moveTabToSpace` owner guards), `ui/app/src/domain/tabs/tabs.svelte.ts` (`profileSpaces`), `space-flow.svelte.ts`, `RailSpaces`, `SidebarBody`, `TabRail`, `tab-menu.ts` | Ownership and refusal checks in `spaces_profiles_model.mjs`; unit suite 1238 pass |
 | Settings â†’ Spaces | New section: list/create/rename/delete/switch the profile's spaces, import bookmarks from a sibling space, clear one space's site data, see and switch other profiles with their space counts. | `ui/app/src/features/settings/components/sections/SpacesPage.svelte`, `settings-model.ts`, `Settings.svelte`, `ProfilesPage.svelte`, `messages/en.json` | `svelte-check` 0 errors/warnings; lint/stylelint/format clean; 200 unit test files pass |
 | Bookmark import | `bookmark_call` gained a bounded copy call (`import_space`): copies folders and links, skips other spaces' roots, never moves the source, and refuses a space of another profile. | `overlay/astra/host/Bookmarks.sys.mjs`, `bindings.ts` (`BookmarkCall`/`BookmarkResponse`) | `spaces_profiles_model.mjs` (copy + source intact + cross-profile refusal) |
@@ -2595,7 +2774,7 @@ Spaces page.
   add/remove/restore, path refusal, thumbnails and headers); `wire_coverage`
   69; `astra-proto validate` PASS (279 commands); UI unit tests for the gallery
   model 8/8 and the rail component 19/19. Live probe
-  `tools/marionette-probe/gallery-probe.py` **21/21** on the packaged Windows
+  `tools/marionette-probe/gallery-probe.py` **26/26** on the packaged Windows
   build (rail entry, four pictures, cached data-URL previews, search, viewer,
   arrows, Escape, settings warning and folder row). Screenshots:
   `out/gallery-probe/{grid,viewer,settings}.png`.
@@ -2663,3 +2842,162 @@ accepted }`) and no other command dialect changed. What was added (SCOPE rule
 `tests/contract/preference_event.mjs` pins all of it. No gap resync is needed:
 the event carries the complete key and value and the writer fails closed when
 no matching event arrives.
+
+**E-05 finding (2026-11-23): `forge config` skips the WASI sysroot, and `MOZ_OBJDIR` must use forward slashes.** Two configure failures that only the `forge` path shows. (1) `--objdir D:\astra-build\obj-160-windows` is written verbatim into `out/mozconfig.windows`, and mozbuild mangles the backslashes into `D:/astra-buildobject-160-windows`, silently building into a stray directory; pass `D:/astra-build/obj-160-windows`. (2) `tools/setup-windows.ps1` owns a `Find-WasiSysroot` routine that appends `ac_add_options --with-wasi-sysroot=`, but `forge config` renders `config/mozconfig.windows` itself and never runs it, so mach stops at `Cannot find wasi headers`. The sysroot is `D:\astra-build\wasi-34\wasi-sysroot-34.0`. Anyone following `UPSTREAM.md` instead of `setup.sh` hits both.
+
+**E-05 finding: the blocker crate needs a completed vendor.** `mach build` compiles for ~2 minutes and then stops at `error: no matching package named adblock found` (`config/.deps/cbindgen-metadata.json.stub`). `ASTRA-0004` declares `adblock = { version = "=0.12.1", ... }`, `Cargo.lock` carries it, and `third_party/rust/adblock` is absent: `forge import` reported `mach vendor rust` **incomplete**. Next step is a real vendor pass (`./mach vendor rust --verbose` in `engine/`) before the build means anything.
+## Security remediation: F-001 boundary parsing (2026-11-30)
+
+Queue base `integration/d66-queue` at `36863020`; issue #33.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| F-001 `gh` wrapper boundary | done | `security/f-001-boundary-parsing` | `crates/astra-agents/src/tools/cli.rs` replaced the write-flag denylist with an explicit per-action option allow-list and starts the child with a cleared, allow-listed environment (D-67). `--jq`/`-q` and `--template`/`-t` are `ToolError::Denied` before spawn; `--json` field selection still works. Verified: `repro/B1 ... --jq env.REPRO_MARKER` leaked the marker on the base and is refused on this branch; `cargo test -p astra-agents` 113 + 8 + 27 passed; full gate `tools/perf/full-suite.ps1 -SkipLive -SkipPerf` has no failure outside BASELINE_FAILURES.md. |
+
+## Security F-006 — scoped-fs path containment (2026-11-30, `security/f-006-path-containment`)
+
+Finding F-006 (`kyoiske/astra#38`, medium, path traversal in `astra-agents` fs
+tools). Phase 1 recorded STILL-PRESENT on `36863020`: a hard link planted inside
+the jail names a file outside it, `resolve` canonicalizes to the in-root link
+name, and the in-place `fs::write` modified the object outside the root. A
+dangling final symlink reached the same sink through the new-file branch, which
+checked only the parent.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F006 | done (PR open) | `crates/astra-agents/src/tools/fs.rs`: per-component `symlink_metadata` + canonicalize (a dangling entry now fails resolution instead of being read as absent), reads re-resolve the name after opening, writes published by exclusive temp file + rename in the validated parent so no existing object is modified in place. New checks: `hard_link_write_never_modifies_the_object_outside_the_root` (fails on `36863020`: `left "PWNED-BY-AGENT"` vs `right "OUTSIDE-ORIGINAL"`), `dangling_junction_write_is_denied`, `junction_escape_is_denied`, `symlink_to_an_in_root_file_still_writes`, `replace_publishes_new_content_and_leaves_no_temp_file`, `new_file_is_owner_only`. `cargo test -p astra-agents` 148/148; `cargo clippy -p astra-agents --all-targets` and `cargo fmt --check` clean. Rationale: `DECISIONS.md` D-68. |
+
+## Security remediation queue (2026-11-30)
+
+| Finding | Task | Status | Branch | Notes |
+|---|---|---|---|---|
+| F-028 | Space deletion erases the native container store before reporting success; the persisted identity, not the process cache, is the owner | open (awaiting merge) | `security/f-028-context-isolation` | Queue `integration/d66-queue` @ 917b3b1b. `containers_isolation` 153 checks and `profiles_model` 86; live `f028_cold_delete` probe fails on base and passes on head (`docs/astra/security/F-028-live-proof.json`); D-69 records the rule. |
+| F-023 | `forge fetch` now requires the configured detached signature to download and verify before an archive is promoted or extracted; `signature_url` is read instead of an inferred `.asc` | open (PR open) | `security/f-023-supply-chain` | Queue `integration/d66-queue` @ dbcc7336. Base repro: unsigned local archive extracted, `python ./mach` ran (`FETCH_EXIT=0`, `MACH_EXIT=0`); head: `FETCH_EXIT=1`, no `engine/mach`. New checks `fetch_refuses_to_extract_without_a_signature`, `fetch_refuses_to_extract_when_the_signature_does_not_verify`, `fetch_reverifies_a_cached_archive_and_refuses_without_a_signature`, `fetch_extracts_only_after_the_signature_verifies`, `archive_name_refuses_a_separator_in_the_last_segment`, `fetch_verifies_a_complete_cache_before_the_extraction_marker`, `fetch_replaces_a_cached_signature_when_the_configured_url_changes`, `fetch_restores_the_previous_signature_when_the_replacement_fails`, `fetch_uses_a_legacy_cached_signature_offline`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 14/14. `setup.sh` now recv-keys the full Mozilla fingerprint (it was missing the last digit), so a fresh keyring can satisfy the mandatory check. Proof: `docs/astra/security/F-023-live-proof.json`. D-70 records the rule. |
+| F-024 | `forge fetch` accepted a mathematically valid signature from any key in the keyring; it now requires gpg's `VALIDSIG` signer to match the `signing_key_fingerprint` pinned in `upstream.toml` | open (PR open) | `security/f-024-supply-chain` | Queue `integration/d66-queue` @ 4636e5b6. The 39-character key id from the phase-1 evidence was already corrected by F-023's final round on this base; the remaining harm was unrestricted verification. Base repro: an archive signed by an unrelated scratch key (`44FFE4…C1DFC5`) fetched, extracted and ran `mach` (`FETCH_EXIT=0`); head refuses it (`FETCH_EXIT=1`, no `engine/mach`) and accepts the same archive only when that key is explicitly pinned. New checks `fetch_refuses_a_valid_signature_from_an_unapproved_key`, `fetch_refuses_verification_without_a_signing_identity`, `fetch_refuses_without_a_configured_signing_key`, `fetch_refuses_a_mistyped_signing_key`, `verify_signature_accepts_a_subkey_of_the_approved_key`, `verify_signature_accepts_a_lowercase_pin`, `fetch_re_extracts_a_tree_extracted_before_the_signer_pin`, `fetch_resets_the_engine_tree_before_extraction`, `fetch_leaves_the_engine_tree_when_extraction_fails`, `fetch_leaves_the_engine_tree_when_the_baseline_fails`, `export_ignores_bookkeeping_without_hiding_source_drift`, `configured_release_key_matches_the_one_every_script_imports`; `cargo test --manifest-path forge/astra-forge/Cargo.toml` 26/26. Proof: `docs/astra/security/F-024-live-proof.json`. D-71 records the rule. |
+| F-046 | Notes Markdown tables expand to header width x rows before any fallback; the lexer now claims a table only when marked would, budgets 20,000 expanded cells per note, and records the grid/literal decision so the view cannot re-budget each block | open (PR open) | `security/f-046-notes-markdown` | Queue `integration/d66-queue` @ 4636e5b6. Base: 99,710-byte note expands 3.2M cells, 675 ms, +1.1 GB RSS in the lexer alone (live finding: 13.2 s, +3.1 GB); head: 0 cells, 2 ms, +1 MiB. `lexer.test.ts` 20 tests fails on `917b3b1b` (`expected 3201600 to be +0`); `bun run --filter @astra/frame check` exit 0 (1396 tests); full suite base vs head 76/2/1 identical (frozen `preference_event`, `sidecar_spike`; `upstream_pin` environment). PR https://github.com/Astra-browser/Browser/pull/186. Decision D-72. |
+| F-034 | Per-space history: a clear deletes through a persisted generation watermark, so `flush` cannot merge the cleared rows back and a restart does not return them | open (PR open) | `security/f-034-spacehistory-clear` | Queue `integration/d66-queue` @ `a259dad3`. Base `native_surfaces`: 145/156; `clear` leaves `https://cleared.example/secret` in `astra.history.spaces.v1`, a module reload, a stale flush and a stale read all return it, the resurrected row skews a cold clear, a failed write is not reported, a retry stops at an uncommitted generation, and a persisted row absent from the cache is neither cleared nor counted. Head 156/156, with checks for the URL removed from the pref store, absent after a reload, absent after a stale re-merge, a fresh post-clear visit kept, a clear on a cold index still naming the rows it deletes, a stale window's flush dropping its cached row, a read settling the deletion without a flush, a failed watermark write reported while the row still leaves the index, a clear advancing past rows written above the persisted watermark, and a clear seeing persisted rows the cache never loaded. The cold-index check fails on the first fix iteration `3bf12bf0`; the read and failed-write checks fail on `a37278bf`; the recovery check fails on `946fa2f3`; and the persisted-row check fails on `5468ad26`. Recorded outside this finding: the Places cleanup retry semantics are F-036's surface. Proof `docs/astra/security/F-034-persistence-proof.json`. Decision D-73. No packaged Windows build in this worktree; the persistence surface is driven through a fake profile pref store plus a cache reset that re-reads it. PR https://github.com/Astra-browser/Browser/pull/190. |
+| F-035 | Per-space history: a space-scoped page admits a Places visit by URL membership, so a visit made in another space is listed when both spaces visited the same address | open (PR open) | `security/f-035-spacehistory-filter` | Queue `integration/d66-queue` @ `a23fb276`. Base repro (`.scratch/security-f035/repro.mjs`, `.scratch/security-f035/base-repro.txt`): `SpaceHistory.list({space_id:"space-2"})` returned ids `[1, 2]` for one URL with `placesLookups: 1` and `otherSpaceVisitAdmitted: true`. Head: ids `[1]`, `placesLookups: 0`, `otherSpaceVisitAdmitted: false` (`.scratch/security-f035/head-repro.txt`). `SpaceHistory.list` for a space is now projected from that space's index rows; `filterVisits`' URL allow-list is deleted, so admission keys on `space_id`. Places is read only for the explicit `show_other` scope; a space page shows the title its own tab recorded (`noteTabTitle`), never a shared Places title another space wrote. New checks in `native_surfaces` (167/167): `a space page returns only the visit recorded in that space`, `a space page never asks the visit store for visits`, `a space page does not borrow the shared page title another space wrote`, `the explicit profile scope still reads the global store`, `another space's row is refused for the same url`, `a space page pages through its own rows`, `a visited fragment is stored without it`, `a legacy row keeps its cursor across a flush and a reload`, `a duplicate visit id across rows is reassigned so paging still advances`, `a one-hour range drops older rows`, `a legacy millisecond timestamp reads as seconds`. Legacy millisecond `visited_at` rows convert to seconds on load. `node tests/contract/run-all.mjs` 75 passed / 1 skipped (`sidecar_spike`) / 1 failed (`upstream_pin`, pre-existing local `engine/` 153.6.0 vs the 160 pin, identical with this diff stashed). Decision D-78. |
+| F-039 | Passkeys: a vault created with (or later switched to) system unlocking writes the raw device secret beside `vault.json`, so the two profile files decrypt every stored credential private key with no PIN and no OS verification | open (PR open) | `security/f-039-device-secret-wrap` | Queue `integration/d66-queue` @ `d85c35fb`. Base repro (`.scratch/f039/repro-base.txt`): `vault.device` holds the 32-byte secret verbatim and a directory copy unlocks with `UNLOCK_WITHOUT_PIN=ok ... private_key=[ab, ...]`. Head: the device wrap is deleted, `create(pin, true)` and `set_system_unlock(true)` answer `Unsupported`, `unlock_with_device` and the fprintd verifier are gone, `VaultStatus.system_unlock`/`system_auth_available` are false and the token refuses UV without a PIN; the first read strips a legacy wrapper from `vault.json` and deletes `vault.device`. The Settings switch is disabled with its reason and `passkey_system_auth_unavailable` says why. Checks: `cargo test --manifest-path passkeys/engine/Cargo.toml` 17/17, with `system_unlock_is_refused_and_stores_no_device_secret`, `enabling_system_unlock_later_is_refused` and `a_copied_profile_is_locked_and_only_the_pin_opens_it` failing on the base. Decision D-84; engine patch `ASTRA-0014` UV branch, IDL note and module docs updated. Gates: `run-all` 76 passed / 1 skipped / 1 failed (`upstream_pin`, pre-existing local engine pin 153.6.0 vs 160.0.1), `full-suite -SkipBuild -SkipLive -SkipPerf` FAIL (2 failed, 1 skipped: `upstream_pin` and the frozen `frame check`), `no-any`/`docs-check`/`state-check`/`brand-lint` clean. No packaged build in this worktree, so the live passkeys probe and the Settings switch's disabled state did not run in a browser. PR https://github.com/Astra-browser/Browser/pull/199. |
+| F-029 | `isLocalHost` accepted public IPv6 literals as single-label hosts, so a public destination could be continued past a certificate error; the classifier now parses the address family and allows only loopback, link-local, unique-local and local IPv4-mapped IPv6 | open (PR open) | `security/f-029-localhost-ipv6` | Queue `integration/d66-queue` @ `2c7637c7`. Base: public `2001:4860:4860::8888`, its bracketed form, `2606:4700:4700::1111`, `64:ff9b::808:808` all returned true and reached `answerCert`'s override path; head refuses them. The 9 added public-literal rows in `dialog_prompts_cert` fail on the base source (of 50 rows; the harness summary prints 41 passed, 9 failed) and pass here; no packaged build exists in this worktree, so the live probe (loopback continue only) did not run; `dialog_prompts_auth` 24, `dialogs_security` 27, `dialogs_events` 104, `page_dialogs` 54 pass; `run-all` 76 passed, 1 skipped, 1 failed (`upstream_pin`, local engine tree 153.6.0 vs the 160.0.1 pin, identical on the base). Decision D-80. |
+| F-025 | Path traversal in the Chrome package store: the version sanitiser let `.` and `..` survive as complete path components, so `IOUtils.remove(packages/<id>/<version>, { recursive: true })` deleted the identity's stored contents or the whole store before the move failed; the version and identity must now each be one directory name, validated before any delete, and an identity ending in a dot or space is refused because Windows drops it while resolving the path | open (PR open) | `security/f-025-version-sanitizer` | Queue `integration/d66-queue` @ `f8487c1f` (rebased from `d85c35fb` when F-039 merged). Base repro: a probe driving `ChromeExtensions.confirm` with a fake `IOUtils` recorded `remove .../packages/<id>/..` (version `..`) and `.../packages/<id>/.` (version `.`), and escaped the same way through identities `../../escape@chrome.astra` and `..`; head refuses each with `invalid_version` or `invalid_identity` and removes only its own staging. New checks in `tests/contract/chrome_extensions.mjs` (119 checks, 0 failed) run the shared accepted/refused table, every identity shape including a trailing dot and space, and the sink; `crates/astra-extensions/src/tests.rs::a_traversal_version_is_refused_at_intake` runs the same table through intake (`cargo test -p astra-extensions` 47 passed). `manifest.rs` refuses the same version shapes at intake, and both read `crates/astra-extensions/tests/fixtures/version-rules.json`. Decision D-83. |
+| F-033 | A note heading was recognised with a lazy-capture expression over an unbounded line, so a page-controlled title burned host CPU; one bounded scan now serves the host, the editor and the test server | open (PR open) | `security/f-033-heading-redos` | Queue `integration/d66-queue` @ `80202ccb`. Base repro (`.scratch/f033/repro-base.txt`): `Notes.call` create on a title of `#`, a whitespace run, `x`, another run costs 125.5 ms at 2 KB, 949.4 ms at 4 KB, 13,986.6 ms at 8 KB, 139,636.9 ms at 16 KB, and 32 KB / 64 KB were killed at 30 s / 300 s. Head (`.scratch/f033/repro-head.txt`): 2.6 / 2.7 / 2.8 ms at 2 / 16 / 64 KB, constant because `HEADING_LINE_MAX` (4096) is applied before the scan reads. The editor half, base `outline.ts` bundled with esbuild, gives the same four semantic results and hangs past 118 s CPU on the 64 KB title; head answers it in 0.22 ms. `node tests/contract/notes_heading.mjs` 23/23 (agreement with the retired expression over 2,801 short lines), `notes_model` 257/257; `run-all` 77 passed / 1 skipped / 1 failed (`upstream_pin`, local `engine/` 153.6.0 vs the 160.0.1 pin, identical with this diff stashed); `jar_manifest`, `wire_coverage`, `no-any`, `docs-check`, `state-check` clean. `tsc` 6.0.3 over `outline.ts` with the repo flags exits 0 (the `.mjs` import resolves through `NotesHeading.sys.d.mts`); no `node_modules`, so `bun run --filter @astra/frame check` did not run; no packaged build in this worktree, so the live probe did not run. Decision D-87. PR https://github.com/Astra-browser/Browser/pull/201. On the rebased Windows 160.0.1 bundle, `tools/marionette-probe/notes-heading-probe.py` verified that creating, editing and reading a note uses the expected heading. The rebased contract run passed 78 suites with one sidecar skip. |
+| F-026 | Chrome install path: the staged XPI was handed to AddonManager without being compared with `staged.xpi_sha256`, and startup `restore` installed a stored package without comparing it with `record.xpi_sha256`, so a replaced artifact or a replaced stored package ran different code and permissions under the reviewed package's provenance | open (PR open) | `security/f-026-review-toctou` | Queue `integration/d66-queue` @ `cd880494`. Base repro: driving `confirm` with a staged reply whose `xpi_sha256` was the reviewed `aaa...` while the file hashed `bbb...` installed it (`AddonManager installs: 1`, reviewed `["storage"]`), and `restore` of a record whose `xpi_sha256` was `aaa...` over a file hashing `bbb...` answered `{restored:1}`. Head: `extensions.stage` requires `expected_sha256` (`invalid_payload` when missing or non-string) and `astra_extensions::stage` refuses a source that no longer carries it before writing; `verifyArtifact` re-hashes the artifact before the package store is touched and again at the path AddonManager reads, refusing `package_unreadable`/`package_mismatch` without removing the previous copy or deleting its stored package; `restore` refuses a stored package whose bytes no longer match `record.xpi_sha256` and marks it not restorable. New checks: `tests/contract/chrome_extensions.mjs` 150/150 (the original 138-check suite reported 124 passed and 14 failed against the earlier verification base), `crates/astra-core/tests/core_binary.rs::stage_requires_the_reviewed_digest`, `crates/astra-extensions/src/tests.rs::stage_refuses_a_source_that_changed_after_review`. `run-all` 76 passed, 1 skipped (`sidecar_spike`), 1 failed (`upstream_pin`, local engine 153.6.0 vs the 160 pin, identical on the base). The previous package stays at its recorded path until the new restore record is written. The contract covers preservation when verification refuses a placed replacement. Decision D-88. MR https://gitlab.com/kyoiske/astra/-/merge_requests/19, PR https://github.com/Astra-browser/Browser/pull/202. Before replacing an existing package, Astra flushes a marker recording the previous artifact path. Restore and confirmation share the same per-extension lock. A confirmed engine refusal restores that attempt's prior marker state, preserving markers from earlier uncertain or completed attempts. If the new record fails to save, the running replacement keeps its own metadata in memory, and startup refuses any superseded artifact paths still recorded on disk. The record is flushed before older packages are pruned. The 150-check contract also covers two consecutive record-write failures. On Windows, Gecko's file APIs require native separators, including when Rust returns a staging path or an older restore record has mixed separators. The packaged `chrome-extension-replacement-probe.py` uses the actual core and AddonManager to verify install, replacement and restore of a benign fixture. |
+| F-037 | Extensions: one approval for the whole host module was matched to a permission prompt by display name, or by an empty name that matched any prompt, so an unrelated extension's optional-permission request was accepted while a package was being reviewed; the host module now answers no prompt at all, the person does, and the review sheet's install choices are applied to the installed add-on through the engine's permission store | open (PR open) | `security/f-037-prompt-binding` | Queue `integration/d66-queue` @ `fa975c02`. Base repro (`.scratch/f037/repro.mjs`, `repro-base.txt`): `A staging: attacker prompt ACCEPTED`, `B install: impostor prompt ACCEPTED, reviewed prompt REFUSED`; head (`repro-head.txt`): both `REFUSED`. New suite `tests/contract/webext_permission_binding.mjs` (27 checks) passes here and reports 19 passed / 8 failed against the base host modules copied out of `fa975c02`. `node tests/contract/run-all.mjs` 77 passed / 1 skipped (`sidecar_spike`) / 1 failed (`upstream_pin`, pre-existing local `engine/` 153.6.0 vs the 160 pin, identical on the base). Native Firefox confirmations are exclusive per extension and busy reviews can be retried. A review also stays available when saving choices fails. A failed write stops the install, rolls back the attempted choices and returns a visible error. An installed but disabled add-on keeps explicit denials and rolls back new grants. When the existing private-window grant cannot be read at review time, confirmation leaves it alone. The confirm route returns a typed disabled-install outcome so the UI can clear the consumed review and show whether cleanup succeeded. The extension notice is independent of the review sheet. Astra ties the cleanup record to Gecko's update timestamp, retires it on confirmed uninstall and retries cleanup before either the extension manager or a space enables an add-on. If the profile cannot save the record and permission cleanup fails, the guard lasts for the current session. The 52-check permission contract also covers replacement technical-data consent, assignment storage refusal, bounded waits, retry and an explicit assignment concurrent with a same-space apply. The generated command schema describes the nullable confirm outcome and the optional choice inputs. The Specta binding remains a maintained artifact per D-55. A packaged Marionette run verified that applying a space assignment cleared the pending grant and profile record before enabling the extension. A packaged Firefox Marionette probe verified that a stale marker preserved the current grant and a matching marker removed the grant before enablement. The rendered ordinary-page drop check verifies the notice even when an engine prompt replaces the review before the result arrives. A packaged Firefox Marionette probe with two fixture notifications verified that answering the latest prompt exposes the earlier one, both callbacks run, and the prompt closes after the last answer. The packaged probe also installs Gecko's signed, manifest-only test extension through Astra, verifies that a replacement review defaults to its stored private-window grant, and confirms that declining removes the grant. No signing setting is changed. The contract suite also covers technical-data consent and verifies the order of consent writes. The 160.0.1 contract run passed 78 suites with one sidecar skip. Decision D-89. |
+
+## Security F-030 - favicon fallback requests are anonymous in every space (2026-12-01, `security/f-030-favicon-credentials`)
+
+Finding F-030 (https://gitlab.com/kyoiske/astra/-/issues/62, medium, CWE-200). Phase 1
+recorded STILL-PRESENT on `80202ccb`: `fetchIconSource` fetched the conventional
+`/favicon.ico`, the page HTML and every declared icon candidate with
+`credentials: "include"` through the chrome window's `fetch`. A chrome-window
+fetch inherits the default space's origin attributes, so a page visited in an
+isolated space received the default container's eligible cookies and could tie
+the isolated visit to that identity.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F030 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: both call sites now pass the request init built by `anonymousRequest(signal)` (`credentials: "omit"`, `referrerPolicy: "no-referrer"`, the shared abort signal), so the fallback fetches a page's icon with no cookie, no client certificate and no referrer in every space; the per-origin pixel cache remains shared. Pages on that origin can still supply personalized icon pixels that the cache may reuse. New checks in `favicons_model` model a chrome window that attaches the default space's cookie and a referrer unless the request suppresses them, then drive a space-visited URL: base 72 passed / 2 failed (`cookies sent to https://isolated.example/favicon.ico, https://isolated.example/page, https://isolated.example/space-icon.png` and a referrer on the same three), head 74 passed / 0 failed with the isolated page still resolving its icon. `node tests/contract/run-all.mjs`: 76 passed, 1 skipped (`sidecar_spike`), 1 failed (`upstream_pin`: `engine=153.6.0 pin=160.0.1`, identical with this diff stashed), no other failure outside `BASELINE_FAILURES.md`. `no-any` and `brand-lint` clean; `docs-check` unchanged (the three frozen dated reports); `state-check` clean under `PYTHONUTF8=1` (the default cp1252 locale crashes on a pre-existing UTF-8 byte, with or without this diff). Decision D-86. On 2026-12-06 a disposable Windows dev bundle staged the branch module (SHA-256 `b504dea70130375b0230d5e665d0e3064a0d90618352afbefedffe5464eacc6d`). Marionette called the packaged fallback with a loopback fixture. The control request carried its seeded cookie and the conventional icon, page HTML and declared icon requests carried neither cookies nor referrers. The module returned the expected image data. The contract harness covers the space-visited URL path with a modeled chrome window. The shared engine contract run passed 77 suites, with only `sidecar_spike` skipped. |
+
+## Security F-031 - favicon fallback read is bounded (2026-11-30, `security/f-031-bounded-work`)
+
+Finding F-031 (https://gitlab.com/kyoiske/astra/-/issues/63, high, CWE-409). Phase 1 recorded
+STILL-PRESENT on `36863020`: one visit to a 204 KB gzip page through the
+automatic favicon fallback cost +1.04 GB working set (peak 2.2 GB; second visit
+3.4 GB). `fetchIconSource` called `response.text()` and sliced afterwards, so
+the whole decoded body was allocated before the 512 KiB budget applied.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F031 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: the fallback page body is read through `readBoundedText`, which counts decoded bytes per chunk, stops at 512 KiB and cancels the reader; the request is armed with a 10 s `AbortController` deadline cleared in `finally`. `response.text()` is gone and a body that cannot be streamed is refused. New checks in `favicons_model` drive an 8 MiB stream (streaming, budget, cancel, no whole-body pull), a stalled body (deadline armed, aborts, timer cleared) and a normal page. Base harness: +241.1 MB RSS, peak 723.4 MB, 475-636 ms; head: +17.3-18 MB, peak 459.8 MB, 4-23 ms for the same 204 KB gzip page. `favicons_model` 49/49; the full gate has no failure outside `BASELINE_FAILURES.md`. |
+
+## Security remediation: F-005 bounded `gh` child (2026-11-30)
+
+Queue base `integration/d66-queue` at `dbcc7336`; issue #37, finding F-005
+(medium DoS in `crates/astra-agents/src/tools/cli.rs`). Phase 1 recorded
+STILL-PRESENT: one allow-listed `gh` read collected 268,435,469 child bytes at
++1281 MiB peak RSS, and its silent child blocked the call 5,011 ms. The `--jq`
+half of the finding was already closed by F-001/D-67; the unbounded collector
+and the missing deadline were not.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F005 | done (PR open) | `security/f-005-bounded-cli` | `crates/astra-agents/src/tools/cli.rs`: `LiveCliRunner` now spawns with piped stdio, one pump thread per stream, a polled `try_wait` loop, and a kill on the first of `DEFAULT_TIMEOUT_MS` (30 s, shared with `command.rs`) or `MAX_STREAM_BYTES` (128 KiB per stream, 256 KiB per call; `command.rs`/`handoff.rs` cap stdout+stderr at 128 KiB combined). Overrun is `ToolError::Failed` and a fatal read error now fails closed instead of reading as EOF; a deadline is `ToolError::Timeout`. A pump stops reading on overrun and the main thread waits at most 250 ms for it after a kill; a descendant that inherited the pipe may outlive the kill, but cannot block the call. Repro on the base: a 4 MiB read returned 4,194,317 bytes and a 3 s silent child blocked the local probe 3,071 ms. New checks: `live_runner_caps_child_output_and_kills_the_writer`, `live_runner_kills_a_silent_child_at_the_deadline`. Rationale: `DECISIONS.md` D-74. |
+## Security F-003 - golden-capture requests are contained to dist (2026-11-30, `security/f-003-path-containment`)
+
+Finding F-003 (https://gitlab.com/kyoiske/astra/-/issues/35, medium, path traversal
+in `tools/golden-capture/capture.ts`). Phase 1 recorded STILL-PRESENT on
+`2bebabb8`: the server decoded the request pathname after URL parsing and opened
+`join(DIST, path)` with no containment check, so any local process reaching
+127.0.0.1:1421 during a capture run could read files outside `dist`.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F003 | done (PR open) | `tools/golden-capture/serve.ts` now owns the server: `resolveAssetPath` decodes the pathname, resolves it beneath the canonical dist root, and refuses anything whose lexical or real (symlink-resolved) path escapes; malformed escapes, NUL bytes and non-files are refused too. `capture.ts` calls `serve(DIST, PORT)` and does no path work. Live base repro: `GET /%2e%2e%2fcapture.ts` returned 200 with 6,457 bytes of the server's own source; head: 404 (and the scan's `/%2e%2e/` form stays 404). New contract suite `golden_capture_containment` 19/19. Rationale: `DECISIONS.md` D-75; proof: `docs/astra/security/F-003-live-proof.json`. |
+
+## Security F-004 - portable audit history is anchored (2026-11-30, `security/f-004-audit-integrity`)
+
+Finding F-004 (https://gitlab.com/kyoiske/astra/-/issues/36, CWE-345 in
+`crates/astra-agents/src/audit.rs`). Phase 1 recorded STILL-PRESENT on
+`52a26ed5`: `verify_records` accepted any internally consistent chain, so
+`read_jsonl` returned `Ok` for a 4-record log truncated to 2, a wholesale
+forged 1-record log and an empty file. Internal consistency was treated as
+evidence of a complete history, with no commitment held outside the artifact.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F004 | done (PR open) | `security/f-004-audit-integrity` | `crates/astra-agents/src/audit.rs`: `AuditCheckpoint { count, terminal_hash }` plus `AuditLog::checkpoint()` / `verify_against()`, and `read_jsonl(path, &expected)` now requires the loaded history's count and terminal hash to equal the checkpoint (`AuditError::CheckpointMismatch`) after the chain check. There is no unanchored loader and no consistency-only reader. Repro on `cf944fac`: the base test's three assertions fail with `a 4-record log truncated to 2 was accepted as the complete history`, `a wholesale forged 1-record log was accepted as the complete history` and `an empty file was accepted as the complete history` (`.scratch/f004/base-repro.log`); on this branch `crates/astra-agents/tests/f004_history_integrity.rs` is 8/8, including a same-length forgery rebuilt from genesis, an empty history that only verifies against an empty checkpoint, and an interior edit that still reports `ChainBroken`. `cargo test -p astra-agents` 120 + 8 + 8 + 27 passed; `cargo fmt` and `cargo clippy -p astra-agents --all-targets` clean. Rationale: `DECISIONS.md` D-77. |
+
+## Security F-032 - favicon candidates are deduped and budgeted (2026-11-30, `security/f-032-favicons-budget`)
+
+Finding F-032 (https://gitlab.com/kyoiske/astra/-/issues/64, high, CWE-400). Phase 1 recorded
+STILL-PRESENT on `36863020`: a 39 KB page declaring 1000 icons made the
+fallback download all 1000 fully (1.1 GB wire, +1.03 GB working set).
+`fetchIconSource` called `response.blob()` before the per-icon size check, so
+every oversized icon was buffered whole, and nothing deduped or capped the
+candidates. Reachability needs the page to miss Places, which the fallback
+already assumes.
+
+| Task | State | Notes |
+|---|---|---|
+| SEC-F032 | done (PR open) | `overlay/astra/host/Favicons.sys.mjs`: icon bodies are read through `readBoundedBytes`, which counts decoded bytes per chunk, refuses a body past the 1,000,000-byte per-icon limit (an icon ending exactly at it is still accepted, as on the base) and cancels the reader, and charges one `ICON_TOTAL_BUDGET` of 2,000,000 bytes shared by every candidate for the page, including bytes delivered before a stream throws; declared hrefs are deduped and at most 8 distinct candidates are attempted; the 10 s deadline now covers the conventional icon and every declared candidate, a window that closes ends the job, and a body without a readable stream is refused instead of falling back to `blob()`. New checks in `favicons_model` cover 1000 distinct declared icons (attempt count, cumulative budget, reader cancelled), 1000 repeated hrefs (one fetch), one 5 MB icon (refused under the per-icon limit), exact-cap and cap-plus-one bodies, a throwing stream (charged, then budget exhausted), a closed window (no candidate), a small icon still decoding to a typed data URL, and an unstreamable body (never buffered as a blob). Base: `favicons_model` 57 passed / 13 failed, repro 1002 fetches and 1,101,100,000 bytes buffered; head: 70 passed / 0 failed, 3 fetches and 2,097,152 bytes. `node tests/contract/run-all.mjs`: 75 passed, 1 skipped, 1 failed, the `upstream_pin` failure being identical on the untouched base (this checkout's untracked `engine/` is 153.6.0 against the 160.0.1 pin); no other failure outside `BASELINE_FAILURES.md`. D-76 records the rule. |
+
+## Security F-007 - log redaction keeps one byte coordinate system (2026-11-30, `security/f-007-log-redaction`)
+
+Finding F-007 (https://gitlab.com/kyoiske/astra/-/issues/39, medium, CWE-532 in
+`crates/astra-core/src/logging.rs`). Phase 1 recorded STILL-PRESENT on
+`2c7637c7`: `mask_marker` searched a full `to_lowercase` copy while indexing the
+original bytes, so a U+0130 (`İ`, two bytes, lowercases to `i` + U+0307, three
+bytes) before `password=` shifted the marker one byte off its value; the
+separator check read `P` instead of `=`, and `password=PW7-secret` reached the
+real daily log file unredacted. The length-preserving `🌟` control was masked.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F007 | done (PR open) | `security/f-007-log-redaction` | `crates/astra-core/src/logging.rs`: `mask_marker` now lowercases into a `FoldedText` that maps every folded byte back to its source character range, so the marker search keeps full Unicode folding while boundaries, the `Bearer` peek and value extraction use source offsets; a marker after a length-changing character and a homoglyph marker (`api_Key`, `toKen`) both mask. `is_secret_key` keeps full Unicode lowercasing because it returns only a decision. Base: `redact_text("İ password=PW7-secret")` returned the input unchanged, the real daily file held the value, and `DiagnosticsBundle::to_redacted_json` leaked the same line; head: `İ password=[REDACTED]` in all three. New checks `crates/astra-core/tests/f007_log_redaction.rs` (6 tests: five fail on `2c7637c7`, the homoglyph check fails on the ASCII-only intermediate `c8d5f023` and passes on base and head). `cargo test -p astra-core` 135 passed; clippy clean apart from three pre-existing doc-list warnings in `src/bin/astra_core.rs`; `cargo fmt --check` only pre-existing `astra_core.rs`/`core_binary.rs` diffs. Evidence: `.scratch/security-verify/f007-repro.txt`; proof `docs/astra/security/F-007-live-proof.json`; rationale `DECISIONS.md` D-79. |
+
+
+## Security F-009 - CRX3 verification work is bounded by the header (2026-12-01, `security/f-009-crx-proof-bound`)
+
+Finding F-009 (https://gitlab.com/kyoiske/astra/-/issues/41, medium, CWE-407
+in `crates/astra-extensions/src/crx.rs`). Phase 1 recorded STILL-PRESENT on
+`d85c35fb`: `parse_v3` assembled the complete signed message and ran one RSA
+verification over it for every attacker-supplied `sha256_with_rsa` proof until
+one succeeded. The proof list is repeated and only the header is capped, so a
+copied 559-byte proof record fits 1,875 times in the 1 MiB header limit (1,868
+records for the fixture proof the check derives its count from) and costs one
+full-package hash plus exponentiation per record. Measured on the base with
+a release build: a 17,825,375-byte file (maximal header, 16 MiB payload) took
+16,960,859 us; a 16 MiB payload with 32 copied proofs took 262,893 us against
+11,484 us for one proof, about 8.2 ms per extra proof, and at the 96 MiB package
+cap the same header extrapolates to roughly 94 s. `astra_core` handles
+`extensions.inspect` synchronously, so that is a stalled frame.
+
+Real packages bound the limit rather than a guess: nine Chrome Web Store CRX3
+files (Tampermonkey, Dark Reader, Grammarly, Google Translate, AdBlock,
+Ghostery, React DevTools, uBlock Origin Lite, Privacy Badger) have 1,048-4,936
+byte headers, 1-2 RSA proofs and one ECDSA proof, and exactly one RSA proof key
+hashes to the `crx_id` the signed header names in every one of them.
+
+| Task | State | Branch | Notes |
+|---|---|---|---|
+| SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |

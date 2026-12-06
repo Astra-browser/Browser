@@ -1,5 +1,6 @@
 import { expect, inject, test } from "vitest";
 import { userEvent } from "vitest/browser";
+import { semanticRuntime } from "$shared/testing/semantic-runtime";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -229,13 +230,7 @@ test("CDP preparation delegates exactly one native key pair without a second fix
     };
     expect(down.k).toBe("key");
     expect(down.p).toMatchObject({ type: "keyDown", key: "ArrowUp" });
-    const api = (
-      frame.contentWindow as unknown as {
-        __astraSemanticRuntimeV1: {
-          nextCdpAction(attempt: number, index: number, abort: boolean): string | Promise<string>;
-        };
-      }
-    ).__astraSemanticRuntimeV1;
+    const api = semanticRuntime(frame.contentWindow);
     await userEvent.keyboard("{ArrowUp>}");
     expect(target.value).toBe("18");
     const up = await api.nextCdpAction(down.a, 1, false);

@@ -25,8 +25,8 @@
     settled: boolean;
     /** What the middle says: a share, the headline or the total. */
     middle: { value: string; label: string } | null;
-    onevidence?: (reference: ChartEvidence) => void;
-    glyph?: Snippet<[ChartEvidence]>;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   const hover = new Hover();
   onDestroy(() => hover.dispose());

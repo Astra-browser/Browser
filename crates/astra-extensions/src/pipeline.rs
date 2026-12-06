@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use ring::digest;
@@ -58,6 +58,29 @@ struct Analysis {
     compat_prelude: bool,
 }
 
+struct TempCleanup {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl TempCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path, keep: false }
+    }
+
+    fn keep(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = digest::digest(&digest::SHA256, bytes);
     let mut out = String::with_capacity(64);
@@ -65,6 +88,40 @@ fn sha256_hex(bytes: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+/// Hash every regular file in a directory package, not the bounded scan. Each
+/// name is length-prefixed and each file contributes its own digest, so two
+/// trees cannot produce the same input by shifting bytes across a boundary.
+fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
+    let mut context = digest::Context::new(&digest::SHA256);
+    for relative in package::list_files(dir)? {
+        let name = relative
+            .to_str()
+            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
+        let mut file = fs::File::open(dir.join(&relative))?;
+        if !file.metadata()?.is_file() {
+            return Err(PackageError::UnsafePath(relative.display().to_string()).into());
+        }
+        let mut file_digest = digest::Context::new(&digest::SHA256);
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            file_digest.update(&buffer[..read]);
+        }
+        context.update(&(name.len() as u64).to_le_bytes());
+        context.update(name.as_bytes());
+        context.update(file_digest.finish().as_ref());
+    }
+    let digest = context.finish();
+    let mut out = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
 }
 
 fn chrome_id_from_key(key: &[u8]) -> String {
@@ -722,15 +779,7 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
     let package = scan.summary.clone();
     let package_sha256 = match (&bytes, &directory) {
         (Some(bytes), _) => sha256_hex(bytes),
-        (None, Some(dir)) => {
-            let mut hasher_input = manifest_bytes.clone();
-            for (name, data) in &scan.scan {
-                hasher_input.extend_from_slice(name.as_bytes());
-                hasher_input.extend_from_slice(data);
-            }
-            let _ = dir;
-            sha256_hex(&hasher_input)
-        }
+        (None, Some(dir)) => directory_tree_sha256(dir)?,
         _ => String::new(),
     };
 
@@ -793,11 +842,29 @@ fn write_all(path: &Path, bytes: &[u8]) -> Result<(), ExtensionsError> {
 
 /// Re-read, adapt, and write `dest/package.xpi` plus `dest/report.json`.
 /// `dest` must not exist; the caller uses a fresh per-review directory.
-pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, ExtensionsError> {
+///
+/// `expected_sha256` is the digest the caller reviewed. Staging reads the
+/// source a second time (the review is read-only), so a source the provider
+/// replaced in between would otherwise build and install an artifact no one
+/// reviewed. When the digest is given, the bytes this call read must carry it,
+/// or nothing is written.
+pub fn stage(
+    path: &Path,
+    source: Source,
+    dest: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<StagedPackage, ExtensionsError> {
     if dest.exists() {
         return Err(ExtensionsError::Exists(dest.display().to_string()));
     }
     let analysis = analyze(path, source)?;
+    if let Some(expected) = expected_sha256 {
+        if analysis.report.package_sha256.is_empty() || analysis.report.package_sha256 != expected {
+            return Err(ExtensionsError::Stage(
+                "the package changed after it was reviewed".into(),
+            ));
+        }
+    }
     let parent = dest
         .parent()
         .ok_or_else(|| ExtensionsError::Stage("destination has no parent".into()))?;
@@ -812,6 +879,7 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
     if temp.exists() {
         fs::remove_dir_all(&temp)?;
     }
+    let cleanup = TempCleanup::new(temp.clone());
     let unpacked = temp.join("unpacked");
     fs::create_dir_all(&unpacked)?;
 
@@ -824,6 +892,15 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
         }
     } else if let Some(dir) = &analysis.directory {
         package::copy_directory(dir, &unpacked)?;
+        // The hash a directory package is reviewed under comes from the scan,
+        // and copy_directory reads the tree again. Refuse a copy that differs
+        // from the scanned contents, or a file swapped during staging would
+        // install under the reviewed hash.
+        if directory_tree_sha256(&unpacked)? != analysis.report.package_sha256 {
+            return Err(ExtensionsError::Stage(
+                "the directory changed while it was staged".into(),
+            ));
+        }
     } else {
         return Err(ExtensionsError::Stage("no package data".into()));
     }
@@ -855,6 +932,7 @@ pub fn stage(path: &Path, source: Source, dest: &Path) -> Result<StagedPackage, 
     )?;
     fs::remove_dir_all(&unpacked)?;
     fs::rename(&temp, dest)?;
+    cleanup.keep();
 
     Ok(StagedPackage {
         report: analysis.report,

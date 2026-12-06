@@ -66,7 +66,7 @@ export type TaskRow = {
   list: string | null;
   inbox: boolean;
   priority: TaskPriority;
-  steps?: TaskStep[];
+  steps?: TaskStep[] | undefined;
   stepCount: number;
   stepDone: number;
   completedAt: string | null;
@@ -100,14 +100,14 @@ type Patch = Partial<TaskRow>;
 type Job = {
   patch: Patch;
   /** A field update, written onto whatever revision native holds. */
-  set?: TaskField[];
-  expect?: TaskField[];
+  set?: TaskField[] | undefined;
+  expect?: TaskField[] | undefined;
   /** A whole-record intent, which needs the current revision to build. */
-  build?: (record: ResourceRecord) => ResourceIntent | null;
-  command?: ResourceCommand;
+  build?: ((record: ResourceRecord) => ResourceIntent | null) | undefined;
+  command?: ResourceCommand | undefined;
   error: string | null;
-  undo?: Undoable;
-  hide?: boolean;
+  undo?: Undoable | undefined;
+  hide?: boolean | undefined;
 };
 type Body = { description: string; createdAt: string; revision: string; steps: TaskStep[] };
 type TaskContentOf = Extract<ResourceDraft["content"], { kind: "task" }>;
@@ -346,10 +346,10 @@ export class TaskSession {
   #drawn = new WeakMap<
     ResourceSummary,
     {
-      meta?: TaskMetadata;
-      body?: Body;
-      jobs?: Job[];
-      draft?: Patch;
+      meta?: TaskMetadata | undefined;
+      body?: Body | undefined;
+      jobs?: Job[] | undefined;
+      draft?: Patch | undefined;
       row: TaskRow;
     }
   >();

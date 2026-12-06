@@ -1,4 +1,5 @@
 import { expect, inject, test } from "vitest";
+import { semanticRuntimeValue } from "$shared/testing/semantic-runtime";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -131,16 +132,12 @@ test("a new document can reuse semantic numbers but not a runtime instance", asy
     await loaded;
     const firstDocument = frame.contentDocument!;
     const firstKey = firstDocument.documentElement.dataset.key;
-    const firstRuntime = (frame.contentWindow as unknown as Record<string, unknown>)
-      .__astraSemanticRuntimeV1;
+    const firstRuntime = semanticRuntimeValue(frame.contentWindow);
     loaded = load();
     frame.srcdoc = body;
     await loaded;
     expect(frame.contentDocument === firstDocument).toBe(false);
-    expect(
-      (frame.contentWindow as unknown as Record<string, unknown>).__astraSemanticRuntimeV1 ===
-        firstRuntime,
-    ).toBe(false);
+    expect(semanticRuntimeValue(frame.contentWindow) === firstRuntime).toBe(false);
     expect(frame.contentDocument!.documentElement.dataset.key === firstKey).toBe(true);
   } finally {
     frame.remove();

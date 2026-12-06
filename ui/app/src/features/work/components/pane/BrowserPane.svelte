@@ -40,7 +40,7 @@
   }: {
     tab: TabView | undefined;
     /** The card was read with the person's session on this host; the badge follows it here. */
-    account?: string;
+    account?: string | undefined;
     applied: WorkPaneHole | null;
     bounds: DOMRect;
     origin: DOMRect | null;

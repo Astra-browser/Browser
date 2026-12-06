@@ -127,7 +127,7 @@ const RawBlock = Node.create({
   group: "block",
   atom: true,
   addAttributes() {
-    return { source: { default: "" } };
+    return { source: { default: "" }, table: style(false) };
   },
   parseHTML() {
     return [{ tag: "div[data-raw-block]", preserveWhitespace: "full" }];

@@ -141,7 +141,7 @@ export function models(options: {
   base?: string;
   lead?: string | null;
   chosen?: string | null;
-  effort?: WorkModelReasoning;
+  effort?: WorkModelReasoning | undefined;
 }): WorkModelsV1 {
   const cloud = options.cloud
     ? [entry("cloud", "claude-sonnet-5-5", "Claude Sonnet 5.5", true, ["lead", "page"])]

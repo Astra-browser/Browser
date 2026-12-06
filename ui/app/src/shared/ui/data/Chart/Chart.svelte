@@ -35,9 +35,9 @@
      * text too small to read from afar; `tile` is the marks alone.
      */
     detail?: "full" | "overview" | "tile";
-    onevidence?: (reference: ChartEvidence) => void;
+    onevidence?: ((reference: ChartEvidence) => void) | undefined;
     /** A source's mark in the tooltip, drawn by the owner (a favicon); a letter otherwise. */
-    glyph?: Snippet<[ChartEvidence]>;
+    glyph?: Snippet<[ChartEvidence]> | undefined;
   } = $props();
   const KINDS: Record<ChartKind, () => string> = {
     bars: m.chart_kind_bars,

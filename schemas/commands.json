@@ -5023,6 +5023,12 @@
           },
           "review_id": {
             "type": "string"
+          },
+          "private_windows": {
+            "type": "boolean"
+          },
+          "technical_data": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5032,9 +5038,31 @@
         ]
       },
       "returns": {
-        "schema": {},
-        "ts": "unknown",
-        "rust": "Result<(), String>"
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "disabled": {
+                  "const": true
+                },
+                "grants_may_remain": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "disabled",
+                "grants_may_remain"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts": "({ disabled: true; grants_may_remain: boolean } | null)",
+        "rust": "Result<Option<WebExtensionConfirmOutcome>, String>"
       }
     },
     "web_extension_list": {

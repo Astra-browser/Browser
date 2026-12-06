@@ -1267,17 +1267,18 @@
     ...[
       ...results.items.filter((item) => !(item.type === "folder" && claimedFolders.has(item.id))),
       ...requests.items,
-    ].map((item) =>
-      item.type === "objective" || item.type === "request"
-        ? {
-            ...item,
-            expanded: openRequests.has(item.id),
-            ...(askedAt.get(item.id) ? { when: askedAt.get(item.id) } : {}),
-            ...(remembering.get(item.id) ? { remember: remembering.get(item.id) } : {}),
-            ...dressOf.get(item.id),
-          }
-        : item,
-    ),
+    ].map((item) => {
+      if (item.type !== "objective" && item.type !== "request") return item;
+      const asked = askedAt.get(item.id);
+      const remembered = remembering.get(item.id);
+      return {
+        ...item,
+        expanded: openRequests.has(item.id),
+        ...(asked ? { when: asked } : {}),
+        ...(remembered ? { remember: remembered } : {}),
+        ...dressOf.get(item.id),
+      };
+    }),
     ...boards,
     ...parts,
     ...environmentInputs(stages),

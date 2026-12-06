@@ -275,14 +275,25 @@ test("page frames survive a settled run, an overtaking read, and a return to Wor
 test("a live run's activity is read each second, its projection only every tenth", async () => {
   vi.useFakeTimers();
   const { WorkSession } = await import("../work.svelte");
-  const live = {
+  const live: WorkExecutionFact = {
     id: "execution",
     approved_revision: "1",
     status: "running",
     attempts: [],
     artifacts: [],
     user_artifacts: [],
-  } as unknown as WorkExecutionFact;
+    spec: {
+      plan_revision: "1",
+      limits: {
+        model_tokens: 1,
+        cost_micro_usd: 0,
+        operations: 1,
+        timeout_seconds: 60,
+        max_workers: 1,
+      },
+      nodes: [],
+    },
+  };
   native.call.mockImplementation((_profile: string, call: WorkCallV1) => reads(call, "1", [live]));
   native.activity.mockResolvedValue({
     version: 1,

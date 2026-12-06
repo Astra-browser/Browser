@@ -266,11 +266,15 @@ function ratiosOf(splitview) {
         return 0;
       }
     });
+    // A pane that has just joined the deck has no real geometry yet: the deck
+    // reports it at, below or past the minimum for one frame, so its neighbour
+    // takes the rest. Seeding from that frame pins the pane to the minimum for
+    // the life of the split. Only a laid-out deck has shares worth adopting.
+    const measured = widths.every((width) => width > MIN_PANE_PX);
     const sum = widths.reduce((total, width) => total + width, 0);
-    ratios =
-      sum > 0
-        ? widths.map((width) => width / sum)
-        : panels.map(() => 1 / panels.length);
+    ratios = measured
+      ? widths.map((width) => width / sum)
+      : panels.map(() => 1 / panels.length);
     _paneRatios.set(splitview, ratios);
   }
   return ratios;

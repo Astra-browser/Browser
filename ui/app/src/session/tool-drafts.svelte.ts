@@ -14,7 +14,7 @@ export type ToolHostProps = {
   tool: ToolKind;
   state: Readonly<ToolViewState>;
   edit: (patch: Partial<ToolViewState>) => void;
-  profileName?: string;
+  profileName?: string | undefined;
   onclose: () => void;
 };
 const LIMIT = 24;

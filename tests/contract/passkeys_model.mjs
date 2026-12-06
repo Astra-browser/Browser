@@ -67,6 +67,13 @@ const vault = {
   },
   setSystemUnlock(enabled) {
     calls.push(["setSystemUnlock", enabled]);
+    if (enabled && !status.system_auth_available) {
+      // D-84: the vault refuses the request; no OS key store exists, so no key
+      // material outside the profile can hold the vault key.
+      const error = new Error("unsupported");
+      error.result = 0x80004001;
+      throw error;
+    }
     status = { ...status, system_unlock: enabled };
   },
   removeCredential(id) {
@@ -157,6 +164,23 @@ check("a short PIN is refused by policy", short.error === "pin_policy");
 
 const unknown = host.call({ call: { kind: "not_a_call" } });
 check("an unknown call is a closed error", unknown.error === "unknown_call");
+
+status = { ...status, read_failed: true };
+check(
+  "a vault that cannot be settled reports as unreadable (D-84)",
+  host.call({ call: { kind: "status" } }).status.error === "vault_unreadable",
+);
+status = { ...status, read_failed: false };
+
+const refusedSystemUnlock = host.call({
+  call: { kind: "set_system_unlock", enabled: true },
+});
+check(
+  "system unlock is refused instead of stored (D-84)",
+  refusedSystemUnlock.ok === false &&
+    refusedSystemUnlock.error === "unsupported" &&
+    refusedSystemUnlock.status.system_unlock === false,
+);
 
 const disabled = host.call({ call: { kind: "set_enabled", enabled: false } });
 check(

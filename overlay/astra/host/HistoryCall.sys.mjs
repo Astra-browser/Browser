@@ -30,7 +30,8 @@
 //   sends flat visits and has no grouping variant to answer.
 // - `forget` removes the named pages through Places and reports how many were
 //   actually removed; `clear` removes the visits the same range names and
-//   reports how many visits went.
+//   reports how many visits went. `forgetAll` is the bulk form: bounded calls,
+//   every reply checked, so a large clear cannot silently remove nothing.
 // - `closed_tabs` answers `tabs: []`: no closed-tab record is held here, and
 //   this module does not borrow Session's startup snapshot to fake one.
 // - `reopen_closed` stays `unavailable`: reopening needs a closed tab this
@@ -73,6 +74,12 @@ const RANGE_MS = {
   day: 24 * 60 * 60 * 1000,
   week: 7 * 24 * 60 * 60 * 1000,
 };
+
+/** The same scope in seconds, for the index, which stores unix seconds. */
+export function rangeSeconds(range) {
+  const span = RANGE_MS[range];
+  return span ? Math.floor(span / 1000) : 0;
+}
 
 /** `nsINavHistoryService.TRANSITION_EMBED`: a frame load is not a page visit. */
 const TRANSITION_EMBED = 4;
@@ -406,6 +413,55 @@ async function answer(profile, call) {
     default:
       return error(profile, "invalid");
   }
+}
+
+/**
+ * Forget every named address in calls no larger than `MAX_FORGET_URLS`. The
+ * count bound is the wire's; the per-address text bound is not, because the
+ * index can hold a visited address longer than one wire call may name and a
+ * clear must still be able to remove it. A chunk the store refuses is not
+ * ignored: `complete` stays false, `code` names the refusal, `failed` lists
+ * the addresses no call carried, and the remaining chunks still run.
+ */
+export async function forgetAll({ profile = "", urls = [] } = {}) {
+  const targets = Array.isArray(urls) ? urls : [];
+  const store = await backend();
+  if (!store) {
+    // Outside Chrome there is no Places database: the index is the whole
+    // store. Inside Chrome a missing store is a failed import, not a clear.
+    return inChrome()
+      ? { removed: 0, requested: targets.length, complete: false, code: "unavailable", failed: targets.slice() }
+      : { removed: 0, requested: targets.length, complete: true, code: null, failed: [] };
+  }
+  let removed = 0;
+  let complete = true;
+  let code = null;
+  const failed = [];
+  const carried = targets.filter((url) => typeof url === "string" && url !== "");
+  if (carried.length !== targets.length) {
+    // A name no address can be built from is reported as not removed rather
+    // than dropped, and the rest still goes out.
+    complete = false;
+    code = "invalid";
+    failed.push(...targets.filter((url) => typeof url !== "string" || url === ""));
+  }
+  for (let start = 0; start < carried.length; start += MAX_FORGET_URLS) {
+    const chunk = carried.slice(start, start + MAX_FORGET_URLS);
+    let reply = null;
+    try {
+      reply = await forgetReply(profile, chunk);
+    } catch {
+      reply = null;
+    }
+    if (reply?.kind === "removed") {
+      removed += Number(reply.count) || 0;
+      continue;
+    }
+    complete = false;
+    code ??= typeof reply?.error === "string" ? reply.error : "unavailable";
+    failed.push(...chunk);
+  }
+  return { removed, requested: targets.length, complete, code, failed };
 }
 
 export const HistoryCall = {

@@ -26,25 +26,29 @@ import type { Bridge } from "@astra/bridge";
  * per-process singleton both chrome documents share. A top-level surface
  * (standalone, goldens) has no `Services` and imports its own.
  */
+/** The Host API module, narrowed from the resource import's `unknown`. */
+function asHostModules(loaded: unknown): HostModules {
+  if (
+    typeof loaded !== "object" ||
+    loaded === null ||
+    typeof (loaded as { addEventListener?: unknown }).addEventListener !== "function" ||
+    typeof (loaded as { eventSeq?: unknown }).eventSeq !== "function"
+  ) {
+    throw new Error("Host API module is missing its event surface");
+  }
+  return loaded as HostModules;
+}
+
 async function loadHostModules(): Promise<HostModules> {
   try {
-    const services = (
-      window as unknown as {
-        Services?: {
-          astraHost?: HostModules;
-          astraHosts?: WeakMap<Window, HostModules>;
-        };
-      }
-    ).Services;
+    const services = window.Services;
     const keyed = services?.astraHosts?.get?.(window) ?? services?.astraHosts?.get?.(window.parent);
     if (keyed) return keyed;
     if (services?.astraHost) return services.astraHost;
   } catch {
     // No Services: fall through to this document's own import.
   }
-  return (await import(
-    /* @vite-ignore */ "resource://astra/host/HostAPI.sys.mjs"
-  )) as unknown as HostModules;
+  return asHostModules(await import(/* @vite-ignore */ "resource://astra/host/HostAPI.sys.mjs"));
 }
 
 /** The shell's namespace for the request/response relay. */
@@ -118,19 +122,28 @@ function relayHost(): HostModules {
           typeof method === "string" ? call(moduleName, method) : undefined,
       },
     );
-  return new Proxy(
-    {
-      addEventListener: () => () => {},
-      eventSeq: () => 0,
-    } as unknown as HostModules,
-    {
-      get: (target, prop) => {
-        if (prop === "addEventListener" || prop === "eventSeq") {
-          return (target as unknown as Record<string, unknown>)[prop as string];
-        }
-        return typeof prop === "string" ? moduleProxy(prop) : undefined;
-      },
+  const base = {
+    addEventListener: () => () => {},
+    eventSeq: () => 0,
+  };
+  const facade = new Proxy(base, {
+    get: (target, prop) => {
+      if (prop === "addEventListener") return target.addEventListener;
+      if (prop === "eventSeq") return target.eventSeq;
+      return typeof prop === "string" ? moduleProxy(prop) : undefined;
     },
+  });
+  if (!isHostModules(facade)) throw new Error("relay facade is missing its event surface");
+  return facade;
+}
+
+/** The relay Proxy answers every module key; the event surface is the proof. */
+function isHostModules(value: unknown): value is HostModules {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "addEventListener") === "function" &&
+    typeof Reflect.get(value, "eventSeq") === "function"
   );
 }
 

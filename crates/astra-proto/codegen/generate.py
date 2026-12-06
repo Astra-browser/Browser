@@ -97,7 +97,20 @@ def map_type(ty):
     ty = strip_result(ty.strip())
     ty, optional = strip_option(ty)
     schema, ts = None, None
-    if ty in SCALARS:
+    if ty == "WebExtensionConfirmOutcome":
+        schema = {
+            "type": "object",
+            "properties": {
+                "disabled": {"const": True},
+                "grants_may_remain": {"type": "boolean"},
+            },
+            "required": ["disabled", "grants_may_remain"],
+            "additionalProperties": False,
+        }
+        ts = "{ disabled: true; grants_may_remain: boolean }"
+        if optional:
+            schema = {"anyOf": [schema, {"type": "null"}]}
+    elif ty in SCALARS:
         schema, ts = {k: v for k, v in SCALARS[ty][0].items()}, SCALARS[ty][1]
     elif ty.startswith("Vec<") and ty.endswith(">"):
         inner = ty[4:-1].strip()

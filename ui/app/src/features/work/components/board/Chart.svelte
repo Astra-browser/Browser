@@ -11,7 +11,12 @@
     width,
     actions,
     open = false,
-  }: { block: ChartBlock; width: number; actions?: BoardActions; open?: boolean } = $props();
+  }: {
+    block: ChartBlock;
+    width: number;
+    actions?: BoardActions | undefined;
+    open?: boolean;
+  } = $props();
   const CHAR = 6.5;
   const spec = $derived.by(() => {
     const basis = basisText(block.chart.basis);

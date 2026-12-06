@@ -1716,6 +1716,8 @@ export interface WebExtensionChooseFilePayload {
 export interface WebExtensionConfirmPayload {
   id: string;
   review_id: string;
+  private_windows?: boolean;
+  technical_data?: boolean;
 }
 /** `web_extension_list` (webExtensionList, d:webext/mod.rs). */
 export interface WebExtensionListPayload {

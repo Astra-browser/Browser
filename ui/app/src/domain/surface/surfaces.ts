@@ -31,16 +31,45 @@ export type SurfaceKind = "page" | "tool";
 
 // Pages do not share a prop contract: Settings and History take none, Notes
 // takes a profile and a close callback, Source takes a tab id, and the tool
-// panel takes its kind. The stage owns those props per page, so the registry
-// stores the loader slot rather than a page-specific component type.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- one slot for differently-propped views
-type SurfaceView = Component<any>;
+// panel takes its kind. The registry therefore keeps each view as `unknown`
+// (a Svelte 5 component is a function) and the stage narrows it once with
+// `surfaceView` before supplying the props it owns.
+type SurfaceModule = { default: unknown };
+type SurfaceLoader = () => Promise<SurfaceModule>;
+
+/** A Svelte 5 component is a function; nothing else about it is known here. */
+function isSurfaceView(value: unknown): value is Component<Record<string, unknown>> {
+  return typeof value === "function";
+}
+
+/** One narrowed loader per registry loader, so LazyView's loader-keyed cache
+ *  keeps working across mounts. */
+const narrowed = new WeakMap<
+  SurfaceLoader,
+  () => Promise<{ default: Component<Record<string, unknown>> }>
+>();
+
+/** Narrows a registry loader to a component the stage can mount with props. */
+export function surfaceView(loader: SurfaceLoader): () => Promise<{
+  default: Component<Record<string, unknown>>;
+}> {
+  const known = narrowed.get(loader);
+  if (known) return known;
+  const view = async () => {
+    const module = await loader();
+    if (!isSurfaceView(module.default))
+      throw new Error("surface loader did not return a component");
+    return { default: module.default };
+  };
+  narrowed.set(loader, view);
+  return view;
+}
 
 export interface SurfaceRow {
   readonly id: string;
   readonly kind: SurfaceKind;
   /** Lazy view loader; resolved only when the surface is opened. */
-  readonly loader: () => Promise<{ default: SurfaceView }>;
+  readonly loader: SurfaceLoader;
   /** Message key used wherever the surface needs a written name. */
   readonly labelKey: MessageKey;
 }

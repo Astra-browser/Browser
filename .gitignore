@@ -92,3 +92,7 @@ ui_inspiration/
 # A tool run from the repo root (vite/vitest) drops its cache here; the real
 # dependency trees live under ui/.
 /node_modules
+
+# OpenCode session transcripts imported for T3 Code (machine-local history, ~6 MB).
+# Regenerate with tools/import-opencode-sessions.js; not repo content.
+/docs/astra/imports/opencode/

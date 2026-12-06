@@ -1,0 +1,25 @@
+{
+  "finding": "F-003",
+  "issue": "https://gitlab.com/kyoiske/astra/-/issues/35",
+  "server": "tools/golden-capture/serve.ts (serve + resolveAssetPath), used by tools/golden-capture/capture.ts",
+  "method": "Run the real capture server (bun tools/golden-capture/capture.ts) with playwright stubbed only so main() parks after serve() listens; send raw HTTP requests to 127.0.0.1:1421 while it is up. A placeholder dist/golden.html keeps ensureDist from building.",
+  "base": {
+    "commit": "2bebabb860673909480a35c70d725a7308d8649d",
+    "requests": [
+      { "path": "/capture.ts", "status": "404", "bytes": 9 },
+      { "path": "/%2e%2e/capture.ts", "status": "404", "bytes": 9 },
+      { "path": "/%2e%2e%2fcapture.ts", "status": "200", "bytes": 6457, "first_line": "// P0-T07 golden capture runner (Bun)." }
+    ],
+    "escaped": true
+  },
+  "head": {
+    "branch": "security/f-003-path-containment",
+    "requests": [
+      { "path": "/capture.ts", "status": "404", "bytes": 9 },
+      { "path": "/%2e%2e/capture.ts", "status": "404", "bytes": 9 },
+      { "path": "/%2e%2e%2fcapture.ts", "status": "404", "bytes": 9 }
+    ],
+    "escaped": false
+  },
+  "check": "node tests/contract/golden_capture_containment.mjs (19 checks: handler serves the tree and refuses the payload; resolver refuses encoded-slash parent, plain parent, encoded dot segment, repeated parent, encoded backslash, NUL byte, malformed escape and an out-of-root path all refused; symlink escape refused when the host can create a link)"
+}

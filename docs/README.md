@@ -120,6 +120,7 @@ Kept as specs for the build that turns Work on; not part of Beta 1.
 | [`astra/FIRST_LOAD_UX_TESTCASE.md`](astra/FIRST_LOAD_UX_TESTCASE.md) | first-load UX test case |
 | [`astra/E2E_AUDIT_2026-11-20.md`](astra/E2E_AUDIT_2026-11-20.md) | dated end-to-end audit (frozen) |
 | [`astra/REPORT-2026-11-04.md`](astra/REPORT-2026-11-04.md) | dated native-merge report (frozen) |
+| [`astra/PATCH_CHURN_160.md`](astra/PATCH_CHURN_160.md) | patch churn report for the 160 series |
 | [`astra/ASTRA_FILM.md`](astra/ASTRA_FILM.md) | Astra film script (not an engineering doc) |
 
 ## Folders

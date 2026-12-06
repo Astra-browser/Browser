@@ -62,24 +62,85 @@ function certificateProblem(code) {
   return "other";
 }
 
+/** RFC 4291 text form -> eight 16-bit groups, or null. `::` may compress
+ *  one or more groups; an embedded IPv4 tail is allowed only at the end. */
+function parseIPv6(text) {
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const read = (parts) => {
+    if (parts.length === 0) return [];
+    const out = [];
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (part.includes(".")) {
+        if (index !== parts.length - 1) return null;
+        const octets = part.split(".");
+        if (
+          octets.length !== 4 ||
+          !octets.every((octet) => /^\d{1,3}$/u.test(octet) && Number(octet) <= 255)
+        ) {
+          return null;
+        }
+        const [a, b, c, d] = octets.map(Number);
+        out.push((a << 8) | b, (c << 8) | d);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/u.test(part)) return null;
+        out.push(parseInt(part, 16));
+      }
+    }
+    return out;
+  };
+  const head = read(halves[0] === "" ? [] : halves[0].split(":"));
+  const tail = read(halves.length === 2 && halves[1] !== "" ? halves[1].split(":") : []);
+  if (head === null || tail === null) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const zeros = 8 - head.length - tail.length;
+  if (zeros < 1) return null;
+  return [...head, ...new Array(zeros).fill(0), ...tail];
+}
+
+function isLocalIPv4([a, b, c, d]) {
+  if ([a, b, c, d].some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
+    return false;
+  }
+  if (a === 127 || a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return a === 169 && b === 254;
+}
+
+function isLocalIPv6(text) {
+  const groups = parseIPv6(text);
+  if (groups === null) return false;
+  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true;
+  if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10
+  if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    const [a, b, c, d] = [
+      groups[6] >> 8,
+      groups[6] & 0xff,
+      groups[7] >> 8,
+      groups[7] & 0xff,
+    ];
+    return isLocalIPv4([a, b, c, d]);
+  }
+  return false;
+}
+
 /** The person's own network: loopback, link-local, private ranges, and
- *  single-label hosts. A public name is never continuable. */
+ *  single-label hosts. A public address is never continuable. */
 export function isLocalHost(host) {
-  const name = String(host ?? "").toLowerCase();
+  let name = String(host ?? "").toLowerCase();
+  if (name.startsWith("[") && name.endsWith("]")) name = name.slice(1, -1);
+  const zone = name.indexOf("%");
+  if (zone !== -1) name = name.slice(0, zone);
   if (name === "") return false;
+  if (name.includes(":")) return isLocalIPv6(name);
   if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local")) {
     return true;
   }
-  if (name === "::1" || name.startsWith("fe80:")) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(name);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    if (a === 127 || a === 10) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-  }
+  if (v4) return isLocalIPv4(v4.slice(1).map(Number));
   // A single-label intranet name has no public suffix.
   return !name.includes(".");
 }

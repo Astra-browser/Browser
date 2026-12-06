@@ -31,7 +31,7 @@
     /** A product: its photo is shown whole on a plate, never cropped. */
     product?: boolean;
     actions?: ObjectActions;
-    onopen?: () => void;
+    onopen?: (() => void) | undefined;
   } = $props();
   const tube = $derived(video && !!pick.url && !!youtubeId(pick.url));
   const figureOf = (text: string) => Number(text.replace(/[^\d.]/gu, "")) || 0;

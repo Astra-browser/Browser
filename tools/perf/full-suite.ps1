@@ -99,6 +99,7 @@ $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $Root
 
 $Stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
+if (-not $Out -and $env:ASTRA_SUITE_OUT) { $Out = $env:ASTRA_SUITE_OUT }
 if (-not $Out) { $Out = Join-Path $Root "out/full-suite-$Stamp" }
 if (-not [System.IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $Root $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -173,7 +174,9 @@ if ($Build) {
     Push-Location (Join-Path $Root "forge/astra-forge")
     & cargo run -q -- overlay
     $rc = $LASTEXITCODE
-    if ($rc -eq 0) { & cargo run -q -- build --os windows --faster; $rc = $LASTEXITCODE }
+    # Never without --jobs 2: the libxul link peaks near 10 GB and this machine
+    # has 31 GB, so the default job count OOMs the desktop (BUILD_TIMES.md).
+    if ($rc -eq 0) { & cargo run -q -- build --os windows --faster --jobs 2; $rc = $LASTEXITCODE }
     Pop-Location
     if ($rc -ne 0) { Write-Host "FAIL engine build"; exit 1 }
 } elseif ($SkipBuild) {
@@ -223,6 +226,51 @@ foreach ($name in $Contracts) {
         Write-Host "FAIL $name (see $log)"
         $Fail += 1
         Add-Result "contract" $name "FAIL" "exit $rc" $seconds
+    }
+}
+
+# --- forge unit tests --------------------------------------------------------
+echo "== forge unit tests"
+$Cargo = Get-Command cargo -ErrorAction SilentlyContinue
+if (-not $Cargo) {
+    Write-Host "SKIP forge-unit (cargo not installed)"
+    $Skip += 1
+    Add-Result "forge" "unit" "SKIP" "cargo not installed" 0
+} else {
+    $started = Get-Date
+    & cargo test --manifest-path (Join-Path $Root "forge/astra-forge/Cargo.toml") *> (Join-Path $Out "forge-unit.log")
+    $rc = $LASTEXITCODE
+    $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+    if ($rc -eq 0) {
+        Write-Host "PASS forge-unit"
+        $Pass += 1
+        Add-Result "forge" "unit" "PASS" "" $seconds
+    } else {
+        Write-Host "FAIL forge-unit (see $(Join-Path $Out 'forge-unit.log'))"
+        $Fail += 1
+        Add-Result "forge" "unit" "FAIL" "exit $rc" $seconds
+    }
+}
+
+# --- passkeys vault unit tests (D-84) ---------------------------------------
+echo "== passkeys vault unit tests"
+if (-not $Cargo) {
+    Write-Host "SKIP passkeys-unit (cargo not installed)"
+    $Skip += 1
+    Add-Result "passkeys" "unit" "SKIP" "cargo not installed" 0
+} else {
+    $started = Get-Date
+    & cargo test --manifest-path (Join-Path $Root "passkeys/engine/Cargo.toml") *> (Join-Path $Out "passkeys-unit.log")
+    $rc = $LASTEXITCODE
+    $seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+    if ($rc -eq 0) {
+        Write-Host "PASS passkeys-unit"
+        $Pass += 1
+        Add-Result "passkeys" "unit" "PASS" "" $seconds
+    } else {
+        Write-Host "FAIL passkeys-unit (see $(Join-Path $Out 'passkeys-unit.log'))"
+        $Fail += 1
+        Add-Result "passkeys" "unit" "FAIL" "exit $rc" $seconds
     }
 }
 
@@ -294,6 +342,7 @@ if ($SkipLive) {
         "sessionstore"          = "tools/perf/stress/sessionstore_probe.py"
         "containers_space"      = "tools/perf/stress/containers_space_probe.py"
         "containers_private"    = "tools/perf/stress/containers_private_move_probe.py"
+        "f028_cold_delete"      = "tools/perf/stress/f028_cold_delete_probe.py"
         "native_nav"            = "tools/perf/stress/native_nav_probe.py"
         "native_windows"        = "tools/perf/stress/native_windows_probe.py"
         "permissions_store"     = "tools/perf/stress/permissions_store_probe.py"
@@ -442,7 +491,7 @@ $Summary = @(
     "pass: $Pass  fail: $Fail  skip: $Skip",
     ""
 )
-foreach ($kind in @("contract", "ui", "probe")) {
+foreach ($kind in @("contract", "forge", "passkeys", "ui", "probe")) {
     foreach ($row in $Results) {
         if ($row.kind -eq $kind) {
             $line = "{0,-6} {1,-8} {2}" -f $row.status, $row.kind, $row.name

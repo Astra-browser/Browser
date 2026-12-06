@@ -49,6 +49,7 @@ function fakeRoster({ currentProfile = null } = {}) {
     supportsAvatar: true,
     meta: new Map(),
     calls: [],
+    failRemove: false,
   };
   const find = (id) => state.profiles.find((profile) => profile.id === id) ?? null;
   const backend = {
@@ -96,6 +97,7 @@ function fakeRoster({ currentProfile = null } = {}) {
     },
     async remove(id) {
       state.calls.push(["remove", id]);
+      if (state.failRemove) return false;
       if (id === RUNNING || !find(id)) return false;
       state.profiles = state.profiles.filter((profile) => profile.id !== id);
       return true;
@@ -313,6 +315,77 @@ const spaceNames = () => __spacesState().spaces.map((space) => space.name);
   check("another profile can be deleted", (await Profiles.remove({ profile: WORK })).accepted === true);
   const view = await Profiles.get();
   check("the deleted profile is gone", !view.profiles.some((profile) => profile.id === WORK));
+}
+
+// === Delete refuses when a container cannot be erased =====================
+{
+  reset();
+  const { backend } = fakeRoster();
+  __setProfilesBackend(backend);
+  const created = await Profiles.create({
+    name: "Garden",
+    avatar: { style: "initials", color: 0, symbol: 0, photo: null },
+  });
+  check("fixture profile created", created.accepted === true);
+  const garden = (await Profiles.get()).profiles.find(
+    (profile) => profile.name === "Garden",
+  );
+  const space = __spacesState().spaces.find(
+    (entry) => entry.profile_id === garden.id,
+  );
+  check("fixture profile owns a space", !!space);
+  const previousServices = globalThis.Services;
+  globalThis.Services = {
+    clearData: {
+      deleteDataFromOriginAttributesPattern: (_pattern, callback) =>
+        callback.onDataDeleted(1),
+    },
+  };
+  let refused;
+  try {
+    refused = await Profiles.remove({ profile: garden.id });
+  } finally {
+    globalThis.Services = previousServices;
+  }
+  check(
+    "a failed container erase refuses the profile removal",
+    refused.accepted === false,
+  );
+  check(
+    "the refused profile is still listed",
+    (await Profiles.get()).profiles.some((profile) => profile.id === garden.id),
+  );
+  check(
+    "the refused profile keeps its space",
+    __spacesState().spaces.some((entry) => entry.id === space.id),
+  );
+}
+
+// === A native profile removal that fails restores a home space ============
+{
+  reset();
+  const { backend, state } = fakeRoster();
+  __setProfilesBackend(backend);
+  const created = await Profiles.create({
+    name: "Studio",
+    avatar: { style: "initials", color: 0, symbol: 0, photo: null },
+  });
+  check("removal fixture profile created", created.accepted === true);
+  const studio = (await Profiles.get()).profiles.find(
+    (profile) => profile.name === "Studio",
+  );
+  state.failRemove = true;
+  const failed = await Profiles.remove({ profile: studio.id });
+  check("a failed native profile removal is refused", failed.accepted === false);
+  check(
+    "the profile survives a failed native removal",
+    (await Profiles.get()).profiles.some((profile) => profile.id === studio.id),
+  );
+  check(
+    "the surviving profile owns a home space",
+    __spacesState().spaces.some((space) => space.profile_id === studio.id),
+  );
+  state.failRemove = false;
 }
 
 // === Avatar ================================================================

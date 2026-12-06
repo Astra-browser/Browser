@@ -73,7 +73,15 @@ export class CanvasPlacing {
     const element = current ? elementFor(current, reference) : undefined;
     if (!current || !element) return true;
     const size =
-      sized ?? defaultSize({ id: element.id, title: "", kind: "", detail: "", status: "", type });
+      sized ??
+      defaultSize({
+        id: element.id,
+        title: "",
+        kind: "",
+        detail: "",
+        status: "",
+        ...(type ? { type } : {}),
+      });
     const point = this.#deps.spot(at, size, element.id);
     if (!point) return true;
     session.checkpoint({

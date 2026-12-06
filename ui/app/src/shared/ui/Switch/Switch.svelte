@@ -9,10 +9,10 @@
     onchange,
   }: {
     label: string;
-    description?: string;
+    description?: string | undefined;
     labelHidden?: boolean;
     checked?: boolean;
-    disabled?: boolean;
+    disabled?: boolean | undefined;
     onchange?: (checked: boolean) => void;
   } = $props();
   const uid = $props.id();

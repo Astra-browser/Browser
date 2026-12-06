@@ -46,9 +46,9 @@
     /** The ask bar's text. */
     value?: string;
     /** The skill of the workflow whose request still leads the bar, for the run to load first. */
-    onskill?: (skill: string | null) => void;
+    onskill?: ((skill: string | null) => void) | undefined;
     /** The ask bar, whose field takes the focus. */
-    field?: HTMLElement;
+    field?: HTMLElement | undefined;
     works?: readonly RecentWork[];
     profile: string;
     disabled?: boolean;

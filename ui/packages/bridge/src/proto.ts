@@ -699,7 +699,7 @@ export interface Envelope {
   id: string;
   kind: EnvelopeKind;
   name: string;
-  seq?: number;
+  seq?: number | undefined;
   payload: unknown;
   error?: ProtoError;
 }

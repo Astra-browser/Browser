@@ -8,7 +8,7 @@
 // one set of extension processes. A space cannot own a second copy. What a
 // space can own is an *assignment*: which installed extensions are enabled
 // while that space is in front. Switching spaces applies the assignment with
-// `addon.enable()` / `addon.disable()`; nothing is uninstalled and extension
+// the shared add-on activation check. Nothing is uninstalled and extension
 // data stays with the profile.
 //
 // This is an honest profile-scope feature, not process isolation. The Settings
@@ -26,12 +26,14 @@ import {
   __spacesState,
 } from "./Tabs.sys.mjs";
 import { __nativeBinding } from "./SplitView.sys.mjs";
+import { setAddonEnabled } from "./WebExtensions.sys.mjs";
 
 export const ASSIGN_PREF = "astra.extensions.spaces.v1";
 export const BASELINE_PREF = "astra.extensions.user-disabled.v1";
 export const MAX_ASSIGNED = 500;
 
 let _listener = null;
+let _application = 0;
 
 function services() {
   try {
@@ -169,42 +171,53 @@ function initialSet(addons) {
   return addons.filter((addon) => addon.userDisabled !== true && addon.isActive === true).map((addon) => addon.id);
 }
 
+function spaceWantsAddon(space, id) {
+  return readAssignments()[space]?.includes(id) === true && !baselineDisabled().has(id);
+}
+
 async function applySpace(spaceId, { force = false, window_id = "" } = {}) {
   if (privateWindow(window_id)) return { applied: false, reason: "private_context" };
   if (perSpaceEnabled() === false) return { applied: false, reason: "disabled" };
   const space = ownedSpace(spaceId);
   if (!space) return { applied: false, reason: "space_not_owned" };
+  const generation = ++_application;
+  const isCurrent = () => generation === _application && perSpaceEnabled() && ownedSpace(space) !== null;
   const manager = await addonManager();
   if (!manager) return { applied: false, reason: "unavailable" };
   const assignments = readAssignments();
   let assigned = assignments[space];
   if (!Array.isArray(assigned)) {
     const all = await allExtensions(manager);
+    if (!isCurrent()) return { applied: false, reason: "superseded" };
     // Capture any add-on the person disabled before this space existed; a
     // space never overrides that explicit choice.
     rememberBaseline(all.filter((addon) => addon.userDisabled === true).map((addon) => addon.id));
     assigned = initialSet(all);
     assignments[space] = assigned;
-    writeAssignments(assignments);
+    if (!writeAssignments(assignments)) {
+      return { applied: false, reason: "store_failed" };
+    }
   }
-  const wanted = new Set(assigned);
-  const baseline = baselineDisabled();
   const all = await allExtensions(manager);
+  if (!isCurrent()) return { applied: false, reason: "superseded" };
+  const deadline = Date.now() + 1000;
   let changed = 0;
-  for (const addon of all) {
-    const enable = wanted.has(addon.id) && !baseline.has(addon.id);
-    const currently = addon.userDisabled !== true;
-    if (enable === currently) continue;
+  let incomplete = false;
+  for (const { id } of all) {
+    if (!isCurrent()) return { applied: false, reason: "superseded" };
     try {
-      if (enable) await addon.enable();
-      else await addon.disable();
-      changed += 1;
+      const updated = await setAddonEnabled(id, false, {
+        spaceIntent: () => isCurrent() ? spaceWantsAddon(space, id) : null,
+        deadline,
+      });
+      if (updated) changed += 1;
     } catch {
-      // An add-on that refuses a state change keeps its current state; the
-      // list reports the truth on the next read.
+      incomplete = true;
     }
   }
   void force;
+  if (!isCurrent()) return { applied: false, reason: "superseded" };
+  if (incomplete) return { applied: false, reason: "apply_failed", changed };
   return { applied: true, space, changed };
 }
 
@@ -291,10 +304,12 @@ export const SpaceExtensions = {
     }
     if (space === __activeSpaceId()) {
       try {
-        if (enabled) await addon.enable();
-        else await addon.disable();
-      } catch {
-        return err(request_id, "apply_failed", "the engine refused the state change");
+        await setAddonEnabled(id, enabled === true, {
+          spaceIntent: () => space === __activeSpaceId() ? spaceWantsAddon(space, id) : null,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "the engine refused the state change";
+        return err(request_id, "apply_failed", message);
       }
     }
     return ok(request_id, { space_id: space, id, enabled: enabled === true, assigned: [...set] });
@@ -338,4 +353,5 @@ listenToSpaces();
 export function __resetSpaceExtensionsForTests() {
   _listener?.();
   _listener = null;
+  _application += 1;
 }

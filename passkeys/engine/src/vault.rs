@@ -5,16 +5,16 @@
 use crate::pbkdf2::pbkdf2;
 use crate::pin::PinHash;
 use crate::seal::{Seal, Sealed, KEY_LEN};
-use crate::{DEVICE_KEY_ITERATIONS, DEFAULT_PIN_ITERATIONS, LOCKOUT_BASE_SECS,
-            LOCKOUT_MAX_SECS, MAX_PIN_FAILURES};
+use crate::{DEFAULT_PIN_ITERATIONS, LOCKOUT_BASE_SECS, LOCKOUT_MAX_SECS, MAX_PIN_FAILURES};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 const FILE_VERSION: u8 = 1;
@@ -70,8 +70,15 @@ pub struct VaultStatus {
     pub exists: bool,
     pub has_pin: bool,
     pub unlocked: bool,
+    /// Always false: no key store outside the profile is wired, so the vault
+    /// has no unlock path other than the PIN (D-84).
     pub system_unlock: bool,
+    /// Always false: the Settings surface offers no system unlock (D-84).
     pub system_auth_available: bool,
+    /// The vault file exists but could not be read or settled (a legacy
+    /// profile whose migration cannot be written, or a corrupt file). Reported
+    /// so Settings never offers to set up a vault that is already there.
+    pub read_failed: bool,
     pub credential_count: usize,
     pub pin_retries_left: u32,
     pub locked_for_secs: u64,
@@ -169,20 +176,15 @@ impl SealedJson {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DeviceWrap {
-    iterations: u32,
-    salt: String,
-    sealed: SealedJson,
-}
-
-#[derive(Serialize, Deserialize)]
 struct VaultFile {
     v: u8,
     iterations: u32,
     salt: String,
     pin: SealedJson,
-    #[serde(default)]
-    device: Option<DeviceWrap>,
+    /// A device wrapper written before D-84. It is never written again and is
+    /// removed from the file by the migration in `read_file`.
+    #[serde(default, skip_serializing)]
+    device: Option<serde_json::Value>,
     #[serde(default)]
     failures: u32,
     #[serde(default)]
@@ -205,7 +207,6 @@ struct CredentialRecord {
 
 struct State {
     key: Option<Zeroizing<Vec<u8>>>,
-    system_probe: Option<(Instant, bool)>,
 }
 
 /// A platform-passkey vault on disk. All methods are safe to call from the
@@ -246,19 +247,19 @@ fn lockout_seconds(failures: u32) -> u64 {
 fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), VaultError> {
     let parent = path.parent().ok_or(VaultError::Io)?;
     fs::create_dir_all(parent).map_err(|_| VaultError::Io)?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
     let temp = path.with_extension("tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(|_| VaultError::Io)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&temp).map_err(|_| VaultError::Io)?;
     file.write_all(data).map_err(|_| VaultError::Io)?;
     file.sync_all().map_err(|_| VaultError::Io)?;
     drop(file);
     fs::rename(&temp, path).map_err(|_| VaultError::Io)?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
     Ok(())
 }
@@ -268,10 +269,7 @@ impl Vault {
         Self {
             path,
             seal,
-            state: Mutex::new(State {
-                key: None,
-                system_probe: None,
-            }),
+            state: Mutex::new(State { key: None }),
         }
     }
 
@@ -279,16 +277,38 @@ impl Vault {
         self.path.with_extension("device")
     }
 
+    /// Drop a device wrapper from `file` and delete the plaintext secret that
+    /// fed it. The file is rewritten first, so a crash can only leave a secret
+    /// that no wrapper reads; the unlink is retried on every read so an
+    /// interrupted delete does not leave the secret in the profile forever.
+    fn strip_device(&self, file: &mut VaultFile) -> Result<(), VaultError> {
+        if file.device.take().is_some() {
+            self.write_file(file)?;
+        }
+        let _ = fs::remove_file(self.device_path());
+        Ok(())
+    }
+
+    /// Read the vault, settling the pre-D-84 device wrapper on the way.
+    ///
+    /// A profile written by an older build carries a device wrapper that lets
+    /// the two profile files alone unwrap the vault key. The wrapper is dropped
+    /// and rewritten here, so a copied profile stops being an offline bypass
+    /// even when the user never enables system unlock again; the sibling
+    /// plaintext secret is deleted once the wrapper that used it is gone. A
+    /// read is the only trigger that reaches every profile (ADR-0004).
     fn read_file(&self) -> Result<Option<VaultFile>, VaultError> {
         let bytes = match fs::read(&self.path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(VaultError::Io),
         };
-        let file: VaultFile = serde_json::from_slice(&bytes).map_err(|_| VaultError::Invalid)?;
+        let mut file: VaultFile =
+            serde_json::from_slice(&bytes).map_err(|_| VaultError::Invalid)?;
         if file.v != FILE_VERSION {
             return Err(VaultError::Invalid);
         }
+        self.strip_device(&mut file)?;
         Ok(Some(file))
     }
 
@@ -305,11 +325,7 @@ impl Vault {
     ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
         let hmac = |key: &[u8], data: &[u8]| Ok(crate::hmac::hmac_sha256(key, data).to_vec());
         Ok(Zeroizing::new(pbkdf2(
-            secret,
-            salt,
-            iterations,
-            KEY_LEN,
-            &hmac,
+            secret, salt, iterations, KEY_LEN, &hmac,
         )?))
     }
 
@@ -361,8 +377,7 @@ impl Vault {
         credentials: &[CredentialRecord],
     ) -> Result<(), VaultError> {
         let plain = serde_json::to_vec(credentials).map_err(|_| VaultError::Io)?;
-        file.credentials =
-            SealedJson::from_sealed(Sealed::seal(self.seal.as_ref(), key, &plain)?);
+        file.credentials = SealedJson::from_sealed(Sealed::seal(self.seal.as_ref(), key, &plain)?);
         self.write_file(file)
     }
 
@@ -378,24 +393,24 @@ impl Vault {
     }
 
     pub fn status(&self) -> VaultStatus {
-        let unlocked = self
-            .state
-            .lock()
-            .map(|g| g.key.is_some())
-            .unwrap_or(false);
+        let unlocked = self.state.lock().map(|g| g.key.is_some()).unwrap_or(false);
         let mut status = VaultStatus {
             exists: false,
             has_pin: false,
             unlocked,
-            system_auth_available: self.system_auth_available(),
             ..Default::default()
         };
-        let Ok(Some(file)) = self.read_file() else {
-            return status;
+        let file = match self.read_file() {
+            Ok(None) => return status,
+            Ok(Some(file)) => file,
+            Err(_) => {
+                status.exists = true;
+                status.read_failed = true;
+                return status;
+            }
         };
         status.exists = true;
         status.has_pin = true;
-        status.system_unlock = file.device.is_some();
         let now = now_unix();
         status.locked_for_secs = file.locked_until.saturating_sub(now);
         status.pin_retries_left = MAX_PIN_FAILURES.saturating_sub(file.failures);
@@ -407,40 +422,27 @@ impl Vault {
         status
     }
 
-    /// Probe `fprintd` at most once a minute; the UI asks for status often.
-    fn system_auth_available(&self) -> bool {
-        if let Ok(mut guard) = self.state.lock() {
-            if let Some((at, value)) = guard.system_probe {
-                if at.elapsed() < std::time::Duration::from_secs(60) {
-                    return value;
-                }
-            }
-            let value = crate::system_auth_available();
-            guard.system_probe = Some((Instant::now(), value));
-            return value;
-        }
-        false
-    }
-
     /// Create the vault. Fails if one already exists: enabling passkeys twice
     /// must never silently discard the user's credentials.
+    ///
+    /// `system_unlock` is refused: the vault key would have to be wrapped under
+    /// a secret stored outside the profile, and this build has no such store
+    /// (D-84).
     pub fn create(&self, pin: &PinHash, system_unlock: bool) -> Result<(), VaultError> {
         if self.read_file()?.is_some() {
             return Err(VaultError::AlreadyInitialized);
         }
+        if system_unlock {
+            return Err(VaultError::Unsupported);
+        }
         let vault_key = Zeroizing::new(self.seal.random(KEY_LEN)?);
         let salt = self.seal.random(SALT_LEN)?;
-        let pin_wrap = self.wrap_key(
-            &vault_key,
-            pin.as_bytes(),
-            &salt,
-            DEFAULT_PIN_ITERATIONS,
-        )?;
-        let empty = serde_json::to_vec(&Vec::<CredentialRecord>::new())
-            .map_err(|_| VaultError::Io)?;
+        let pin_wrap = self.wrap_key(&vault_key, pin.as_bytes(), &salt, DEFAULT_PIN_ITERATIONS)?;
+        let empty =
+            serde_json::to_vec(&Vec::<CredentialRecord>::new()).map_err(|_| VaultError::Io)?;
         let credentials =
             SealedJson::from_sealed(Sealed::seal(self.seal.as_ref(), &vault_key, &empty)?);
-        let mut file = VaultFile {
+        let file = VaultFile {
             v: FILE_VERSION,
             iterations: DEFAULT_PIN_ITERATIONS,
             salt: b64(&salt),
@@ -450,24 +452,9 @@ impl Vault {
             locked_until: 0,
             credentials,
         };
-        if system_unlock {
-            file.device = Some(self.new_device_wrap(&vault_key)?);
-        }
         self.write_file(&file)?;
         self.unlock_with(vault_key);
         Ok(())
-    }
-
-    fn new_device_wrap(&self, vault_key: &[u8]) -> Result<DeviceWrap, VaultError> {
-        let device_key = self.seal.random(KEY_LEN)?;
-        let salt = self.seal.random(SALT_LEN)?;
-        let sealed = self.wrap_key(vault_key, &device_key, &salt, DEVICE_KEY_ITERATIONS)?;
-        write_secret_file(&self.device_path(), &device_key)?;
-        Ok(DeviceWrap {
-            iterations: DEVICE_KEY_ITERATIONS,
-            salt: b64(&salt),
-            sealed,
-        })
     }
 
     fn check_lockout(file: &VaultFile) -> Result<(), VaultError> {
@@ -519,25 +506,18 @@ impl Vault {
         }
     }
 
-    /// Unlock through the device key. The caller must run OS user verification
-    /// (fingerprint) first; this key is high-entropy and not user-derived.
-    pub fn unlock_with_device(&self) -> Result<(), VaultError> {
-        let Some(file) = self.read_file()? else {
+    /// Remove the system-authentication (device key) path. Enabling it is
+    /// refused: the vault key would have to be wrapped under a secret stored
+    /// outside the profile, and this build has no such store (D-84).
+    pub fn set_system_unlock(&self, enabled: bool) -> Result<(), VaultError> {
+        if enabled {
+            return Err(VaultError::Unsupported);
+        }
+        let _key = self.require_key()?;
+        let Some(mut file) = self.read_file()? else {
             return Err(VaultError::NotInitialized);
         };
-        let Some(device) = &file.device else {
-            return Err(VaultError::Unsupported);
-        };
-        let device_key = fs::read(self.device_path()).map_err(|_| VaultError::Unsupported)?;
-        let salt = unb64(&device.salt)?;
-        let sealed = device.sealed.decode()?;
-        let kek = self.derive(&device_key, &salt, device.iterations)?;
-        let key = sealed.open(self.seal.as_ref(), &kek)?;
-        if key.len() != KEY_LEN {
-            return Err(VaultError::Crypto);
-        }
-        self.unlock_with(Zeroizing::new(key));
-        Ok(())
+        self.strip_device(&mut file)
     }
 
     pub fn lock(&self) {
@@ -563,23 +543,6 @@ impl Vault {
         file.pin = self.wrap_key(&key, new_pin.as_bytes(), &salt, file.iterations)?;
         file.failures = 0;
         file.locked_until = 0;
-        self.write_file(&file)
-    }
-
-    /// Enable or remove the system-authentication (device key) path.
-    pub fn set_system_unlock(&self, enabled: bool) -> Result<(), VaultError> {
-        let key = self.require_key()?;
-        let Some(mut file) = self.read_file()? else {
-            return Err(VaultError::NotInitialized);
-        };
-        if enabled {
-            if file.device.is_none() {
-                file.device = Some(self.new_device_wrap(&key)?);
-            }
-        } else if file.device.is_some() {
-            file.device = None;
-            let _ = fs::remove_file(self.device_path());
-        }
         self.write_file(&file)
     }
 
@@ -725,9 +688,7 @@ mod tests {
         assert!(vault.is_unlocked());
 
         vault.add_credential(credential(1, "example.com")).unwrap();
-        let found = vault
-            .credentials_for_rp("example.com", &[], true)
-            .unwrap();
+        let found = vault.credentials_for_rp("example.com", &[], true).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].private_key.as_slice(), &[9u8; 32]);
         assert!(vault
@@ -769,14 +730,125 @@ mod tests {
     }
 
     #[test]
-    fn device_unlock_round_trip() {
-        let (_dir, vault) = vault();
+    fn system_unlock_is_refused_and_stores_no_device_secret() {
+        let (dir, vault) = vault();
         let pin = hash_pin("123456").unwrap();
-        vault.create(&pin, true).unwrap();
-        vault.add_credential(credential(2, "example.com")).unwrap();
+        assert_eq!(vault.create(&pin, true), Err(VaultError::Unsupported));
+        assert!(!dir.path().join("vault.device").exists());
+        assert!(!dir.path().join("vault.json").exists());
+        assert!(!vault.status().system_unlock);
+        assert!(!vault.status().system_auth_available);
+    }
+
+    #[test]
+    fn enabling_system_unlock_later_is_refused() {
+        let (dir, vault) = vault();
+        let pin = hash_pin("123456").unwrap();
+        vault.create(&pin, false).unwrap();
+        assert_eq!(vault.set_system_unlock(true), Err(VaultError::Unsupported));
+        assert!(!dir.path().join("vault.device").exists());
+        let text = fs::read_to_string(dir.path().join("vault.json")).unwrap();
+        assert!(!text.contains("\"device\""));
+        assert!(!vault.status().system_unlock);
+    }
+
+    /// The harm F-039 reports: a copy of the profile decrypts every stored
+    /// private key without the PIN. Nothing in the directory may carry that
+    /// capability, so a copy is a locked vault and the PIN is the only way in.
+    #[test]
+    fn a_copied_profile_is_locked_and_only_the_pin_opens_it() {
+        let (dir, vault) = vault();
+        let pin = hash_pin("123456").unwrap();
+        vault.create(&pin, false).unwrap();
+        vault.add_credential(credential(5, "example.com")).unwrap();
+        assert_eq!(vault.set_system_unlock(true), Err(VaultError::Unsupported));
         vault.lock();
-        vault.unlock_with_device().unwrap();
+
+        let stolen = tempfile::tempdir().unwrap();
+        for entry in fs::read_dir(dir.path()).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), stolen.path().join(entry.file_name())).unwrap();
+        }
+        assert_eq!(fs::read_dir(stolen.path()).unwrap().count(), 1);
+
+        let attacker = Vault::open(stolen.path().join("vault.json"), Arc::new(TestSeal));
+        assert!(matches!(
+            attacker.credentials_for_rp("example.com", &[], true),
+            Err(VaultError::Locked)
+        ));
+        assert_eq!(
+            attacker.unlock_with_pin(&hash_pin("654321").unwrap()),
+            Err(VaultError::AuthFailed)
+        );
+        attacker.unlock_with_pin(&pin).unwrap();
+        assert_eq!(attacker.list().unwrap().len(), 1);
+    }
+
+    /// A profile written before D-84 still has a device wrapper and its
+    /// plaintext secret beside the vault. The first read settles it: the
+    /// wrapper leaves the vault file and the secret file is deleted, so the
+    /// pair stops being an offline bypass without waiting for a write.
+    #[test]
+    fn a_legacy_device_wrapper_is_removed_on_read() {
+        let (dir, vault) = vault();
+        let pin = hash_pin("123456").unwrap();
+        vault.create(&pin, false).unwrap();
+        vault.add_credential(credential(6, "example.com")).unwrap();
+        vault.lock();
+
+        let path = dir.path().join("vault.json");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["device"] = serde_json::json!({
+            "iterations": 20_000,
+            "salt": b64(&[7u8; SALT_LEN]),
+            "sealed": {"iv": b64(&[1u8; 16]), "ct": b64(&[2u8; 16]), "tag": b64(&[3u8; 32])}
+        });
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let device = dir.path().join("vault.device");
+        fs::write(&device, [9u8; 32]).unwrap();
+
+        let status = vault.status();
+        assert!(!status.system_unlock);
+        assert!(!device.exists());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\"device\""));
+
+        vault.unlock_with_pin(&pin).unwrap();
         assert_eq!(vault.list().unwrap().len(), 1);
+
+        fs::write(&device, [9u8; 32]).unwrap();
+        assert!(!vault.status().read_failed);
+        assert!(!device.exists());
+    }
+
+    /// A legacy profile whose migration cannot be written must not read as
+    /// "no vault": Settings would offer to set one up over the top of it.
+    #[test]
+    fn an_unsettled_legacy_profile_reports_a_failed_read() {
+        let (dir, vault) = vault();
+        let pin = hash_pin("123456").unwrap();
+        vault.create(&pin, false).unwrap();
+        vault.lock();
+
+        let path = dir.path().join("vault.json");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["device"] = serde_json::json!({"iterations": 20_000});
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let temp = dir.path().join("vault.tmp");
+        fs::create_dir(&temp).unwrap();
+
+        let status = vault.status();
+        assert!(status.exists);
+        assert!(status.read_failed);
+        assert_eq!(vault.unlock_with_pin(&pin), Err(VaultError::Io));
+
+        fs::remove_dir(&temp).unwrap();
+        let status = vault.status();
+        assert!(status.exists);
+        assert!(!status.read_failed);
+        vault.unlock_with_pin(&pin).unwrap();
     }
 
     #[test]
