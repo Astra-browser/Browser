@@ -720,6 +720,16 @@ check(
   engine.store[SAVE_ID],
 );
 
+await WebExtensions.confirm({
+  review_id: saveReview.review_id,
+  private_windows: true,
+  technical_data: true,
+});
+check(
+  "a permission-write failure leaves the review available to retry",
+  refusedInstallRan && engine.store[SAVE_ID]?.permissions.includes("internal:privateBrowsingAllowed"),
+);
+
 const DISABLED_ID = "disabled@astra.test";
 engine.fileInstalls.push({
   addon: { ...addon, id: DISABLED_ID },

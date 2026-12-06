@@ -984,11 +984,11 @@ export const WebExtensions = {
       throw fail("the package does not match the review");
     }
     const extensionId = String(entry.review.id ?? "");
-    if (extensionId && INSTALLING.has(extensionId)) {
+    const installKey = extensionId ? `addon:${extensionId}` : `review:${key}`;
+    if (INSTALLING.has(installKey)) {
       throw fail("another install for this extension is in progress");
     }
-    if (extensionId) INSTALLING.add(extensionId);
-    REVIEWS.delete(key);
+    INSTALLING.add(installKey);
     const written = [];
     try {
       try {
@@ -999,6 +999,10 @@ export const WebExtensions = {
       } catch {
         await undoReviewChoices(extensionId, written);
         throw fail("the extension permission choices could not be saved");
+      }
+      if (!REVIEWS.delete(key)) {
+        await undoReviewChoices(extensionId, written);
+        throw fail("this review is no longer available");
       }
       let addon;
       try {
@@ -1015,7 +1019,7 @@ export const WebExtensions = {
       scheduleActions();
       return null;
     } finally {
-      INSTALLING.delete(extensionId);
+      INSTALLING.delete(installKey);
     }
   },
 
