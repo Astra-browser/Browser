@@ -22,6 +22,15 @@ test("previews stop reading once they are long enough", () => {
   expect(preview.endsWith("…")).toBe(true);
 });
 
+test("a page-controlled title cannot make the heading rule backtrack", () => {
+  // F-033: the shape that burned the host for 139.6 s at 16 KB on the base.
+  const line = `#${" ".repeat(32_768)}x${" ".repeat(32_768)}z`;
+  const started = performance.now();
+  const { heading } = outline(`${line}\n\nbody`);
+  expect(performance.now() - started).toBeLessThan(1000);
+  expect(heading).toBeNull();
+});
+
 test("a title with nothing under it is still blank", () => {
   expect(blank("#\n\n  ")).toBe(true);
   expect(blank("# A")).toBe(false);

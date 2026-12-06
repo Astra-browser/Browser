@@ -6,6 +6,7 @@ import type {
   NoteResponse,
   NoteSummary,
 } from "../../ipc/bindings";
+import { headingText } from "../../../../../../overlay/astra/host/NotesHeading.sys.mjs";
 
 /** Content revision: stable for equal bytes, like the native one. */
 function revision(markdown: string): string {
@@ -40,10 +41,8 @@ function preview(markdown: string): string {
 }
 
 function title(markdown: string, fallback: string): string {
-  const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/mu.exec(
-    markdown.trimStart().split("\n")[0] ?? "",
-  );
-  return heading?.[1] ?? fallback;
+  const line = markdown.trimStart().split("\n")[0] ?? "";
+  return headingText(line) ?? fallback;
 }
 
 let ids = 0;
