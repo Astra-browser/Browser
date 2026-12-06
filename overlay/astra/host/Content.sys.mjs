@@ -39,6 +39,7 @@ import { Favicons, __setFaviconEventSink } from "./Favicons.sys.mjs";
 import { Media } from "./Media.sys.mjs";
 import { chooseMedia } from "./MediaSelection.sys.mjs";
 import { Blocker } from "./Blocker.sys.mjs";
+import { __bindPrintWindow, __unbindPrintWindow } from "./Commands.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
 import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
@@ -431,16 +432,37 @@ export function applyZoomToBrowser(browser, zoom) {
   }
 }
 
-/** Live print for one browser. Returns false when PrintUtils is unreachable. */
+/** Live print for one browser. Returns false when PrintUtils is unreachable
+ *  or the tab-modal preview did not open. */
 export function printBrowser(browser) {
   try {
     const win = browserWindow(browser);
     const PrintUtils = win?.PrintUtils;
-    if (!PrintUtils || typeof PrintUtils.startPrintWindow !== "function") {
+    const browsingContext = browser?.browsingContext;
+    if (
+      !PrintUtils ||
+      typeof PrintUtils.startPrintWindow !== "function" ||
+      !browsingContext
+    ) {
       return false;
     }
-    PrintUtils.startPrintWindow(browser.browsingContext, { printToFile: false });
-    return true;
+    const manager = PrintUtils.getTabDialogBox?.(browser)?.getTabDialogManager?.();
+    const before = manager?._dialogs?.length ?? 0;
+    // A profile configured for silent printing opens no preview; the engine is
+    // still printing, so the press must not be reported as a failed preview.
+    let silent = false;
+    try {
+      silent = win.Services?.prefs?.getBoolPref("print.always_print_silent", false) === true;
+    } catch {
+      silent = false;
+    }
+    PrintUtils.startPrintWindow(browsingContext, {});
+    const dialogs = manager?._dialogs;
+    if (!Array.isArray(dialogs)) return true;
+    if (dialogs.length > before) {
+      return dialogs.slice(before).some((dialog) => dialog?._frame != null);
+    }
+    return silent;
   } catch {
     return false;
   }
@@ -1994,6 +2016,13 @@ export const Content = {
     // stops this window's timer, as does closing the window.
     const archiveWindow = window_id || DEFAULT_WINDOW_ID;
     __startArchiveScheduler({ window_id: archiveWindow });
+    // `page.print` prints the tab in front of the window that pressed it, and
+    // only this module holds that tab's live browser.
+    __bindPrintWindow({
+      window_id: archiveWindow,
+      print: (astra_tab_id) =>
+        printBrowser(tabOf.get(astra_tab_id)?.linkedBrowser),
+    });
 
     // A restored session can carry split views. `split.restore` off means the
     // pages come back as ordinary tabs, not as a split.
@@ -2024,6 +2053,7 @@ export const Content = {
       detach() {
         off();
         __flushSpaceHistory();
+        __unbindPrintWindow({ window_id: archiveWindow });
         __unbindSplitWindow(archiveWindow);
         __forgetWindow(archiveWindow);
         Media.__setEngine(null, window_id);

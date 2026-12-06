@@ -446,6 +446,77 @@ const done = arguments[arguments.length - 1];
     await host.Settings.set({ request_id: "probe-light", key: "appearance", value: "light" });
     out.normalWindowId = (await host.Windows.list({ request_id: "probe-wins" })).focused_window_id;
 
+    // Print: the Astra page menu reaches the engine's preview for the tab in
+    // front. The preview is a platform surface anchored over the page area (no
+    // Firefox window or browser menu), and the same page must save as a usable
+    // PDF through the engine's print pipeline.
+    out.print = await (async () => {
+      const result = { menuLabel: null, dialogs: 0, overStage: false };
+      const windowTracker = () => {
+        try {
+          return ChromeUtils.importESModule(
+            "resource:///modules/BrowserWindowTracker.sys.mjs"
+          ).BrowserWindowTracker;
+        } catch (e) {
+          return null;
+        }
+      };
+      const dialogCount = () => {
+        try {
+          return gBrowser.getTabDialogBox(gBrowser.selectedBrowser)
+            .getTabDialogManager()._dialogs;
+        } catch (e) {
+          return [];
+        }
+      };
+      result.windowsBefore = windowTracker()?.orderedWindows.length ?? -1;
+      const historyPref = () => {
+        try {
+          return Services.prefs.getStringPref("astra.history.spaces.v1", "[]");
+        } catch (e) {
+          return null;
+        }
+      };
+      result.historyBefore = historyPref();
+      const before = dialogCount().length;
+      const appDoc = appFrame?.document;
+      const button = appDoc?.querySelector("button.page-print");
+      button?.click();
+      await sleep(250);
+      const rows = [...(appDoc?.querySelectorAll(".shell-menu-item .shell-menu-label") ?? [])];
+      result.menuLabel = rows[0]?.textContent?.trim() ?? null;
+      if (rows[0]) rows[0].click();
+      let dialogs = dialogCount();
+      for (let i = 0; i < 20 && dialogs.length <= before; i += 1) {
+        await sleep(200);
+        dialogs = dialogCount();
+      }
+      result.dialogs = dialogs.length - before;
+      const opened = dialogs[dialogs.length - 1] ?? null;
+      const tabbox = document.getElementById("tabbrowser-tabbox");
+      result.overStage = !!(opened?._overlay && tabbox?.contains(opened._overlay));
+      result.windowsAfter = windowTracker()?.orderedWindows.length ?? -1;
+      try { opened?.close(); } catch (e) { result.closeError = String(e); }
+      await sleep(400);
+      const pdfPath = PathUtils.join(PathUtils.tempDir, `astra-print-probe-${Date.now()}.pdf`);
+      try {
+        const settings = PrintUtils.getPrintSettings(PrintUtils.SAVE_TO_PDF_PRINTER);
+        settings.printerName = PrintUtils.SAVE_TO_PDF_PRINTER;
+        settings.outputDestination = Ci.nsIPrintSettings.kOutputDestinationFile;
+        settings.toFileName = pdfPath;
+        settings.printSilent = true;
+        await gBrowser.selectedBrowser.browsingContext.print(settings);
+        result.pdfBytes = (await IOUtils.stat(pdfPath)).size;
+        const head = await IOUtils.read(pdfPath, { maxBytes: 4 });
+        result.pdfHeader = String.fromCharCode(...head);
+        try { await IOUtils.remove(pdfPath); } catch (e) {}
+      } catch (e) {
+        result.pdfError = String(e && e.message || e);
+      }
+      result.historyAfter = historyPref();
+      return result;
+    })();
+
     // Private window: every new surface must refuse persistence.
     const privateWin = OpenBrowserWindow({ private: true });
     await sleep(9000);
@@ -1051,6 +1122,18 @@ def main():
                             str(results.get("lightTheme"))))
         checks.append(check(results, "dark theme is applied", results.get("darkTheme") == "dark",
                             str(results.get("darkTheme"))))
+        pr = results.get("print") or {}
+        checks.append(check(
+            results,
+            "print opens from the Astra menu over the page and writes a usable PDF",
+            pr.get("menuLabel") == "Print"
+            and (pr.get("dialogs") or 0) >= 1
+            and pr.get("overStage") is True
+            and pr.get("windowsAfter") == pr.get("windowsBefore")
+            and pr.get("historyAfter") == pr.get("historyBefore")
+            and (pr.get("pdfBytes") or 0) > 1000
+            and pr.get("pdfHeader") == "%PDF",
+            json.dumps(pr)[:900]))
         checks.append(check(results, "a private window boots the host", results.get("privateHost") is True))
         checks.append(check(results, "private history is refused",
                             (results.get("privateHistory") or {}).get("error", {}).get("code") == "private_context",

@@ -261,7 +261,7 @@
   "command_note_new": "New note",
   "command_split_choose": "Split view",
   "command_page_print": "Print",
-  "notice_print_unavailable": "Printing isn't available in this build yet.",
+  "notice_print_unavailable": "The print preview could not open.",
   "command_page_save": "Save page as",
   "command_page_devtools": "Developer Tools",
   "command_page_view_source": "View page source",
