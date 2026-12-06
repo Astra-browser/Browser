@@ -390,8 +390,15 @@ async function recordFor(installId) {
 
 async function putRecord(record) {
   const doc = await readRecords();
+  const previous = doc.records[record.install_id];
   doc.records[record.install_id] = record;
-  await writeRecords(doc);
+  try {
+    await writeRecords(doc);
+  } catch (error) {
+    if (previous) doc.records[record.install_id] = previous;
+    else delete doc.records[record.install_id];
+    throw error;
+  }
 }
 
 async function dropRecord(installId) {
@@ -585,6 +592,39 @@ async function verifyArtifact(staged) {
   }
 }
 
+function replacementMarker(id) {
+  const dir = packageIdentityDirectory(packagesRoot(), id);
+  return dir === null ? null : `${dir}/replacement.json`;
+}
+
+async function markReplacement(record) {
+  const marker = replacementMarker(record.install_id);
+  const ioUtils = io();
+  if (!marker || !ioUtils) throw fail("record_failed", "the previous package could not be retired");
+  try {
+    await ioUtils.writeJSON(
+      marker,
+      { xpi_path: record.xpi_path },
+      { tmpPath: `${marker}.tmp`, mode: "overwrite", flush: true },
+    );
+  } catch {
+    throw fail("record_failed", "the previous package could not be retired");
+  }
+}
+
+async function replacedRecord(record) {
+  const marker = replacementMarker(record.install_id);
+  const ioUtils = io();
+  if (!marker || !ioUtils) return true;
+  try {
+    if (!(await ioUtils.exists(marker))) return false;
+    const replacement = await ioUtils.readJSON(marker, { maxBytes: 16_384 });
+    return typeof replacement?.xpi_path !== "string" || replacement.xpi_path === record.xpi_path;
+  } catch {
+    return true;
+  }
+}
+
 async function installStaged(staged, report) {
   const manager = await addonManager();
   if (!manager) throw fail("unavailable", "the engine cannot install extensions");
@@ -597,14 +637,15 @@ async function installStaged(staged, report) {
   // A stale add-on with the same id would make temp install fail. Only remove
   // one that this module owns; never touch an unrelated Firefox add-on.
   const existing = await manager.getAddonByID(id);
+  const record = await recordFor(id);
+  if (existing && !record) {
+    throw fail(
+      "conflict",
+      `another add-on already uses the id ${id}; Astra will not replace it automatically`,
+    );
+  }
+  if (record) await markReplacement(record);
   if (existing) {
-    const record = await recordFor(id);
-    if (!record) {
-      throw fail(
-        "conflict",
-        `another add-on already uses the id ${id}; Astra will not replace it automatically`,
-      );
-    }
     try {
       await existing.uninstall();
     } catch {
@@ -888,6 +929,11 @@ export const ChromeExtensions = {
         if (!record || typeof record.install_id !== "string") continue;
         const existing = await manager.getAddonByID(record.install_id);
         if (existing) continue;
+        if (await replacedRecord(record)) {
+          record.missing = true;
+          failed += 1;
+          continue;
+        }
         let xpi = record.xpi_path;
         try {
           const ioUtils = io();

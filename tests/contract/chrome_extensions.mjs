@@ -503,13 +503,30 @@ const digestByPath = new Map();
 const confirmPayloads = [];
 let addonPresent = false;
 let recordsDoc = null;
+let refuseRecordWrite = false;
+let refuseMarkerWrite = false;
+const replacementMarkers = new Map();
 globalThis.IOUtils = {
   async write() {},
-  async readJSON() {
-    if (!recordsDoc) throw new Error("absent");
-    return recordsDoc;
+  async exists(target) {
+    return replacementMarkers.has(String(target));
   },
-  async writeJSON() {},
+  async readJSON(target) {
+    if (replacementMarkers.has(String(target))) {
+      return replacementMarkers.get(String(target));
+    }
+    if (!recordsDoc) throw new Error("absent");
+    return structuredClone(recordsDoc);
+  },
+  async writeJSON(target, value) {
+    if (String(target).endsWith("/replacement.json")) {
+      if (refuseMarkerWrite) throw new Error("profile write refused");
+      replacementMarkers.set(String(target), value);
+      return;
+    }
+    if (refuseRecordWrite) throw new Error("profile write refused");
+    recordsDoc = structuredClone(value);
+  },
   async makeDirectory() {},
   async move(_source, target) {
     digestByPath.set(`${target}/package.xpi`, placedDigest);
@@ -728,6 +745,30 @@ check(
   unchangedExisting.error === null && uninstalls.length === 1 && artifactInstalls.length === 1,
   { error: unchangedExisting.error, uninstalls, artifactInstalls },
 );
+
+artifactInstalls.length = 0;
+uninstalls.length = 0;
+addonPresent = true;
+recordsDoc = storedRecords();
+refuseMarkerWrite = true;
+mod.__resetChromeExtensionsForTests();
+const markerRefused = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("a refusal to mark the previous package stops the replacement",
+  markerRefused.error?.code === "record_failed" && uninstalls.length === 0 && artifactInstalls.length === 0);
+refuseMarkerWrite = false;
+
+refuseRecordWrite = true;
+mod.__resetChromeExtensionsForTests();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
+const recordRefused = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("a failure to save the replacement record is reported", recordRefused.error?.code === "record_failed");
+check("the replacement was the only package passed to the engine", artifactInstalls.length === 1);
+refuseRecordWrite = false;
+addonPresent = false;
+mod.__resetChromeExtensionsForTests();
+const blockedRestore = await mod.ChromeExtensions.restore();
+check("startup does not restore the superseded package after a record write fails",
+  blockedRestore.failed === 1 && blockedRestore.restored === 0 && artifactInstalls.length === 1);
 
 recordsDoc = null;
 delete globalThis.ChromeUtils;
