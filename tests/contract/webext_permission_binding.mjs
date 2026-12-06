@@ -47,6 +47,7 @@ globalThis.Services = {
     clearUserPref: (name) => persistedPrefs.delete(name),
   },
 };
+const stagedDigests = new Map();
 globalThis.IOUtils = {
   makeDirectory: async () => {},
   write: async () => {},
@@ -55,7 +56,18 @@ globalThis.IOUtils = {
     throw new Error("no record yet");
   },
   remove: async () => {},
-  move: async () => {},
+  move: async (source, target) => {
+    const sourcePath = `${source}/package.xpi`;
+    const digest = stagedDigests.get(sourcePath);
+    if (digest === undefined) throw new Error("no staged package");
+    stagedDigests.delete(sourcePath);
+    stagedDigests.set(`${target}/package.xpi`, digest);
+  },
+  computeHexDigest: async (path, method) => {
+    const digest = stagedDigests.get(path);
+    if (method !== "sha256" || digest === undefined) throw new Error("no staged digest");
+    return digest;
+  },
   getChildren: async () => [],
 };
 
@@ -324,12 +336,16 @@ engine.installs.push(installEntry);
 chrome.__setCoreCallForTests((name) => {
   if (name === "extensions.inspect") return { report: REPORT };
   if (name === "extensions.stage") {
+    const workDir = "/tmp/stage";
+    const artifactPath = `${workDir}/package.xpi`;
+    const digest = "a".repeat(64);
+    stagedDigests.set(artifactPath, digest);
     return {
       staged: {
         report: REPORT,
-        xpi_path: "/tmp/reviewed.xpi",
-        xpi_sha256: "a".repeat(64),
-        work_dir: "/tmp/stage",
+        xpi_path: artifactPath,
+        xpi_sha256: digest,
+        work_dir: workDir,
       },
     };
   }
