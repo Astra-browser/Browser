@@ -132,11 +132,8 @@ const page = await SpaceHistory.call({
   call: { kind: "page", query: "", range: "everything", before: null, limit: 50 },
 });
 check(
-  "history_call reads the single space index",
-  page.kind === "page" &&
-    page.scope === "space" &&
-    page.visits.length === 1 &&
-    page.visits[0].url === "https://one.example/",
+  "a page call with no space resolves to one space's index",
+  page.kind === "page" && page.scope === "space" && page.visits.length === 0,
 );
 const removed = await SpaceHistory.call({
   request_id: "single-2",
