@@ -203,11 +203,16 @@ export async function confirm(
       technicalData,
     );
     if (result.status === "ok") {
+      const disabled = result.data?.disabled === true;
       if (pendingReview?.review_id === current.review_id) {
         pendingReview = null;
-        failure = null;
+        failure = disabled
+          ? result.data?.grants_may_remain
+            ? "The extension was installed but is disabled. Some newly granted permissions could not be removed."
+            : "The extension was installed but is disabled."
+          : null;
       }
-      settling = current.id;
+      settling = disabled ? null : current.id;
       await refresh();
     } else if (pendingReview?.review_id === current.review_id) {
       failure = result.error;

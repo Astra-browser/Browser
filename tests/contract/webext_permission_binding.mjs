@@ -370,6 +370,18 @@ check(
   JSON.stringify(engine.permissionCalls),
 );
 
+const olderPrompt = publishedPrompt().at(-1);
+showPrompt("Recent", "recent");
+const newerPrompt = publishedPrompt().at(-1);
+await WebExtensions.answerPrompt({ prompt_id: newerPrompt.prompt_id, accept: false });
+check("answering the visible prompt restores the earlier pending prompt",
+  publishedPrompt().at(-1)?.prompt_id === olderPrompt?.prompt_id,
+);
+while (seen.at(-1)?.data?.prompt) {
+  const current = seen.at(-1).data.prompt;
+  await WebExtensions.answerPrompt({ prompt_id: current.prompt_id, accept: false });
+}
+
 // --- the person's answer still resolves the engine prompt ------------------
 const answerProbe = {};
 showPrompt("Answeree", "answeree", answerProbe);
@@ -405,6 +417,12 @@ check(
 
 // --- a Firefox review applies its own choices to the installed add-on -----
 const FIREFOX_INSTALL_ID = "firefox@astra.test";
+engine.store[FIREFOX_INSTALL_ID] = {
+  permissions: ["storage"],
+  origins: [],
+  data_collection: ["technicalAndInteraction"],
+};
+let choicesAtInstall;
 const firefoxInstall = {
   addon: {
     id: FIREFOX_INSTALL_ID,
@@ -419,6 +437,8 @@ const firefoxInstall = {
   },
   async install() {
     await Promise.resolve();
+    const store = engine.store[FIREFOX_INSTALL_ID];
+    choicesAtInstall = [...store.permissions, ...store.data_collection];
     engine.installRan = true;
     showPrompt("Firefox", "impostor");
     showPrompt("Firefox", "reviewed");
@@ -477,10 +497,9 @@ check(
 );
 check(
   "the review's declined technical-data choice is applied too (D-89)",
-  engine.store[FIREFOX_INSTALL_ID]?.data_collection.includes(
-    "technicalAndInteraction",
-  ) !== true,
-  JSON.stringify(engine.store[FIREFOX_INSTALL_ID]),
+  choicesAtInstall?.includes("technicalAndInteraction") === false &&
+    choicesAtInstall.includes("storage"),
+  JSON.stringify(choicesAtInstall),
 );
 check(
   "the choice is in the store before the add-on installs (D-89)",
@@ -679,6 +698,13 @@ const firstReview = await WebExtensions.prepareFile({ path: "/tmp/first.xpi" });
 const secondReview = await WebExtensions.prepareFile({ path: "/tmp/second.xpi" });
 const pendingInstall = WebExtensions.confirm({ review_id: firstReview.review_id });
 await installStarted;
+engine.fileInstalls.push({ addon, cancel() {} });
+const anotherReview = await WebExtensions.prepareFile({ path: "/tmp/parallel.xpi" }).catch(error => error);
+const enableWhileBusy = await WebExtensions.setEnabled({ id: QUEUED_ID }).catch(error => error);
+check("preparing and enabling cannot observe a confirmation in progress",
+  String(anotherReview?.message).includes("in progress") &&
+    String(enableWhileBusy?.message).includes("in progress"),
+);
 const secondConfirmation = { review_id: secondReview.review_id, private_windows: true };
 const busy = await WebExtensions.confirm(secondConfirmation).catch(error => error);
 check("another confirmation waits for the user to retry", busy instanceof Error && !secondInstall, busy);
@@ -747,7 +773,7 @@ const disabledInstall = await WebExtensions.confirm({
 }).catch(error => error);
 check(
   "an installed but disabled extension is reported without retaining the grant",
-  String(disabledInstall?.message).includes("installed but disabled") &&
+  disabledInstall?.disabled === true && disabledInstall.grants_may_remain === false &&
     engine.store[DISABLED_ID]?.permissions.length === 0,
   disabledInstall,
 );
@@ -783,8 +809,29 @@ const deniedInstall = await WebExtensions.confirm({
 check(
   "a disabled replacement keeps the explicit denial for later enablement",
   deniedReview.private_allowed === true &&
-    String(deniedInstall?.message).includes("installed but disabled") &&
+    deniedInstall?.disabled === true && deniedInstall.grants_may_remain === false &&
     !engine.store[DENIED_ID].permissions.includes(PRIVATE),
+);
+
+const RETAINED_ID = "rollback-refused@astra.test";
+engine.fileInstalls.push({
+  addon: { ...addon, id: RETAINED_ID },
+  async install() {
+    return { id: RETAINED_ID, appDisabled: true };
+  },
+});
+const retainedReview = await WebExtensions.prepareFile({ path: "/tmp/rollback-refused.xpi" });
+engine.refuseWrite = (delta, op) => op === "remove" && delta.permissions.includes(PRIVATE);
+const retained = await WebExtensions.confirmForReview({
+  review_id: retainedReview.review_id,
+  private_windows: true,
+});
+engine.refuseWrite = null;
+check(
+  "the confirm route reports a disabled install whose new grant could not be removed",
+  retained?.disabled === true && retained.grants_may_remain === true &&
+    engine.store[RETAINED_ID]?.permissions.includes(PRIVATE),
+  retained,
 );
 
 off();
