@@ -366,18 +366,18 @@ async function installPermissionDetails(install) {
     // answer is written to the store, so a wrong default would revoke access the
     // person never touched.
     try {
-      const existing = await manager?.getAddonByID?.(String(addon.id ?? ""));
+      const existing = await manager.getAddonByID(String(addon.id ?? ""));
       if (existing) {
         const { ExtensionPermissions } = ChromeUtils.importESModule(
           "resource://gre/modules/ExtensionPermissions.sys.mjs",
         );
         const current = await ExtensionPermissions.get(existing.id);
+        showPrivate = Array.isArray(current?.permissions);
         privateAllowed =
-          Array.isArray(current?.permissions) &&
-          current.permissions.includes("internal:privateBrowsingAllowed");
+          showPrivate && current.permissions.includes("internal:privateBrowsingAllowed");
       }
     } catch {
-      // Keep the browser-wide default when the existing grant cannot be read.
+      showPrivate = false;
     }
   }
   let showTechnical = false;
@@ -1012,9 +1012,9 @@ export const WebExtensions = {
         throw fail("the engine refused the install");
       }
       if (addon?.appDisabled === true || addon?.userDisabled === true) {
-        await undoReviewChoices(extensionId, written);
+        await undoReviewChoices(extensionId, written.filter(({ before }) => !before));
         scheduleActions();
-        throw fail("the extension is installed but disabled; the permission choices were not applied");
+        throw fail("the extension is installed but disabled; new permission grants were not kept");
       }
       scheduleActions();
       return null;

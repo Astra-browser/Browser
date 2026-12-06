@@ -112,11 +112,14 @@ globalThis.ChromeUtils = {
         ExtensionPermissions: {
           add: async (id, delta) => change(id, delta, "add"),
           remove: async (id, delta) => change(id, delta, "remove"),
-          get: async (id) => ({
-            permissions: [...bucket(id).permissions],
-            origins: [...bucket(id).origins],
-            data_collection: [...bucket(id).data_collection],
-          }),
+          get: async (id) => {
+            if (engine.refuseRead === id) throw new Error("read refused");
+            return {
+              permissions: [...bucket(id).permissions],
+              origins: [...bucket(id).origins],
+              data_collection: [...bucket(id).data_collection],
+            };
+          },
         },
       };
     }
@@ -747,6 +750,41 @@ check(
   String(disabledInstall?.message).includes("installed but disabled") &&
     engine.store[DISABLED_ID]?.permissions.length === 0,
   disabledInstall,
+);
+
+const PRIVATE = "internal:privateBrowsingAllowed";
+const RETAIN_ID = "keep-grant@astra.test";
+engine.store[RETAIN_ID] = { permissions: [PRIVATE], origins: [], data_collection: [] };
+engine.installs.push({ id: RETAIN_ID, installed: true, addon: { id: RETAIN_ID } });
+engine.fileInstalls.push({ addon: { ...addon, id: RETAIN_ID }, async install() {} });
+engine.refuseRead = RETAIN_ID;
+const unreadReview = await WebExtensions.prepareFile({ path: "/tmp/retain-grant.xpi" });
+engine.refuseRead = null;
+await WebExtensions.confirm({ review_id: unreadReview.review_id, private_windows: false });
+check(
+  "a review that could not read the existing grant leaves it untouched",
+  unreadReview.show_private === false && engine.store[RETAIN_ID].permissions.includes(PRIVATE),
+);
+
+const DENIED_ID = "disabled-replacement@astra.test";
+engine.store[DENIED_ID] = { permissions: [PRIVATE], origins: [], data_collection: [] };
+engine.installs.push({ id: DENIED_ID, installed: true, addon: { id: DENIED_ID } });
+engine.fileInstalls.push({
+  addon: { ...addon, id: DENIED_ID },
+  async install() {
+    return { id: DENIED_ID, userDisabled: true };
+  },
+});
+const deniedReview = await WebExtensions.prepareFile({ path: "/tmp/deny-grant.xpi" });
+const deniedInstall = await WebExtensions.confirm({
+  review_id: deniedReview.review_id,
+  private_windows: false,
+}).catch(error => error);
+check(
+  "a disabled replacement keeps the explicit denial for later enablement",
+  deniedReview.private_allowed === true &&
+    String(deniedInstall?.message).includes("installed but disabled") &&
+    !engine.store[DENIED_ID].permissions.includes(PRIVATE),
 );
 
 off();
