@@ -285,8 +285,13 @@ function profD() {
   return Services.dirsvc.get("ProfD", Ci.nsIFile).path;
 }
 
+function nativePath(path) {
+  if (typeof path !== "string" || Services.appinfo?.OS !== "WINNT") return path;
+  return path.replaceAll("/", "\\");
+}
+
 function root() {
-  return `${profD()}/astra/extensions/chrome`;
+  return nativePath(`${profD()}/astra/extensions/chrome`);
 }
 
 const MAX_STORE_COMPONENT = 128;
@@ -362,7 +367,7 @@ async function readRecords() {
   const ioUtils = io();
   if (!ioUtils) return { version: RECORD_VERSION, records: {} };
   try {
-    const parsed = await ioUtils.readJSON(`${root()}/records.json`, { maxBytes: 1 << 20 });
+    const parsed = await ioUtils.readJSON(nativePath(`${root()}/records.json`), { maxBytes: 1 << 20 });
     if (parsed && parsed.version === RECORD_VERSION && parsed.records && typeof parsed.records === "object") {
       _recordsCache = parsed;
       return parsed;
@@ -377,7 +382,7 @@ async function readRecords() {
 async function writeRecords(doc) {
   const ioUtils = io();
   if (!ioUtils) throw fail("unavailable", "the profile store is not writable");
-  const path = `${root()}/records.json`;
+  const path = nativePath(`${root()}/records.json`);
   await ioUtils.makeDirectory(root(), { createAncestors: true, ignoreExisting: true });
   await ioUtils.writeJSON(path, doc, { tmpPath: `${path}.tmp`, mode: "overwrite" });
   _recordsCache = doc;
@@ -516,9 +521,9 @@ async function downloadCrx(chromeId) {
   }
   const ioUtils = io();
   if (!ioUtils) throw fail("unavailable", "the profile store is not writable");
-  const dir = `${root()}/downloads`;
+  const dir = nativePath(`${root()}/downloads`);
   await ioUtils.makeDirectory(dir, { createAncestors: true, ignoreExisting: true });
-  const path = `${dir}/${chromeId}.crx`;
+  const path = nativePath(`${dir}/${chromeId}.crx`);
   await ioUtils.write(path, bytes, { tmpPath: `${path}.tmp`, mode: "overwrite" });
   return path;
 }
@@ -561,7 +566,7 @@ async function artifactDigest(path) {
   const ioUtils = io();
   if (!ioUtils || typeof ioUtils.computeHexDigest !== "function") return null;
   try {
-    const digest = await ioUtils.computeHexDigest(path, "sha256");
+    const digest = await ioUtils.computeHexDigest(nativePath(path), "sha256");
     return typeof digest === "string" && digest !== "" ? digest.toLowerCase() : null;
   } catch {
     return null;
@@ -594,7 +599,7 @@ async function verifyArtifact(staged) {
 
 function replacementMarker(id) {
   const dir = packageIdentityDirectory(packagesRoot(), id);
-  return dir === null ? null : `${dir}/replacement.json`;
+  return dir === null ? null : nativePath(`${dir}/replacement.json`);
 }
 
 async function markReplacement(record) {
@@ -619,7 +624,7 @@ async function replacedRecord(record) {
   try {
     if (!(await ioUtils.exists(marker))) return false;
     const replacement = await ioUtils.readJSON(marker, { maxBytes: 16_384 });
-    return typeof replacement?.xpi_path !== "string" || replacement.xpi_path === record.xpi_path;
+    return typeof replacement?.xpi_path !== "string" || nativePath(replacement.xpi_path) === nativePath(record.xpi_path);
   } catch {
     return true;
   }
@@ -630,7 +635,7 @@ async function installStaged(staged, report) {
   if (!manager) throw fail("unavailable", "the engine cannot install extensions");
   await verifyArtifact(staged);
   const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
-  const file = new FileUtils.File(staged.xpi_path);
+  const file = new FileUtils.File(nativePath(staged.xpi_path));
   const id = String(report.identity.install_id);
   const persistence = persistenceForCurrentBuild();
 
@@ -702,14 +707,14 @@ async function moveStaged(staged, installId, version) {
   }
   const ioUtils = io();
   if (!ioUtils) throw fail("unavailable", "the package store is unavailable");
-  const destination = `${identityRoot}/install-${crypto.randomUUID()}`;
+  const destination = nativePath(`${identityRoot}/install-${crypto.randomUUID()}`);
   try {
-    await ioUtils.makeDirectory(identityRoot, {
+    await ioUtils.makeDirectory(nativePath(identityRoot), {
       createAncestors: true,
       ignoreExisting: true,
     });
-    await ioUtils.move(staged.work_dir, destination, { noOverwrite: true });
-    return { work_dir: destination, xpi_path: `${destination}/package.xpi` };
+    await ioUtils.move(nativePath(staged.work_dir), destination, { noOverwrite: true });
+    return { work_dir: destination, xpi_path: nativePath(`${destination}/package.xpi`) };
   } catch {
     throw fail("stage_failed", "the reviewed package could not be placed in the package store");
   }
@@ -724,7 +729,7 @@ async function discardStaging(...dirs) {
   const ioUtils = io();
   for (const dir of dirs) {
     try {
-      await ioUtils?.remove(dir, { recursive: true, ignoreAbsent: true });
+      await ioUtils?.remove(nativePath(dir), { recursive: true, ignoreAbsent: true });
     } catch {
       // Nothing to clean.
     }
@@ -739,7 +744,7 @@ async function removePackageDir(installId) {
   const base = packageIdentityDirectory(packagesRoot(), installId);
   if (base === null) return;
   try {
-    await ioUtils.remove(base, { recursive: true, ignoreAbsent: true });
+    await ioUtils.remove(nativePath(base), { recursive: true, ignoreAbsent: true });
   } catch {
     // A leftover package is harmless and is retried on the next uninstall.
   }
@@ -805,7 +810,7 @@ export const ChromeExtensions = {
     if (reviewedHash === "") {
       await refuseReview("stage_failed", "the review carries no package hash, so Astra cannot install it");
     }
-    const destination = `${root()}/staging/${key}`;
+    const destination = nativePath(`${root()}/staging/${key}`);
     const payload = await coreCall("extensions.stage", {
       path: entry.path,
       source: entry.source,
@@ -899,8 +904,8 @@ export const ChromeExtensions = {
         const ioUtils = io();
         const base = packageIdentityDirectory(packagesRoot(), record.install_id);
         if (ioUtils && base !== null) {
-          const children = await ioUtils.getChildren(base);
-          const current = placed.work_dir.split("/").pop();
+          const children = await ioUtils.getChildren(nativePath(base));
+          const current = placed.work_dir.replaceAll("\\", "/").split("/").pop();
           for (const child of children) {
             if (child.replaceAll("\\", "/").split("/").pop() !== current) {
               await ioUtils.remove(child, { recursive: true, ignoreAbsent: true });
@@ -934,7 +939,7 @@ export const ChromeExtensions = {
           failed += 1;
           continue;
         }
-        let xpi = record.xpi_path;
+        const xpi = nativePath(record.xpi_path);
         try {
           const ioUtils = io();
           const info = await ioUtils?.stat(xpi);
