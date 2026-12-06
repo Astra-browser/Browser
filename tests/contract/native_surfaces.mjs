@@ -721,6 +721,25 @@ for (const name of [
 
 const jar = fs.readFileSync(path.join(ROOT, "overlay", "astra", "jar.mn"), "utf8");
 check("SplitView is packaged in jar.mn", jar.includes("host/SplitView.sys.mjs"));
+
+// The engine's split method lives behind one adapter. A second module naming it
+// is how a future upstream rename would break the shell instead of one file.
+const splitAdapterCallers = fs
+  .readdirSync(HOST)
+  .filter((name) => name.endsWith(".sys.mjs"))
+  .filter((name) =>
+    /\baddTabSplitView\b/u.test(fs.readFileSync(path.join(HOST, name), "utf8")),
+  );
+check(
+  "only the split adapter references the engine's split method",
+  JSON.stringify(splitAdapterCallers) === JSON.stringify(["SplitAdapter.sys.mjs"]),
+  splitAdapterCallers.join(" "),
+);
+check(
+  "the split adapter is packaged in jar.mn",
+  jar.includes("host/SplitAdapter.sys.mjs"),
+);
+
 // The split picker is the tab menu's only caller, and drag-to-tab is a real
 // setting rather than a hard-coded gesture.
 const picker = fs.readFileSync(path.join(ROOT, "ui", "app", "src", "features", "split", "components", "SplitPicker.svelte"), "utf8");
