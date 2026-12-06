@@ -292,6 +292,378 @@ const reset = __setHistoryCallBackend(store);
   counting();
 }
 
+// === Container scope: a space reads only its own visits ===================
+/**
+ * A store that carries the visit's container, exactly as this build's
+ * `moz_historyvisits.userContextId` does. `null`/absent reads every container.
+ */
+function makeContainerStore() {
+  const now = Date.now();
+  const rows = [
+    // Visits 102 and 101 share a second, and 102 shares its URL with 202 in
+    // the other container: the cursor must still be exact.
+    { id: "104", url: "https://one.example/wiki", title: "Wiki", visited_at: Math.floor(now / 1000) - 5, container: 0 },
+    { id: "103", url: "https://one.example/a", title: "A", visited_at: Math.floor(now / 1000) - 4, container: 0 },
+    { id: "102", url: "https://both.example/shared", title: "Shared in one", visited_at: Math.floor(now / 1000) - 3, container: 0 },
+    { id: "101", url: "https://one.example/b", title: "B", visited_at: Math.floor(now / 1000) - 3, container: 0 },
+    { id: "204", url: "https://two.example/help", title: "Help", visited_at: Math.floor(now / 1000) - 5, container: 1 },
+    { id: "203", url: "https://two.example/c", title: "C", visited_at: Math.floor(now / 1000) - 2, container: 1 },
+    { id: "202", url: "https://both.example/shared", title: "Shared in two", visited_at: Math.floor(now / 1000) - 1, container: 1 },
+  ];
+  const calls = [];
+  return {
+    rows,
+    calls,
+    async list({ beginTime, before, limit, search, container, clearedBefore }) {
+      calls.push({ beginTime, before, limit, search, container, clearedBefore });
+      return rows
+        .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
+        .filter((row) => container === null || container === undefined || row.container === container)
+        .filter((row) => !before || Number(row.id) < before)
+        .filter((row) => {
+          if (!search) return true;
+          const needle = search.toLowerCase();
+          return row.url.toLowerCase().includes(needle) || row.title.toLowerCase().includes(needle);
+        })
+        .slice(0, limit);
+    },
+    async forget() {
+      return 0;
+    },
+    async clear() {
+      return 0;
+    },
+  };
+}
+
+{
+  const scoped = makeContainerStore();
+  const resetScoped = __setHistoryCallBackend(scoped);
+
+  const zero = await HistoryCall.call({ profile: P, container: 0, call: pageCall({ limit: 100 }) });
+  check("container 0 reads only container 0", zero.visits.every((visit) => ["104", "103", "102", "101"].includes(visit.id)) && zero.visits.length === 4);
+  check("container 0 keeps newest-first order", zero.visits.map((visit) => visit.id).join(",") === "104,103,102,101");
+  check("the reader passes the container to the store", scoped.calls.at(-1).container === 0);
+
+  const one = await HistoryCall.call({ profile: P, container: 1, call: pageCall({ limit: 100 }) });
+  check("container 1 reads only container 1", one.visits.map((visit) => visit.id).join(",") === "204,203,202");
+  check("containers share no row", one.visits.every((visit) => !zero.visits.some((row) => row.id === visit.id)));
+
+  const all = await HistoryCall.call({ profile: P, container: null, call: pageCall({ limit: 100 }) });
+  check("a null container reads every container", all.visits.length === 7);
+  check("the unscoped read passes null", scoped.calls.at(-1).container === null);
+
+  const omitted = await HistoryCall.call({ profile: P, call: pageCall({ limit: 100 }) });
+  check("an omitted container reads every container", omitted.visits.length === 7);
+
+  const searched = await HistoryCall.call({ profile: P, container: 0, call: pageCall({ query: "shared", limit: 100 }) });
+  check("a container read still applies the search", searched.visits.length === 1 && searched.visits[0].id === "102");
+
+  const bad = [
+    ["negative", -1],
+    ["fractional", 1.5],
+    ["string", "1"],
+    ["boolean", true],
+  ];
+  for (const [name, container] of bad) {
+    const res = await HistoryCall.call({ profile: P, container, call: pageCall() });
+    check(`a ${name} container is invalid`, res.kind === "error" && res.error === "invalid");
+  }
+  check("a malformed container never reaches the store", scoped.calls.length === 5);
+
+  // Same-second paging: two visits 102/101 share a second; the id cursor must
+  // neither repeat nor skip either.
+  const walked = [];
+  let cursor = null;
+  for (let i = 0; i < 10; i += 1) {
+    const page = await HistoryCall.call({ profile: P, container: 0, call: pageCall({ limit: 2, before: cursor }) });
+    walked.push(...page.visits.map((visit) => visit.id));
+    if (page.next === null) break;
+    cursor = page.next;
+  }
+  check("same-second visits are reachable exactly once", walked.join(",") === "104,103,102,101");
+  check("same-second paging repeats nothing", new Set(walked).size === walked.length);
+
+  resetScoped();
+}
+
+// === A Space's read is its container, through SpaceHistory ================
+{
+  const { SpaceHistory, __resetSpaceHistoryForTests, __flushSpaceHistory } = await import(pathToFileURL(path.join(HOST, "SpaceHistory.sys.mjs")).href);
+  const { __applySpaces } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
+  __resetSpaceHistoryForTests();
+  __applySpaces(
+    [
+      { id: "space-1", name: "One", profile_id: "default" },
+      { id: "space-2", name: "Two", profile_id: "default" },
+    ],
+    "space-1",
+  );
+
+  const scoped = makeContainerStore();
+  const resetScoped = __setHistoryCallBackend(scoped);
+
+  const one = await SpaceHistory.list({ request_id: "s-1", space_id: "space-1", limit: 50 });
+  check("space 1's list is a page reply", one.kind === "page" && one.scope === "space");
+  check("space 1 reads only its container", one.visits.map((visit) => visit.id).join(",") === "104,103,102,101");
+  check("space 1 passes its container", scoped.calls.at(-1).container === 0);
+
+  const two = await SpaceHistory.list({ request_id: "s-2", space_id: "space-2", limit: 50 });
+  check("space 2 reads only its container", two.visits.map((visit) => visit.id).join(",") === "204,203,202");
+  check("space 2 passes its container", scoped.calls.at(-1).container === 1);
+  check("no visit appears in both spaces", two.visits.every((visit) => !one.visits.some((row) => row.id === visit.id)));
+
+  const sharedOne = one.visits.find((visit) => visit.url === "https://both.example/shared");
+  const sharedTwo = two.visits.find((visit) => visit.url === "https://both.example/shared");
+  check("a shared URL stays two distinct visits", sharedOne?.id === "102" && sharedTwo?.id === "202");
+
+  const all = await SpaceHistory.list({ request_id: "s-3", space_id: "space-1", limit: 50, show_other: true });
+  check("show-other reads every container", all.scope === "profile" && all.visits.length === 7);
+
+  const firstPage = await SpaceHistory.list({ request_id: "s-4", space_id: "space-2", limit: 2 });
+  check("a space page is bounded", firstPage.visits.map((visit) => visit.id).join(",") === "204,203");
+  check("a space page hands back the id cursor", firstPage.next === "203");
+  const secondPage = await SpaceHistory.list({ request_id: "s-5", space_id: "space-2", limit: 2, before: firstPage.next });
+  check("the next space page never repeats", secondPage.visits.map((visit) => visit.id).join(",") === "202");
+  check("the last space page is final", secondPage.next === null);
+
+  const savedPrefs = globalThis.Services;
+  globalThis.Services = {
+    wm: {
+      getMostRecentWindow: () => ({
+        document: { documentElement: { getAttribute: () => "temporary" } },
+      }),
+    },
+  };
+  const privateRead = await SpaceHistory.list({ request_id: "s-6", space_id: "space-1", window_id: "private" });
+  const privateNote = await SpaceHistory.note({ request_id: "s-7", url: "https://private.example/", space_id: "space-1", window_id: "private" });
+  const privateStatus = await SpaceHistory.status({ request_id: "s-8", space_id: "space-1", window_id: "private" });
+  const privateClear = await SpaceHistory.clear({ request_id: "s-9", space_id: "space-1", window_id: "private" });
+  check("a private window reads no history", privateRead.error?.code === "private_context" && privateRead.visits === undefined);
+  check("a private window records nothing", privateNote.error?.code === "private_context");
+  check("a private window counts nothing", privateStatus.error?.code === "private_context");
+  check("a private window clears nothing", privateClear.error?.code === "private_context");
+  globalThis.Services = savedPrefs;
+
+  const unknown = await SpaceHistory.list({ request_id: "s-10", space_id: "space-999" });
+  check("an unknown space is refused", unknown.error?.code === "space_not_owned");
+
+  // Clearing one space must not keep that space's own visit to a URL that the
+  // other space also visited. The shared Places row is retained to protect the
+  // sibling, so the cleared space must stop resolving it too.
+  const sharedClear = {
+    rows: [
+      { id: "102", url: "https://both.example/shared", title: "Shared in one", visited_at: Math.floor(Date.now() / 1000) - 2, container: 0 },
+      { id: "202", url: "https://both.example/shared", title: "Shared in two", visited_at: Math.floor(Date.now() / 1000) - 1, container: 1 },
+    ],
+    async list({ beginTime, before, limit, container, clearedBefore }) {
+      return this.rows
+        .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
+        .filter((row) => container === null || container === undefined || row.container === container)
+        .filter((row) => !before || Number(row.id) < before)
+        .slice(0, limit);
+    },
+    async forget(urls) {
+      const targets = new Set(urls);
+      const before = this.rows.length;
+      this.rows = this.rows.filter((row) => !targets.has(row.url));
+      return before - this.rows.length;
+    },
+    async clearContainer({ container, before }) {
+      const start = this.rows.length;
+      this.rows = this.rows.filter(
+        (row) => !(row.container === container && row.visited_at * 1000 <= before),
+      );
+      return start - this.rows.length;
+    },
+    async clear() {
+      return 0;
+    },
+  };
+  const resetShared = __setHistoryCallBackend(sharedClear);
+  await SpaceHistory.note({ request_id: "s-11", url: "https://both.example/shared", space_id: "space-1" });
+  await SpaceHistory.note({ request_id: "s-12", url: "https://both.example/shared", space_id: "space-2" });
+  const clearedShared = await SpaceHistory.clear({ request_id: "s-13", space_id: "space-1" });
+  const oneAfterClear = await SpaceHistory.list({ request_id: "s-14", space_id: "space-1", limit: 50 });
+  const twoAfterClear = await SpaceHistory.list({ request_id: "s-15", space_id: "space-2", limit: 50 });
+  check("clearing a space reports the shared index row",
+    clearedShared.cleared === 1 && !clearedShared.error, JSON.stringify(clearedShared));
+  check("a cleared space keeps no shared-URL row",
+    oneAfterClear.visits.length === 0, JSON.stringify(oneAfterClear));
+  check("the sibling space keeps its shared visit",
+    twoAfterClear.visits.length === 1 && twoAfterClear.visits[0].id === "202");
+  resetShared();
+
+  // The clear must not depend on the bounded index. A visit Places already
+  // holds with no index row (restored session, older profile, evicted row)
+  // must still disappear, and a sibling's shared visit must survive even when
+  // no index row names it.
+  __resetSpaceHistoryForTests();
+  const now = Math.floor(Date.now() / 1000);
+  const watermarkStore = {
+    rows: [
+      { id: "700", url: "https://one.example/old", title: "Old", visited_at: now - 10, container: 0 },
+      { id: "701", url: "https://both.example/shared", title: "Shared one", visited_at: now - 9, container: 0 },
+      { id: "702", url: "https://both.example/shared", title: "Shared two", visited_at: now - 8, container: 1 },
+    ],
+    forgetCalls: 0,
+    lastClearedBefore: null,
+    async list({ beginTime, before, limit, container, clearedBefore }) {
+      this.lastClearedBefore = clearedBefore;
+      return this.rows
+        .filter((row) => row.visited_at * 1000 >= beginTime)
+        .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
+        .filter((row) => container === null || container === undefined || row.container === container)
+        .filter((row) => !before || Number(row.id) < before)
+        .sort((a, b) => Number(b.id) - Number(a.id))
+        .slice(0, limit);
+    },
+    async forget() {
+      this.forgetCalls += 1;
+      return 0;
+    },
+    async clearContainer({ container, before }) {
+      const start = this.rows.length;
+      this.rows = this.rows.filter(
+        (row) => !(row.container === container && row.visited_at * 1000 <= before),
+      );
+      return start - this.rows.length;
+    },
+    async clear() {
+      return 0;
+    },
+  };
+  const resetWatermark = __setHistoryCallBackend(watermarkStore);
+  await SpaceHistory.clear({ request_id: "s-16", space_id: "space-1" });
+  const oneWatermark = await SpaceHistory.list({ request_id: "s-17", space_id: "space-1", limit: 50 });
+  const watermarkAt = watermarkStore.lastClearedBefore;
+  const twoWatermark = await SpaceHistory.list({ request_id: "s-18", space_id: "space-2", limit: 50 });
+  const allWatermark = await SpaceHistory.list({
+    request_id: "s-19", space_id: "space-1", limit: 50, show_other: true,
+  });
+  check("a visit with no index row is cleared", oneWatermark.visits.length === 0,
+    JSON.stringify(oneWatermark));
+  check("a shared sibling survives a clear with no index row",
+    twoWatermark.visits.length === 1 && twoWatermark.visits[0].id === "702");
+  check("clear deletes only the space's container visits",
+    watermarkStore.forgetCalls === 0 &&
+      watermarkStore.rows.length === 1 &&
+      watermarkStore.rows[0].id === "702");
+  check("a space read carries the clear watermark",
+    Number.isSafeInteger(watermarkAt) && watermarkAt > 0);
+  check("a profile read sees only the sibling visit after the delete",
+    allWatermark.visits.length === 1 &&
+      allWatermark.visits[0].id === "702" &&
+      watermarkStore.lastClearedBefore === 0);
+  watermarkStore.rows.push({
+    id: "703", url: "https://one.example/new", title: "New", visited_at: now + 5, container: 0,
+  });
+  const afterNewVisit = await SpaceHistory.list({ request_id: "s-20", space_id: "space-1", limit: 50 });
+  check("a visit after the clear appears",
+    afterNewVisit.visits.length === 1 && afterNewVisit.visits[0].id === "703");
+  resetWatermark();
+
+  // A pre-watermark `cleared_at` row must migrate before the first read, be
+  // flushed on close even if the debounce has not fired, and a clear written
+  // by another window must be visible on the next read.
+  {
+    __resetSpaceHistoryForTests();
+    const savedServices = globalThis.Services;
+    const prefs = new Map();
+    globalThis.Services = {
+      prefs: {
+        getStringPref(key, fallback = "") {
+          return prefs.has(key) ? prefs.get(key) : fallback;
+        },
+        setStringPref(key, value) {
+          prefs.set(key, value);
+        },
+      },
+    };
+    const oldVisit = Math.floor(Date.now() / 1000) - 20;
+    const midVisit = Math.floor(Date.now() / 1000) - 5;
+    const oldClear = Date.now() - 10_000;
+    prefs.set("astra.history.spaces.v1", JSON.stringify([
+      { url: "https://legacy.example/", space_id: "space-1", container: 0, visited_at: oldVisit * 1000, cleared_at: oldClear },
+    ]));
+    const legacyStore = {
+      rows: [
+        { id: "900", url: "https://legacy.example/", title: "Legacy", visited_at: oldVisit, container: 0 },
+      ],
+      async list({ beginTime, before, limit, container, clearedBefore }) {
+        return this.rows
+          .filter((row) => row.visited_at * 1000 >= beginTime)
+          .filter((row) => !clearedBefore || row.visited_at * 1000 > clearedBefore)
+          .filter((row) => container === null || container === undefined || row.container === container)
+          .filter((row) => !before || Number(row.id) < before)
+          .slice(0, limit);
+      },
+      async clearContainer() { return 0; },
+      async forget() { return 0; },
+      async clear() { return 0; },
+    };
+    const resetLegacy = __setHistoryCallBackend(legacyStore);
+    const beforeLegacy = await SpaceHistory.list({ request_id: "s-21", space_id: "space-1", limit: 50 });
+    check("a legacy clear migrates before the first read", beforeLegacy.visits.length === 0,
+      JSON.stringify(beforeLegacy));
+    __flushSpaceHistory();
+    const savedClear = prefs.get("astra.history.spaces.cleared.v1");
+    check("closing flushes a migrated clear",
+      typeof savedClear === "string" && JSON.parse(savedClear)["space-1"] === oldClear,
+      savedClear);
+    // A visit newer than the migrated cutoff is visible until another window
+    // writes a newer cutoff. Both states are needed: the first proves the old
+    // cutoff is applied, the second proves loadCleared() re-reads the pref.
+    legacyStore.rows.push({
+      id: "901", url: "https://legacy.example/mid", title: "Mid", visited_at: midVisit, container: 0,
+    });
+    const betweenCutoffs = await SpaceHistory.list({ request_id: "s-21b", space_id: "space-1", limit: 50 });
+    check("a visit after the migrated cutoff is visible",
+      betweenCutoffs.visits.length === 1 && betweenCutoffs.visits[0].id === "901",
+      JSON.stringify(betweenCutoffs));
+    prefs.set("astra.history.spaces.cleared.v1", JSON.stringify({ "space-1": Date.now() }));
+    const afterOtherWindow = await SpaceHistory.list({ request_id: "s-22", space_id: "space-1", limit: 50 });
+    check("a clear written by another window is read on the next list",
+      afterOtherWindow.visits.length === 0, JSON.stringify(afterOtherWindow));
+    resetLegacy();
+    globalThis.Services = savedServices;
+    __resetSpaceHistoryForTests();
+  }
+
+  // The public container clear is reachable through HostAPI; a private
+  // window must not be able to delete the normal profile's history with it.
+  {
+    const savedServices = globalThis.Services;
+    const savedChromeUtils = globalThis.ChromeUtils;
+    const fakeWin = { document: { documentElement: { getAttribute: () => "temporary" } } };
+    globalThis.Services = { wm: { getMostRecentWindow: () => fakeWin } };
+    globalThis.ChromeUtils = {
+      importESModule: () => ({ PrivateBrowsingUtils: { isWindowPrivate: () => true } }),
+    };
+    let backendCalled = false;
+    const resetPrivate = __setHistoryCallBackend({
+      async list() { return []; },
+      async forget() { return 0; },
+      async clear() { return 0; },
+      async clearContainer() { backendCalled = true; return 1; },
+    });
+    const refused = await HistoryCall.clearContainer({
+      profile: "default", container: 0, before: Date.now(),
+    });
+    check("a private window cannot clear a container",
+      refused?.kind === "error" && refused.error === "private_context" && !backendCalled,
+      JSON.stringify(refused));
+    resetPrivate();
+    globalThis.Services = savedServices;
+    if (savedChromeUtils === undefined) delete globalThis.ChromeUtils;
+    else globalThis.ChromeUtils = savedChromeUtils;
+  }
+
+  resetScoped();
+}
+
 reset();
 console.log(`\nhistory_places: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

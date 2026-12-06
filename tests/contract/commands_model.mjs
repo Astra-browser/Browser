@@ -13,18 +13,18 @@
 // Usage: node tests/contract/commands_model.mjs
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
 import { strict as assert } from "node:assert";
+import { readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { loadSurfaces } from "./lib/surfaces.mjs";
-import { HOST, UI, check, passed, failed } from "./lib/harness.mjs";
+import { HOST, ROOT, UI, check, passed, failed } from "./lib/harness.mjs";
 
 const HostAPI = await import(pathToFileURL(path.join(HOST, "HostAPI.sys.mjs")).href);
 const { Commands, addEventListener, __resetForTests } = HostAPI;
 // The same module instance HostAPI re-exports (one URL, one cache entry), so
 // the reopen seam drives the Commands the product calls.
-const { __setReopenForTests, __resetCommandsForTests } = await import(
-  pathToFileURL(path.join(HOST, "Commands.sys.mjs")).href
-);
+const { __setReopenForTests, __resetCommandsForTests, __bindPrintWindow, __unbindPrintWindow, __bindReaderWindow, __unbindReaderWindow } =
+  await import(pathToFileURL(path.join(HOST, "Commands.sys.mjs")).href);
 
 __resetForTests();
 
@@ -140,6 +140,11 @@ for (const id of [
   check("supported() includes browser.return", supported.includes("browser.return"));
   check("supported() lists the tools", supported.includes("tool.notes") && supported.includes("tool.ai"));
   check("supported() lists the settings sections", supported.includes("settings.ai"));
+  check("supported() lists page.print", supported.includes("page.print"));
+  check(
+    "supported() lists the reader toggle and its state read",
+    supported.includes("page.reader") && supported.includes("page.reader.sync"),
+  );
   assert.ok(supported.includes("browser.work"));
 }
 
@@ -164,6 +169,46 @@ for (const id of [
     "tab.next leaves the other window's selection alone",
     inB.selected_tab_id === b1,
     JSON.stringify({ selected: inB.selected_tab_id, b1 }),
+  );
+}
+
+// === The closed-tab stack is the module this engine ships =================
+// 160 moved SessionStore out of `resource:///modules/`. A stale URI throws
+// inside the lazy read, the stack silently reads as empty, and the command
+// looks admitted while restoring nothing.
+{
+  const src = readFileSync(path.join(HOST, "Commands.sys.mjs"), "utf8");
+  const uri =
+    /"((?:moz-src|resource):\/\/\/[^"]*SessionStore\.sys\.mjs)"/u.exec(src)?.[1] ?? "";
+  check(
+    "the closed-tab stack names the engine's SessionStore module",
+    uri === "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
+    uri,
+  );
+  const engine = path.join(ROOT, "engine");
+  if (existsSync(path.join(engine, "browser"))) {
+    check(
+      "the engine ships that module at the URI's path",
+      existsSync(
+        path.join(engine, "browser", "components", "sessionstore", "SessionStore.sys.mjs"),
+      ),
+    );
+  }
+}
+
+// === F6 opens the address field ==========================================
+// The keymap row is the command row: F6 is the `url.focus` alternate, and its
+// id runs the same surface command as Ctrl+L.
+{
+  const entries = await HostAPI.Keymap.entries({ platform: "other" });
+  const f6 = entries.find((entry) => entry.accelerator === "F6");
+  check("F6 is bound to a command", f6?.id === "url.focus.alt", JSON.stringify(f6));
+  const { seen, result } = await capture(() => Commands.run({ id: "url.focus.alt" }));
+  check("the F6 row is admitted", result.accepted === true);
+  check(
+    "the F6 row announces the address field",
+    seen.length === 1 && seen[0] === "url.focus",
+    JSON.stringify(seen),
   );
 }
 
@@ -243,16 +288,218 @@ for (const id of [
   );
 }
 
-// === Print has no Astra surface yet =======================================
+// === Print opens the engine preview for the calling window's tab ==========
 {
-  const { seen, result } = await capture(() => Commands.run({ id: "page.print" }));
-  check("page.print is refused", result.accepted === false);
-  check("page.print names the refusal", result.reason === "unavailable");
-  check(
-    "page.print asks the app for a notice",
-    seen.length === 1 && seen[0] === "notice.print-unavailable",
+  const { Tabs } = HostAPI;
+  const made = await Tabs.create({
+    request_id: "print-tab",
+    url: "https://print.test/page",
+    window_id: "win-print",
+  });
+  await Tabs.select({ request_id: "print-sel", astra_tab_id: made.astra_tab_id });
+  const expected = (await Tabs.list({ request_id: "print-list", window_id: "win-print" }))
+    .selected_tab_id;
+
+  // No mounted window means no live browser: the press is refused by name,
+  // never admitted as a print that cannot happen.
+  const silent = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
   );
-  check("page.print never reaches the native print path", !seen.includes("page.print"));
+  check("page.print without a mounted window is refused", silent.result.accepted === false);
+  check("page.print without a window names the refusal", silent.result.reason === "unavailable");
+  check(
+    "page.print without a window asks for the notice",
+    silent.seen.length === 1 && silent.seen[0] === "notice.print-unavailable",
+  );
+
+  const calls = [];
+  __bindPrintWindow({
+    window_id: "win-print",
+    print: (id) => {
+      calls.push(id);
+      return true;
+    },
+  });
+  const printed = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("page.print is admitted when the preview opens", printed.result.accepted === true);
+  check(
+    "page.print prints the calling window's tab",
+    calls.length === 1 && calls[0] === expected,
+    JSON.stringify({ calls, expected }),
+  );
+  check("page.print announces nothing when it prints", printed.seen.length === 0);
+
+  // A second window does not borrow the mounted window's seam.
+  const other = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-other" }),
+  );
+  check("page.print is refused for a window with no mount", other.result.accepted === false);
+  check("page.print leaves the mounted window's seam alone", calls.length === 1);
+
+  // A preview that did not open is a refusal with the app's notice.
+  __bindPrintWindow({ window_id: "win-print", print: () => false });
+  const failed = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("page.print is refused when the preview does not open", failed.result.accepted === false);
+  check(
+    "a preview that did not open shows the notice",
+    failed.seen.length === 1 && failed.seen[0] === "notice.print-unavailable",
+  );
+
+  __bindPrintWindow({
+    window_id: "win-print",
+    print: () => {
+      throw new Error("gone");
+    },
+  });
+  const thrown = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("a throwing print seam is a refusal", thrown.result.accepted === false);
+
+  __unbindPrintWindow({ window_id: "win-print" });
+  const unbound = await capture(() =>
+    Commands.run({ id: "page.print", window_id: "win-print" }),
+  );
+  check("an unbound window prints nothing", unbound.result.accepted === false);
+}
+
+// === Reader mode: the Astra toggle drives the engine's reader document =====
+{
+  const { Tabs, Navigation } = HostAPI;
+
+  // No tab in front: nothing to toggle, and no pretend state.
+  const empty = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader-empty" }),
+  );
+  check("page.reader without a tab is refused", empty.result.accepted === false);
+  check("page.reader without a tab names the refusal", empty.result.reason === "no_tab");
+
+  const made = await Tabs.create({
+    request_id: "reader-tab",
+    url: "https://reader.test/article",
+    window_id: "win-reader",
+  });
+  await Tabs.select({ request_id: "reader-sel", astra_tab_id: made.astra_tab_id });
+  const tabId = made.astra_tab_id;
+
+  const events = [];
+  const off = addEventListener((event) => {
+    if (event.type === "nav.reader-changed") events.push(event.data);
+  });
+
+  // No mounted window: the press is refused by name, never admitted as a
+  // toggle that cannot reach a browser.
+  const silent = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("page.reader without a mounted window is refused", silent.result.accepted === false);
+  check("page.reader without a window names the refusal", silent.result.reason === "unavailable");
+  check(
+    "page.reader without a window asks for the notice",
+    silent.seen.length === 1 && silent.seen[0] === "notice.reader-unavailable",
+  );
+
+  const calls = [];
+  __bindReaderWindow({
+    window_id: "win-reader",
+    reader: (id, action) => {
+      calls.push([id, action]);
+      return { enabled: true, available: true };
+    },
+  });
+
+  const entered = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("page.reader is admitted when the engine toggles", entered.result.accepted === true);
+  check(
+    "page.reader toggles the calling window's tab",
+    calls.length === 1 && calls[0][0] === tabId && calls[0][1] === "toggle",
+    JSON.stringify({ calls, tabId }),
+  );
+  check(
+    "page.reader publishes the engine's answer",
+    events.length === 1 &&
+      events[0].astra_tab_id === tabId &&
+      events[0].enabled === true &&
+      events[0].available === true,
+    JSON.stringify(events),
+  );
+  const stored = await Navigation.getReaderState({ astra_tab_id: tabId });
+  check(
+    "the model keeps the reader state for the tab",
+    stored.enabled === true && stored.available === true,
+  );
+
+  // A tab switch does not move the state to another tab: each tab owns its own.
+  const second = await Tabs.create({
+    request_id: "reader-tab-2",
+    url: "https://reader.test/other",
+    window_id: "win-reader",
+  });
+  await Tabs.select({ request_id: "reader-sel-2", astra_tab_id: second.astra_tab_id });
+  const firstStill = await Navigation.getReaderState({ astra_tab_id: tabId });
+  const secondState = await Navigation.getReaderState({ astra_tab_id: second.astra_tab_id });
+  check(
+    "reader state survives a tab switch",
+    firstStill.enabled === true && secondState.enabled === false,
+  );
+  await Tabs.select({ request_id: "reader-sel-back", astra_tab_id: tabId });
+
+  // Sync publishes what the live browser reports without toggling it.
+  calls.length = 0;
+  __bindReaderWindow({
+    window_id: "win-reader",
+    reader: (id, action) => {
+      calls.push([id, action]);
+      return { enabled: false, available: false };
+    },
+  });
+  events.length = 0;
+  const synced = await capture(() =>
+    Commands.run({ id: "page.reader.sync", window_id: "win-reader" }),
+  );
+  check("page.reader.sync is admitted", synced.result.accepted === true);
+  check(
+    "page.reader.sync reads the page, it does not toggle it",
+    calls.length === 1 && calls[0][1] === "state",
+  );
+  check(
+    "page.reader.sync publishes an unavailable page",
+    events.length === 1 && events[0].enabled === false && events[0].available === false,
+  );
+
+  // A page the engine cannot read is refused, with no state written.
+  __bindReaderWindow({ window_id: "win-reader", reader: () => null });
+  events.length = 0;
+  const ineligible = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("page.reader is refused on a page with no reader view", ineligible.result.accepted === false);
+  check("an ineligible page writes no reader state", events.length === 0);
+
+  // A throwing seam is a refusal, like print.
+  __bindReaderWindow({
+    window_id: "win-reader",
+    reader: () => {
+      throw new Error("gone");
+    },
+  });
+  const thrown = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("a throwing reader seam is a refusal", thrown.result.accepted === false);
+
+  __unbindReaderWindow({ window_id: "win-reader" });
+  const unbound = await capture(() =>
+    Commands.run({ id: "page.reader", window_id: "win-reader" }),
+  );
+  check("an unbound window toggles nothing", unbound.result.accepted === false);
+  off();
 }
 
 // === The launcher's key toggles once per press ============================

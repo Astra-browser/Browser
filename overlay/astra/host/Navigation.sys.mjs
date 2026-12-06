@@ -325,17 +325,36 @@ export const Navigation = {
     return ok(request_id, { astra_tab_id: id, dispatched: true });
   },
 
-  // Reader-mode flag. Availability is determined live (AboutReader); the
-  // model tracks the requested state so restore/session code can re-apply.
-  async setReaderMode({ request_id = "", astra_tab_id = "", enabled = true } = {}) {
+  // Reader-mode flag. Availability is determined live (AboutReader) and the
+  // model tracks both the requested state and what the page really offers, so
+  // a tab switch can restore the control without a browser round trip.
+  async setReaderMode({
+    request_id = "",
+    astra_tab_id = "",
+    enabled = true,
+    available = undefined,
+  } = {}) {
     const { id, tab } = tabOf(astra_tab_id);
     if (!tab) {
       return err(request_id, "no_such_tab", `unknown tab ${astra_tab_id || "(none selected)"}`);
     }
     const prev = _reader.get(id) ?? { available: false };
-    const state = { enabled: enabled === true, available: prev.available };
+    const state = {
+      enabled: enabled === true,
+      available: available === undefined ? prev.available : available === true,
+    };
     _reader.set(id, state);
     emit("nav.reader-changed", { astra_tab_id: id, ...state });
+    return ok(request_id, { astra_tab_id: id, ...state });
+  },
+
+  // The live state of one tab's reader mode, as the model last observed it.
+  async getReaderState({ request_id = "", astra_tab_id = "" } = {}) {
+    const { id, tab } = tabOf(astra_tab_id);
+    if (!tab) {
+      return err(request_id, "no_such_tab", `unknown tab ${astra_tab_id || "(none selected)"}`);
+    }
+    const state = _reader.get(id) ?? { enabled: false, available: false };
     return ok(request_id, { astra_tab_id: id, ...state });
   },
 
@@ -417,6 +436,11 @@ export function __commitExternal(id, url, extra = {}) {
   }
   emit("content.location-changed", { astra_tab_id: id, url });
   return tab.url;
+}
+
+// A closed tab owns no reader state; the row and its control are gone.
+export function __forgetReaderState(astra_tab_id) {
+  _reader.delete(astra_tab_id);
 }
 
 // Test-only reset so contract tests start from a clean slate.

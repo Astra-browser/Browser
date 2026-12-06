@@ -23,8 +23,15 @@ type Options = {
   /** A drop anywhere but back into the list's own order. */
   drop: (drop: Drop) => void;
   /** The tab under the pointer that this drop should pair with in a split,
-   *  or null for an ordinary placement. */
-  splitTarget?: (id: string, over: Element | null, x: number, y: number) => string | null;
+   *  or null for an ordinary placement. `rect` is that row's box before the
+   *  drag moved anything, when the list can report it. */
+  splitTarget?: (
+    id: string,
+    over: Element | null,
+    rect: DOMRect | null,
+    x: number,
+    y: number,
+  ) => string | null;
   /** Runs a tab-on-tab split instead of a placement. */
   split?: (id: string, target: string) => void;
 };
@@ -61,6 +68,8 @@ export class RowDrag {
 
   #options: Options;
   #down: { x: number; y: number } | null = null;
+  /** The pointer that pressed: only its moves, release and cancel act. */
+  #pointerId: number | null = null;
   #id = "";
   #dragging = false;
   #capture: { element: HTMLElement; pointerId: number } | null = null;
@@ -86,6 +95,7 @@ export class RowDrag {
     // follow the next move: a stray icon with no drag behind it.
     if (this.#down !== null || this.#dragging) this.#reset();
     this.#down = { x: event.clientX, y: event.clientY };
+    this.#pointerId = event.pointerId;
     this.#id = id;
     this.#dragging = false;
   }
@@ -93,6 +103,10 @@ export class RowDrag {
   move(event: PointerEvent) {
     const start = this.#down;
     if (start === null) return;
+    // The gesture belongs to the pointer that pressed. Another finger, a pen
+    // hover or the mouse moving elsewhere must neither steer the card nor
+    // clear the press with its own button state.
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     // A release that the frame never saw (another surface took the pointer)
     // must not leave a press armed; the next hover would otherwise begin a
     // drag from a button that is no longer held.
@@ -123,12 +137,7 @@ export class RowDrag {
       const reorder = this.#options.reorder();
       this.#essential = reorder?.essential ?? false;
       this.#reorder = reorder
-        ? Reorder.begin(
-            this.#options.list(),
-            `tab:${this.#id}`,
-            event.clientY,
-            this.#options.region?.(),
-          )
+        ? Reorder.begin(this.#options.list(), `tab:${this.#id}`, start.y, this.#options.region?.())
         : null;
     }
     if (!this.#dragging) return;
@@ -159,6 +168,10 @@ export class RowDrag {
     const id = this.#id;
     const reorder = this.#reorder;
     const essential = this.#essential;
+    // The lifted row waits in its slot and the rows it passed have slid
+    // aside, so the DOM under the pointer no longer names the row the person
+    // pointed at. The list's own pre-drag boxes do.
+    const hit = reorder?.rowAt(event.clientX, event.clientY) ?? null;
     if (reorder && this.#frame !== 0) reorder.update(event.clientX, event.clientY);
     this.#release(event);
     this.#reset();
@@ -168,7 +181,14 @@ export class RowDrag {
     // A drop on the middle of another tab is a split gesture, not a
     // placement. It is resolved before the reorder commits so the list never
     // records a move that the split then contradicts.
-    const splitTarget = this.#options.splitTarget?.(id, over, event.clientX, event.clientY) ?? null;
+    const splitTarget =
+      this.#options.splitTarget?.(
+        id,
+        hit?.element ?? over,
+        hit?.rect ?? null,
+        event.clientX,
+        event.clientY,
+      ) ?? null;
     if (splitTarget !== null) {
       reorder?.release();
       this.#options.split?.(id, splitTarget);
@@ -205,6 +225,7 @@ export class RowDrag {
 
   cancel(event: PointerEvent) {
     if (this.#down === null && !this.#dragging) return;
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     this.#unlisten();
     this.#release(event);
     this.#reorder?.release();
@@ -260,11 +281,14 @@ export class RowDrag {
   #onPointerUp = (event: PointerEvent) => {
     // Only the press that owns the gesture releases it.
     if (event.button !== 0) return;
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     this.up(event);
   };
   #onPointerCancel = (event: PointerEvent) => this.cancel(event);
+  #onPointerMove = (event: PointerEvent) => this.move(event);
   #onLostCapture = (event: PointerEvent) => {
     if (!this.#dragging || this.#down === null) return;
+    if (this.#pointerId !== null && event.pointerId !== this.#pointerId) return;
     // Capture is lost only while the gesture is still live when the row is
     // gone; its release will never arrive here. Drop the card with the row.
     if (this.#capture === null || this.#capture.pointerId === event.pointerId) this.abandon();
@@ -282,6 +306,10 @@ export class RowDrag {
   };
 
   #listen() {
+    // Moves are followed on the window as well as the row: a pointer that
+    // leaves the row (past the last row, over the list's own room) still
+    // steers the gesture, even where pointer capture could not be taken.
+    window.addEventListener("pointermove", this.#onPointerMove, true);
     window.addEventListener("pointerup", this.#onPointerUp, true);
     window.addEventListener("pointercancel", this.#onPointerCancel, true);
     window.addEventListener("blur", this.#onBlur);
@@ -291,6 +319,7 @@ export class RowDrag {
   }
 
   #unlisten() {
+    window.removeEventListener("pointermove", this.#onPointerMove, true);
     window.removeEventListener("pointerup", this.#onPointerUp, true);
     window.removeEventListener("pointercancel", this.#onPointerCancel, true);
     window.removeEventListener("blur", this.#onBlur);
@@ -306,6 +335,7 @@ export class RowDrag {
       this.#frame = 0;
     }
     this.#down = null;
+    this.#pointerId = null;
     this.#id = "";
     this.#dragging = false;
     this.#capture = null;

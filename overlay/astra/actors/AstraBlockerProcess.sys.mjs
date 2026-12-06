@@ -15,6 +15,16 @@
 // for CSS without injecting a second time.
 
 const MAX_ENTRIES = 4;
+const SCRIPTLETS_PREF = "astra.blocker.scriptlets";
+
+/** The scriptlet switch, read where the injection happens. */
+function scriptletsAllowed() {
+  try {
+    return Services.prefs.getBoolPref(SCRIPTLETS_PREF, true);
+  } catch {
+    return true;
+  }
+}
 
 // uBlock Origin's scriptlets read this harness object. adblock-rust ships the
 // scriptlet bodies and their helpers, not the object that publishes the
@@ -160,6 +170,7 @@ export class AstraBlockerProcessChild extends JSProcessActorChild {
   /** Inject once per document; returns whether this call did the injection. */
   inject(doc, script, url) {
     if (!doc || typeof script !== "string" || script === "") return false;
+    if (!scriptletsAllowed()) return false;
     if (this.#injected.has(doc)) return false;
     const window = doc.defaultView;
     if (!window) return false;

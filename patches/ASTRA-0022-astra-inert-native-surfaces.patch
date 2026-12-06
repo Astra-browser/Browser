@@ -2,14 +2,14 @@ Patch-Id: ASTRA-0022
 Title: Suppress the native sidebar and engine AI entry points
 Tier: P3
 Upstream-Files: browser/base/content/browser.js, browser/components/BrowserComponents.manifest, browser/components/aiwindow/ui/modules/AIWindow.sys.mjs, browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs, browser/components/genai/GenAI.sys.mjs, browser/components/genai/LinkPreview.sys.mjs, browser/components/sidebar/browser-sidebar.js, toolkit/components/ml/actors/MLEngineParent.sys.mjs, toolkit/components/ml/content/EngineProcess.sys.mjs, toolkit/components/translations/actors/TranslationsParent.sys.mjs
-Intent: The native sidebar is permanently inert on every Astra path: the two sidebar startup category dispatches stay removed; SidebarController.init, show, showInitially, toggle, handleToolbarButtonClick, startDelayedLoad, toggleRevampSidebar, updateToolbarButton and uninit return before any work; promiseInitialized resolves at module load so extension menu registration and awaiting callers do not hang; getUIState returns null, updateUIState ignores, and gUIDensity never attaches its #sidebar-container observer. The engine AI entry points are gated: GenAI.init returns before menus, listeners, pref observers or telemetry; LinkPreview.init returns before pref observers, per-window listeners or Glean; AutoTabGroupingSuggestions.preloadModels returns before the model hub; EngineProcess.createEngine and MLEngineParent.getEngine refuse before an engine or model is acquired; TranslationsParent.actorCreated, onLocationChange and ensurePrefObservers return so the translations actor is never activated or observed. AIWindow keeps the existing browser.smartwindow.enabled gate. Prefs remain at shipping defaults; the gate is behavioural, with no new pref or wire shape.
-Risk: low (suppressed surfaces only; the engine keeps the capability and no Astra surface calls these entry points; direct upstream tests that call them now see the refusal, which is the accepted cost in D-65; AIWindow still initialises normally when browser.smartwindow.enabled is true at startup, and flipping that pref at runtime does not re-run init until the next window or restart)
-Test: tools/marionette-probe/native-surfaces-probe.py startup rows fail if SidebarController or AIWindow initialises or registers an observer (identity-checked on the observer service), plus the existing 42-row live suite; idle baseline before/after by tools/perf/idle-baseline.ps1 (fresh profile, homepage, untouched, 1 sample/s, private WS headline, working set and commit reported separately). This amendment is patch-only: no build or probe was run, so those rows remain the gate.
+Intent: The native sidebar is permanently inert on every Astra path: the two sidebar startup category dispatches stay removed; SidebarController.init, show, showInitially, toggle, handleToolbarButtonClick, startDelayedLoad, toggleRevampSidebar, updateToolbarButton and uninit return before any work; promiseInitialized resolves at module load so extension menu registration and awaiting callers do not hang; getUIState returns null, updateUIState ignores, and gUIDensity never attaches its #sidebar-container observer. The engine AI entry points are gated: GenAI.init returns before menus, listeners, pref observers or telemetry; LinkPreview.init returns before pref observers, per-window listeners or Glean; AutoTabGroupingSuggestions.preloadModels returns before the model hub even when its preload pref and availability conditions are met; EngineProcess.createEngine and MLEngineParent.getEngine refuse before an engine process or model is acquired; TranslationsParent.actorCreated, onLocationChange and ensurePrefObservers return so the translations actor is never activated or observed. AIWindow is suppressed structurally: isAvailable is false, and launchWindow, toggleAIWindow and onFirstWindowReady return before opening a window, toggling one or recording smart_window telemetry, so a pref flip cannot reach the surface. Prefs remain at shipping defaults; the gate is behavioural, with no new pref or wire shape.
+Risk: low (suppressed surfaces only; the engine keeps the capability and no Astra surface calls these entry points; direct upstream tests that call them now see the refusal, which is the accepted cost in D-65; AIWindow no longer opens or records smart_window telemetry even when browser.smartwindow.enabled, browser.smartwindow.isDefaultWindow and the AI-control prefs are set)
+Test: tools/marionette-probe/native-surfaces-probe.py forces every AI gate on (pref and availability) and fails on an observed side effect, not only a refusal: an "inference" process, a model-hub/huggingface request, a recorded genai/selectionMenu/smartWindow Glean metric, a new AI store file, or any AI window state, root attribute or chatStore definition. The startup rows also fail if SidebarController or AIWindow initialises or registers an observer (identity-checked on the observer service); the live suite carries the rest. Idle baseline before/after by tools/perf/idle-baseline.ps1 (fresh profile, homepage, untouched, 1 sample/s, private WS headline, working set and commit reported separately).
 Verified-On: 160.0.1
 Removal-Plan: drop when Astra's own sidebar never touches the native controller and an Astra AI surface needs an engine path; restoring the removed dispatches and guards reverts the suppression
 ---
 diff --git a/browser/base/content/browser.js b/browser/base/content/browser.js
-index 7f605e959f..392466bd65 100644
+index 7f605e9..392466b 100644
 --- a/browser/base/content/browser.js
 +++ b/browser/base/content/browser.js
 @@ -3246,20 +3246,6 @@ var gUIDensity = {
@@ -34,7 +34,7 @@ index 7f605e959f..392466bd65 100644
  
    uninit() {
 diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
-index a5b11f0ab5..80c5e15040 100644
+index a5b11f0..80c5e15 100644
 --- a/browser/components/BrowserComponents.manifest
 +++ b/browser/components/BrowserComponents.manifest
 @@ -52,7 +52,6 @@ category browser-window-domcontentloaded chrome://browser/content/browser.js Fir
@@ -54,10 +54,19 @@ index a5b11f0ab5..80c5e15040 100644
  
  # browser-window-idle-tasks is invoked from the window's
 diff --git a/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs b/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
-index 8d26fa51e2..09b2e22d45 100644
+index 8d26fa51e2..f3b340d7d086b90fd6e1d8098e46c95b4199321d 100644
 --- a/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
 +++ b/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
-@@ -166,6 +166,10 @@ export const AIWindow = {
+@@ -42,6 +42,8 @@ const GROUP_TABS_BUTTON_ID = "smartwindow-group-tabs-button";
+ // branch, so the announcement does not come back when Nimbus re-applies it.
+ const PREF_MONITOR_ANNOUNCEMENT =
+   "browser.smartwindow.agent.monitorAnnouncement";
++// No AI window may open, toggle or record telemetry while Astra runs (D-65).
++const AIWINDOW_SUPPRESSED = true;
+ 
+ const lazy = {};
+ ChromeUtils.defineESModuleGetters(lazy, {
+@@ -166,6 +168,10 @@ export const AIWindow = {
     */
  
    init(win) {
@@ -68,7 +77,37 @@ index 8d26fa51e2..09b2e22d45 100644
      if (!this._windowStates.has(win)) {
        this._windowStates.set(win, {});
        this._updateHamburgerMenuPosition(win);
-@@ -1392,6 +1396,9 @@ export const AIWindow = {
+@@ -685,6 +691,9 @@ export const AIWindow = {
+    * @param {Window} win The first browser window for the session.
+    */
+   async onFirstWindowReady(win) {
++    if (AIWINDOW_SUPPRESSED) {
++      return;
++    }
+     if (
+       !this.shouldOpenAsSmartWindow() ||
+       lazy.PrivateBrowsingUtils.isWindowPrivate(win) ||
+@@ -1177,6 +1186,9 @@ export const AIWindow = {
+    *   "undo_close", "open_browser").
+    */
+   toggleAIWindow(win, isTogglingToAIWindow, trigger) {
++    if (AIWINDOW_SUPPRESSED) {
++      return;
++    }
+     let isActive = this.isAIWindowActive(win);
+     if (isActive != isTogglingToAIWindow) {
+       lazy.NewTabPagePreloading.removePreloadedBrowser(win);
+@@ -1326,6 +1338,9 @@ export const AIWindow = {
+   },
+ 
+   async launchWindow(browser, openNewWindow = false, trigger = "other") {
++    if (AIWINDOW_SUPPRESSED) {
++      return false;
++    }
+     try {
+       // Early return when Smart Window is blocked from AI Control
+       if (this.isBlocked) {
+@@ -1392,6 +1407,9 @@ export const AIWindow = {
     * @param {Window} win
     */
    updateImmersiveView(currentURI, win) {
@@ -78,8 +117,17 @@ index 8d26fa51e2..09b2e22d45 100644
      const root = win.document.getElementById("main-window");
  
      if (!currentURI) {
+@@ -1631,7 +1649,7 @@ export const AIWindow = {
+   },
+ 
+   get isAvailable() {
+-    return this.isAllowed && !this.isBlocked;
++    return !AIWINDOW_SUPPRESSED && this.isAllowed && !this.isBlocked;
+   },
+ 
+   /**
 diff --git a/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs b/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs
-index 2cfa42e397..378e01961f 100644
+index 2cfa42e..378e019 100644
 --- a/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs
 +++ b/browser/components/aiwindow/ui/modules/AutoTabGroupingSuggestions.sys.mjs
 @@ -29,6 +29,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
@@ -105,7 +153,7 @@ index 2cfa42e397..378e01961f 100644
      }
      if (!this._preloadPromise) {
 diff --git a/browser/components/genai/GenAI.sys.mjs b/browser/components/genai/GenAI.sys.mjs
-index 9b2c6fc16e..65e0ecd769 100644
+index 9b2c6fc..65e0ecd 100644
 --- a/browser/components/genai/GenAI.sys.mjs
 +++ b/browser/components/genai/GenAI.sys.mjs
 @@ -38,6 +38,8 @@ const PREF_CHAT_ENABLED = "browser.ml.chat.enabled";
@@ -128,7 +176,7 @@ index 9b2c6fc16e..65e0ecd769 100644
      if (this._initialized) {
        return;
 diff --git a/browser/components/genai/LinkPreview.sys.mjs b/browser/components/genai/LinkPreview.sys.mjs
-index deaead5da0..315073a862 100644
+index deaead5..315073a 100644
 --- a/browser/components/genai/LinkPreview.sys.mjs
 +++ b/browser/components/genai/LinkPreview.sys.mjs
 @@ -22,6 +22,9 @@ export const LABS_STATE = Object.freeze({
@@ -152,7 +200,7 @@ index deaead5da0..315073a862 100644
      lazy.collapsed;
      lazy.enabled;
 diff --git a/browser/components/sidebar/browser-sidebar.js b/browser/components/sidebar/browser-sidebar.js
-index b6297ea4ea..cd00634137 100644
+index b6297ea..cd00634 100644
 --- a/browser/components/sidebar/browser-sidebar.js
 +++ b/browser/components/sidebar/browser-sidebar.js
 @@ -24,6 +24,8 @@ const toolsNameMap = {
@@ -293,7 +341,7 @@ index b6297ea4ea..cd00634137 100644
 +// Nothing initialises the native sidebar; resolve the promise callers await.
 +SidebarController._initDeferred.resolve();
 diff --git a/toolkit/components/ml/actors/MLEngineParent.sys.mjs b/toolkit/components/ml/actors/MLEngineParent.sys.mjs
-index 8348ac429c..11951b161d 100644
+index 8348ac4..11951b1 100644
 --- a/toolkit/components/ml/actors/MLEngineParent.sys.mjs
 +++ b/toolkit/components/ml/actors/MLEngineParent.sys.mjs
 @@ -48,6 +48,8 @@ const lazy = XPCOMUtils.declareLazy({
@@ -316,7 +364,7 @@ index 8348ac429c..11951b161d 100644
        lazy.CHECK_FOR_MEMORY &&
        lazy.mlUtils.totalPhysicalMemory < lazy.MINIMUM_PHYSICAL_MEMORY * ONE_GiB
 diff --git a/toolkit/components/ml/content/EngineProcess.sys.mjs b/toolkit/components/ml/content/EngineProcess.sys.mjs
-index 6124d43af2..78ab3450c3 100644
+index 6124d43..78ab345 100644
 --- a/toolkit/components/ml/content/EngineProcess.sys.mjs
 +++ b/toolkit/components/ml/content/EngineProcess.sys.mjs
 @@ -28,6 +28,9 @@ ChromeUtils.defineESModuleGetters(
@@ -340,7 +388,7 @@ index 6124d43af2..78ab3450c3 100644
      const pipelineOptions = new PipelineOptions(options);
      if (lazy.TextGenerationEngine.shouldRoute(pipelineOptions)) {
 diff --git a/toolkit/components/translations/actors/TranslationsParent.sys.mjs b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
-index 85f45c2b2a..961940c7c1 100644
+index 85f45c2..961940c 100644
 --- a/toolkit/components/translations/actors/TranslationsParent.sys.mjs
 +++ b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
 @@ -20,6 +20,8 @@

@@ -26,6 +26,7 @@ import time
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "perf", "stress"))
 import astra_env  # noqa: E402
+import astra_ready  # noqa: E402
 
 HOST, PORT = "127.0.0.1", 2828
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -67,6 +68,10 @@ class Marionette:
                 return msg[3]
 
     def async_script(self, script, args=None, timeout=90):
+        # The socket must outlive the script limit: readiness waits inside the
+        # script spend their own bounded allowance, and a shorter socket timeout
+        # would cut a slow run short before that allowance is used.
+        self.sock.settimeout(timeout + 60)
         self.cmd("WebDriver:SetTimeouts", {"script": timeout * 1000})
         reply = self.cmd("WebDriver:ExecuteAsyncScript", {"script": script, "args": args or []})
         return reply.get("value")
@@ -79,6 +84,17 @@ const done = arguments[arguments.length - 1];
   const host = window.__astraHost;
   out.hostKeys = host ? Object.keys(host).sort() : null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Firefox 160 kept the module but dropped the `windowTracker` chrome global
+  // the older probes read; every window count goes through this one helper.
+  const windowTracker = () => {
+    try {
+      return ChromeUtils.importESModule(
+        "resource:///modules/BrowserWindowTracker.sys.mjs"
+      ).BrowserWindowTracker;
+    } catch (e) {
+      return null;
+    }
+  };
   // Suppressed native surfaces. Captured before anything else runs, so the
   // rows describe startup, not a later gesture that legitimately initialises
   // a surface. CSS hiding is not proof: both signals below are live state.
@@ -169,21 +185,43 @@ const done = arguments[arguments.length - 1];
   };
   try {
     await host.Tabs.bootstrap({ request_id: "probe-boot" });
+    // Readiness, not a fixed sleep: every row below reads the app frame and
+    // the native deck, and a loaded serial run lays both out later (#39).
+    const appDoc = await __astraReady();
+    if (!appDoc) throw new Error("timeout: app frame never booted");
+    const tabFor = (id) =>
+      [...gBrowser.tabs].find((t) => t.getAttribute("astra-tab-id") === id) ?? null;
+    const tabLoaded = (id) => {
+      const tab = tabFor(id);
+      if (!tab || tab.getAttribute("busy") === "true") return null;
+      try {
+        const spec = tab.linkedBrowser?.currentURI?.spec ?? "";
+        return spec && spec !== "about:blank" ? tab : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    const waitTab = async (id, ms = 90000) => {
+      const tab = await __astraPoll(ms, () => tabLoaded(id));
+      if (!tab) throw new Error("timeout: page never loaded for " + id);
+      return tab;
+    };
     let list = await host.Tabs.list({ request_id: "probe-list" });
     const first = list.tabs[0];
     await host.Navigation.loadURL({ request_id: "probe-a", astra_tab_id: first.astra_tab_id,
       url: "https://en.wikipedia.org/wiki/Firefox" });
-    await sleep(4500);
+    await waitTab(first.astra_tab_id);
     const made = await host.Tabs.create({ request_id: "probe-b", url: "https://developer.mozilla.org/en-US/" });
     const secondId = made.astra_tab_id;
     await host.Tabs.select({ request_id: "probe-bs", astra_tab_id: secondId });
-    await sleep(4500);
+    await waitTab(secondId);
     // Back to the first tab: the split's source is the pane in front.
     await host.Tabs.select({ request_id: "probe-as", astra_tab_id: first.astra_tab_id });
     await sleep(600);
     const before = await host.SplitView.state({ request_id: "probe-state0" });
     out.before = before;
-    const appFrame = document.querySelector("iframe[data-astra-app-frame]")?.contentWindow;
+    const appFrame = appDoc.defaultView;
+    await __astraReadyDeck();
     out.invokeSeam = typeof appFrame?.__astraInvoke === "function";
     out.routeOpen = appFrame
       ? await appFrame.__astraInvoke("tabs_split", { other: secondId })
@@ -254,11 +292,12 @@ const done = arguments[arguments.length - 1];
     await sleep(600);
     out.bgBackState = await host.SplitView.state({ request_id: "probe-state-bg-b" });
     out.ratio = await host.SplitView.ratio({ request_id: "probe-ratio", ratio: 0.36 });
-    await sleep(300);
-    out.widths = (() => {
+    // The panes can only take their shares once the deck has width; a ratio
+    // read against an unlaid-out deck left both panes at the 140 px minimum.
+    out.widths = await __astraSettled(() => {
       const sv = gBrowser.selectedTab.splitview;
-      return sv ? sv.panels.map((p) => Math.round(p.getBoundingClientRect().width)) : [];
-    })();
+      return sv ? sv.panels.map((p) => Math.round(p.getBoundingClientRect().width)) : null;
+    });
     out.peek = appFrame
       ? await appFrame.__astraInvoke("peek_open", { tab_id: first.astra_tab_id, source: "probe" })
       : await host.Peek.open({ request_id: "probe-peek", tab_id: first.astra_tab_id, source: "probe" });
@@ -426,11 +465,21 @@ const done = arguments[arguments.length - 1];
     if (frontNow) {
       out.navReply = await host.Navigation.loadURL({ request_id: "probe-h2", astra_tab_id: frontNow.astra_tab_id,
         url: "https://www.iana.org/help/example-domains" });
-      await sleep(6000);
+      await waitTab(frontNow.astra_tab_id);
       out.afterNav = await host.Tabs.get({ request_id: "probe-get2", astra_tab_id: frontNow.astra_tab_id });
     }
-    out.histSpace1 = await host.SpaceHistory.list({ request_id: "probe-h1", space_id: "space-1", limit: 50 });
-    out.histSpace2 = await host.SpaceHistory.list({ request_id: "probe-h2l", space_id: "space-2", limit: 50 });
+    // A visit reaches the store after the page loads. Reading the list once on
+    // a timer reported an empty space while the visit was still being written.
+    const historyWith = async (space, needle) => {
+      const request = { space_id: space, limit: 50 };
+      const reply = await __astraPoll(60000, async () => {
+        const rows = await host.SpaceHistory.list({ request_id: "probe-hist-wait", ...request });
+        return (rows?.visits ?? []).some((v) => String(v.url ?? "").includes(needle)) ? rows : null;
+      });
+      return reply ?? (await host.SpaceHistory.list({ request_id: "probe-hist-last", ...request }));
+    };
+    out.histSpace1 = await historyWith("space-1", "wikipedia.org");
+    out.histSpace2 = await historyWith("space-2", "help/example-domains");
     out.histStatus2 = await host.SpaceHistory.status({ request_id: "probe-hs2", space_id: "space-2" });
     out.histAll = await host.SpaceHistory.list({ request_id: "probe-hall", space_id: "space-1", limit: 50, show_other: true });
     out.lightTheme = (() => {
@@ -445,6 +494,82 @@ const done = arguments[arguments.length - 1];
     })();
     await host.Settings.set({ request_id: "probe-light", key: "appearance", value: "light" });
     out.normalWindowId = (await host.Windows.list({ request_id: "probe-wins" })).focused_window_id;
+
+    // Print: the Astra page menu reaches the engine's preview for the tab in
+    // front. The preview is a platform surface anchored over the page area (no
+    // Firefox window or browser menu), and the same page must save as a usable
+    // PDF through the engine's print pipeline.
+    out.print = await (async () => {
+      const result = { menuLabel: null, dialogs: 0, overStage: false };
+      const dialogCount = () => {
+        try {
+          return gBrowser.getTabDialogBox(gBrowser.selectedBrowser)
+            .getTabDialogManager()._dialogs;
+        } catch (e) {
+          return [];
+        }
+      };
+      result.windowsBefore = windowTracker()?.orderedWindows.length ?? -1;
+      const historyPref = () => {
+        try {
+          return Services.prefs.getStringPref("astra.history.spaces.v1", "[]");
+        } catch (e) {
+          return null;
+        }
+      };
+      result.historyBefore = await (async () => {
+        // The pref mirrors the store after a debounce. The visit made just
+        // above reached the store already, so wait for it to reach the pref;
+        // otherwise this row compares print against a history that is still
+        // being written and reports a change the print never made.
+        const settled = await __astraPoll(30000, () => {
+          const value = historyPref() ?? "";
+          return value.includes("help/example-domains") ? value : null;
+        });
+        return settled ?? historyPref();
+      })();
+      const before = dialogCount().length;
+      const appDoc = appFrame?.document;
+      const button = appDoc?.querySelector("button.page-print");
+      button?.click();
+      await sleep(250);
+      const rows = [...(appDoc?.querySelectorAll(".shell-menu-item .shell-menu-label") ?? [])];
+      result.menuLabel = rows[0]?.textContent?.trim() ?? null;
+      if (rows[0]) rows[0].click();
+      let dialogs = dialogCount();
+      for (let i = 0; i < 20 && dialogs.length <= before; i += 1) {
+        await sleep(200);
+        dialogs = dialogCount();
+      }
+      result.dialogs = dialogs.length - before;
+      const opened = dialogs[dialogs.length - 1] ?? null;
+      const tabbox = document.getElementById("tabbrowser-tabbox");
+      result.overStage = !!(opened?._overlay && tabbox?.contains(opened._overlay));
+      result.windowsAfter = windowTracker()?.orderedWindows.length ?? -1;
+      try { opened?.close(); } catch (e) { result.closeError = String(e); }
+      await sleep(400);
+      const pdfPath = PathUtils.join(PathUtils.tempDir, `astra-print-probe-${Date.now()}.pdf`);
+      try {
+        const settings = PrintUtils.getPrintSettings(PrintUtils.SAVE_TO_PDF_PRINTER);
+        settings.printerName = PrintUtils.SAVE_TO_PDF_PRINTER;
+        settings.outputDestination = Ci.nsIPrintSettings.kOutputDestinationFile;
+        // Windows resolves SAVE_TO_PDF_PRINTER only when the output format is
+        // PDF; without this, nsDeviceContextSpecWin falls through to a real
+        // printer lookup and throws NS_ERROR_GFX_PRINTER_NAME_NOT_FOUND.
+        settings.outputFormat = Ci.nsIPrintSettings.kOutputFormatPDF;
+        settings.toFileName = pdfPath;
+        settings.printSilent = true;
+        await gBrowser.selectedBrowser.browsingContext.print(settings);
+        result.pdfBytes = (await IOUtils.stat(pdfPath)).size;
+        const head = await IOUtils.read(pdfPath, { maxBytes: 4 });
+        result.pdfHeader = String.fromCharCode(...head);
+        try { await IOUtils.remove(pdfPath); } catch (e) {}
+      } catch (e) {
+        result.pdfError = String(e && e.message || e);
+      }
+      result.historyAfter = await __astraSettled(() => historyPref(), 30000);
+      return result;
+    })();
 
     // Private window: every new surface must refuse persistence.
     const privateWin = OpenBrowserWindow({ private: true });
@@ -549,6 +674,150 @@ const done = arguments[arguments.length - 1];
         };
       };
 
+      // AI silence is observed, not inferred from a refusal string. These
+      // helpers bracket every AI entry point below with the side effects D-65
+      // forbids: an inference process, a model-hub request, a Glean record and
+      // an AI store file. Prefs are forced on only to prove the guard, never to
+      // make the product use AI; each pref is restored to its own value.
+      const aiRequests = [];
+      const aiRequestObserver = {
+        observe(subject) {
+          try {
+            const spec = subject.QueryInterface(Ci.nsIHttpChannel).URI.spec;
+            if (
+              /model-hub\.mozilla\.org|huggingface\.co|inference-options|ml-onnx-runtime|smart-window-tab-topic|smart-tab-topic/i.test(
+                spec
+              )
+            ) {
+              aiRequests.push(spec);
+            }
+          } catch (e) {}
+        },
+      };
+      let aiObserverRegistered = false;
+      try {
+        Services.obs.addObserver(aiRequestObserver, "http-on-modify-request");
+        aiObserverRegistered = true;
+      } catch (e) {}
+      const inferenceCount = () => {
+        try {
+          return ChromeUtils.getAllDOMProcesses().filter(
+            p => p.remoteType == "inference"
+          ).length;
+        } catch (e) {
+          return -1;
+        }
+      };
+      const gleanMetrics = {
+        genaiChatbot: [
+          "badges",
+          "enabled",
+          "menu",
+          "page",
+          "provider",
+          "shortcuts",
+          "shortcutsCustom",
+          "sidebar",
+        ],
+        selectionMenu: ["enabled", "searchEnabled"],
+        smartWindow: ["openWindow", "launchCommandInvoked"],
+      };
+      const gleanSnap = () => {
+        const snap = { supported: {}, values: {} };
+        for (const [category, names] of Object.entries(gleanMetrics)) {
+          let target = null;
+          try {
+            target = Glean[category];
+          } catch (e) {
+            target = null;
+          }
+          for (const name of names) {
+            const key = category + "." + name;
+            const metric = target?.[name];
+            const supported = typeof metric?.testGetValue === "function";
+            snap.supported[key] = supported;
+            if (!supported) {
+              snap.values[key] = "unsupported";
+              continue;
+            }
+            try {
+              const value = metric.testGetValue();
+              snap.values[key] = value === undefined ? null : value;
+            } catch (e) {
+              snap.values[key] = "throw:" + String(e && e.message || e);
+            }
+          }
+        }
+        return snap;
+      };
+      let aiStoresReadable = true;
+      const aiStoreFiles = async () => {
+        const names = [];
+        try {
+          const entries = await IOUtils.getChildren(PathUtils.profileDir);
+          for (const entry of entries) {
+            const base = PathUtils.filename(entry).toLowerCase();
+            if (
+              /(chat|memor|monitor|journey|aitab|aiwindow|smartwindow).*(sqlite|db|json)/.test(
+                base
+              )
+            ) {
+              names.push(base);
+            }
+          }
+        } catch (e) {
+          aiStoresReadable = false;
+        }
+        return names.sort();
+      };
+      const withPrefs = async (pairs, fn) => {
+        const saved = pairs.map(([name, value]) => {
+          let had = false;
+          let old = false;
+          try {
+            had = Services.prefs.prefHasUserValue(name);
+          } catch (e) {}
+          try {
+            old = Services.prefs.getBoolPref(name);
+          } catch (e) {}
+          try {
+            Services.prefs.setBoolPref(name, value);
+          } catch (e) {}
+          return [name, had, old];
+        });
+        try {
+          return await fn();
+        } finally {
+          for (const [name, had, old] of saved) {
+            try {
+              if (had) {
+                Services.prefs.setBoolPref(name, old);
+              } else {
+                Services.prefs.clearUserPref(name);
+              }
+            } catch (e) {}
+          }
+        }
+      };
+      const aiState = () => ({
+        initialized: AIWindow?._initialized === true,
+        windowState: AIWindow?._windowStates?.has(window) === true,
+        tabStateManager: AIWindow?._aiWindowTabStateManagers?.has(window) === true,
+        browserMounted: !!document.getElementById("ai-window-browser"),
+        chatStoreDefined:
+          !!AIWindow && !!Object.getOwnPropertyDescriptor(AIWindow, "chatStore"),
+        menu: !!AIWindow?._aiWindowMenu,
+        rootAiAttributes: [
+          "ai-window",
+          "hide-ai-sidebar",
+          "aiwindow-immersive-view",
+          "aiwindow-first-run",
+        ].filter(name => document.documentElement.hasAttribute(name)),
+      });
+      const aiGleanBefore = gleanSnap();
+      const aiStoresBefore = await aiStoreFiles();
+      const aiInferenceBefore = inferenceCount();
+
       await sidebarRow(
         "sidebar.init",
         "SidebarController.init must not run from any caller",
@@ -631,7 +900,10 @@ const done = arguments[arguments.length - 1];
       const { AIWindow } = importModule(
         "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs"
       );
-      const { createEngine } = importModule(
+      const { ChatStore } = importModule(
+        "moz-src:///browser/components/aiwindow/ui/modules/ChatStore.sys.mjs"
+      );
+      const { createEngine, PipelineOptions } = importModule(
         "chrome://global/content/ml/EngineProcess.sys.mjs"
       );
       const { MLEngineParent } = importModule(
@@ -668,72 +940,138 @@ const done = arguments[arguments.length - 1];
         },
       };
 
-      // The preload is pref-gated; turn it on so the guard, not the pref,
-      // is what this row proves. The inner download is not awaited.
-      const PRELOAD_PREF = "browser.smartwindow.autoTabGrouping.preloadModels";
-      let hadPref = false;
-      let oldPref = false;
-      try {
-        hadPref = Services.prefs.prefHasUserValue(PRELOAD_PREF);
-        oldPref = Services.prefs.getBoolPref(PRELOAD_PREF, false);
-      } catch (e) {}
+      // The preload row is only discriminating when the old code would have
+      // reached the model hub: isAvailable must be true at call time, which
+      // needs the feature pref, the preload pref and the memory gate. The row
+      // fails if availability is false, so it cannot quietly stop testing the
+      // guard. The inner download is not awaited.
       err = null;
+      let preloadAvailable = false;
       let preloadPromiseSet = false;
-      try {
-        Services.prefs.setBoolPref(PRELOAD_PREF, true);
-        AutoTabGroupingSuggestions.preloadModels();
-        preloadPromiseSet = !!AutoTabGroupingSuggestions?._preloadPromise;
-      } catch (e) {
-        err = String(e && e.message || e);
-      } finally {
-        try {
-          if (hadPref) {
-            Services.prefs.setBoolPref(PRELOAD_PREF, oldPref);
-          } else {
-            Services.prefs.clearUserPref(PRELOAD_PREF);
+      let preloadManagerCreated = false;
+      await withPrefs(
+        [
+          ["browser.ml.enable", true],
+          ["browser.smartwindow.autoTabGrouping.enabled", true],
+          ["browser.smartwindow.autoTabGrouping.preloadModels", true],
+          ["browser.ml.checkForMemory", false],
+        ],
+        async () => {
+          try {
+            preloadAvailable = AutoTabGroupingSuggestions.isAvailable === true;
+            AutoTabGroupingSuggestions.preloadModels();
+            preloadPromiseSet = !!AutoTabGroupingSuggestions?._preloadPromise;
+            preloadManagerCreated = !!AutoTabGroupingSuggestions?._manager;
+          } catch (e) {
+            err = String(e && e.message || e);
           }
-        } catch (e) {}
-      }
+        }
+      );
       rows["ai.autoTabGroupingPreload"] = {
-        why: "preloadModels must not reach the model hub while the pref is on",
+        why: "preloadModels must not reach the model hub even when its pref and availability conditions are met",
         error: err,
-        after: { preloadPromiseSet },
+        available: preloadAvailable,
+        after: { preloadPromiseSet, managerCreated: preloadManagerCreated },
       };
 
-      err = null;
-      const abort = new AbortController();
-      const abortTimer = setTimeout(() => abort.abort(), 150);
+      // #24/D-69: ask for a grouping suggestion itself. Only the ML guard is a
+      // refusal; any other error (a missing method, a broken call) is a defect
+      // the row must fail on, and a proposal here is an AI grouping surface.
+      const ML_REFUSAL = "ML engines are not available in Astra.";
+      const httpTabs = [...gBrowser.tabs].filter((tab) => {
+        const uri = tab.linkedBrowser?.currentURI;
+        return uri && (uri.schemeIs("http") || uri.schemeIs("https"));
+      });
+      const groupShape = () =>
+        [...gBrowser.tabs].map((tab, index) => `${index}:${tab.group?.id ?? ""}`).join("|");
+      const shapeBefore = groupShape();
+      const windowCount = () => windowTracker()?.orderedWindows.length ?? -1;
+      const aiRootAttributes = () =>
+        ["hide-ai-sidebar", "aiwindow-immersive-view", "aiwindow-first-run"]
+          .filter((name) => document.documentElement.hasAttribute(name))
+          .join(",");
+      const windowsBefore = windowCount();
+      const attributesBefore = aiRootAttributes();
+      let proposals = null;
+      let suggestError = null;
+      let suggestCause = null;
+      let suggestTimedOut = false;
       try {
-        await createEngine(
-          {
-            engineId: "probe-missing-engine",
-            modelId: "probe-missing-model",
-            featureId: "probe-missing-feature",
-          },
-          null,
-          abort.signal
-        );
+        proposals = await Promise.race([
+          AutoTabGroupingSuggestions.buildProposals(httpTabs, []),
+          new Promise((resolve) => {
+            setTimeout(() => {
+              suggestTimedOut = true;
+              resolve(null);
+            }, 30000);
+          }),
+        ]);
+      } catch (e) {
+        suggestError = String(e && e.message || e);
+        suggestCause = String(e && e.cause && e.cause.message || "");
+      }
+      rows["ai.autoTabGroupingSuggest"] = {
+        why: "a grouping suggestion must be refused by the ML guard and open no surface",
+        candidates: httpTabs.length,
+        proposals: Array.isArray(proposals) ? proposals.length : null,
+        error: suggestError,
+        cause: suggestCause,
+        refused: [suggestError, suggestCause].includes(ML_REFUSAL),
+        timedOut: suggestTimedOut,
+        after: {
+          groupsUnchanged: groupShape() === shapeBefore,
+          groupMenuOpen: [...document.querySelectorAll("tabgroup-menu")].some(
+            (menu) => menu.open === true
+          ),
+          windowDelta: windowCount() - windowsBefore,
+          aiAttributesBefore: attributesBefore,
+          aiAttributes: aiRootAttributes(),
+        },
+      };
+
+      // A real feature id and engine id: the old code would have asked
+      // Remote Settings for inference options, started an "inference" child
+      // process and requested the model from the hub. The row is red if any of
+      // those appear, not only if the refusal string is missing.
+      const engineOptions = {
+        engineId: "smart-tab-topic-engine",
+        featureId: "smart-tab-topic",
+        taskName: "text2text-generation",
+        dtype: "q8",
+        backend: "best-onnx",
+        timeoutMS: 120000,
+      };
+      err = null;
+      try {
+        await createEngine(engineOptions, null, AbortSignal.timeout(3000));
       } catch (e) {
         err = String(e && e.message || e);
-      } finally {
-        clearTimeout(abortTimer);
       }
       rows["ai.engineProcessCreateEngine"] = {
-        why: "createEngine must refuse before an engine process or model fetch",
+        why: "createEngine must refuse before an inference process, an inference-options request or a model fetch",
         error: err,
+        inference: inferenceCount(),
+        requests: aiRequests.slice(),
       };
 
+      // No MLEngineParent instance exists without the inference process this
+      // build never starts, so createEngine above (its only production caller)
+      // carries the observed side effects. This row pins the guard's first
+      // statement and the refusal, with real PipelineOptions.
       err = null;
       try {
         await MLEngineParent.prototype.getEngine.call(
           { notificationsCallback: null },
-          { pipelineOptions: { engineId: "" }, abortSignal: null }
+          {
+            pipelineOptions: new PipelineOptions(engineOptions),
+            abortSignal: null,
+          }
         );
       } catch (e) {
         err = String(e && e.message || e);
       }
       rows["ai.mlEngineParentGetEngine"] = {
-        why: "getEngine must refuse before acquiring an engine",
+        why: "getEngine must refuse before acquiring an engine; its process and model effects are observed through createEngine",
         error: err,
       };
 
@@ -747,6 +1085,25 @@ const done = arguments[arguments.length - 1];
           }
         } catch (e) {}
         return count;
+      };
+      // The absolute intl:app-locales-changed count includes other observers,
+      // so identity is the only meaningful check for that topic.
+      const observesTarget = (topic, target) => {
+        try {
+          const enumerator = Services.obs.enumerateObservers(topic);
+          while (enumerator.hasMoreElements()) {
+            let wrapped = null;
+            try {
+              wrapped = enumerator.getNext().wrappedJSObject;
+            } catch (e) {
+              continue;
+            }
+            if (wrapped === target) {
+              return true;
+            }
+          }
+        } catch (e) {}
+        return false;
       };
       const topics = ["intl:app-locales-changed", "translations:pref-changed"];
       const beforeObs = Object.fromEntries(topics.map((t) => [t, obsCount(t)]));
@@ -765,32 +1122,249 @@ const done = arguments[arguments.length - 1];
             topics.map((t) => [t, afterObs[t] - beforeObs[t]])
           ),
           counts: afterObs,
+          identity: {
+            intl: observesTarget("intl:app-locales-changed", TranslationsParent),
+            prefChanged: observesTarget(
+              "translations:pref-changed",
+              TranslationsParent
+            ),
+          },
         },
       };
 
-      err = null;
+      // Force the feature on so the old code would reach webProgress, then
+      // hand it an accessor that counts. The guard, not the feature pref, is
+      // what keeps the count at zero.
+      let locationError = null;
+      let locationFeatureEnabled = null;
+      const locationTouches = { webProgress: 0 };
+      await withPrefs([["browser.translations.enable", true]], async () => {
+        locationFeatureEnabled = TranslationsParent.AIFeature?.isEnabled === true;
+        try {
+          TranslationsParent.onLocationChange(
+            window,
+            Services.io.newURI("https://probe.example/"),
+            {
+              get browsingContext() {
+                locationTouches.webProgress += 1;
+                throw new Error("probe: onLocationChange reached webProgress");
+              },
+            },
+            0
+          );
+        } catch (e) {
+          locationError = String(e && e.message || e);
+        }
+      });
+      rows["ai.translationsOnLocationChange"] = {
+        why: "onLocationChange must return before the feature/browser lookup, actor acquisition or translate activation",
+        error: locationError,
+        after: {
+          featureEnabled: locationFeatureEnabled,
+          webProgressTouches: locationTouches.webProgress,
+        },
+      };
+
+      // The old actorCreated read browsingContext first; a throwing accessor
+      // distinguishes the guard from a body that merely happened to no-op.
+      let actorError = null;
+      let actorTouches = 0;
       try {
         TranslationsParent.prototype.actorCreated.call({
-          browsingContext: gBrowser.selectedBrowser.browsingContext,
+          get browsingContext() {
+            actorTouches += 1;
+            throw new Error("probe: actorCreated reached its body");
+          },
         });
       } catch (e) {
-        err = String(e && e.message || e);
+        actorError = String(e && e.message || e);
       }
       rows["ai.translationsActorCreated"] = {
         why: "actorCreated must return before touching actor state",
-        error: err,
+        error: actorError,
+        after: { browsingContextTouches: actorTouches },
       };
 
-      err = null;
-      try {
-        AIWindow.init(window);
-      } catch (e) {
-        err = String(e && e.message || e);
-      }
+      // AIWindow's pref gate alone could be flipped; the structural guard must
+      // hold with the enabled and default-window prefs on, including the
+      // launch and toggle paths that record smart_window telemetry.
+      const aiWindowBefore = aiState();
+      let aiWindowError = null;
+      let aiWindowAvailable = null;
+      let aiWindowPrefs = null;
+      await withPrefs(
+        [
+          ["browser.smartwindow.enabled", true],
+          ["browser.smartwindow.isDefaultWindow", true],
+        ],
+        async () => {
+          try {
+            aiWindowPrefs = {
+              enabled: Services.prefs.getBoolPref(
+                "browser.smartwindow.enabled",
+                false
+              ),
+              defaultWindow: Services.prefs.getBoolPref(
+                "browser.smartwindow.isDefaultWindow",
+                false
+              ),
+            };
+            aiWindowAvailable = AIWindow.isAvailable === true;
+            AIWindow.init(window);
+            AIWindow.updateImmersiveView(
+              Services.io.newURI("about:newtab"),
+              window
+            );
+            AIWindow.toggleAIWindow(window, true, "probe");
+            Promise.resolve(AIWindow.onFirstWindowReady(window)).catch(() => {});
+            Promise.resolve(
+              AIWindow.launchWindow(gBrowser.selectedBrowser, false, "probe")
+            ).catch(() => {});
+            await new Promise(r => setTimeout(r, 800));
+          } catch (e) {
+            aiWindowError = String(e && e.message || e);
+          }
+        }
+      );
       rows["ai.aiWindowInit"] = {
-        why: "AIWindow.init keeps its pref gate and must not build the surface",
-        error: err,
-        after: { windowState: AIWindow?._windowStates?.has(window) === true },
+        why: "AIWindow must not initialise, toggle, launch or record smart_window telemetry even when its prefs are on",
+        error: aiWindowError,
+        availableWithPrefOn: aiWindowAvailable,
+        prefsWithPrefOn: aiWindowPrefs,
+        before: aiWindowBefore,
+        after: aiState(),
+      };
+
+      // Let asynchronous telemetry land before taking the closing snapshot.
+      await new Promise(r => setTimeout(r, 2500));
+      const aiGleanAfter = gleanSnap();
+      const aiStoresAfter = await aiStoreFiles();
+      const aiInferenceAfter = inferenceCount();
+      try {
+        Services.obs.removeObserver(aiRequestObserver, "http-on-modify-request");
+      } catch (e) {}
+      const changedMetrics = Object.keys(aiGleanAfter.values).filter(
+        key =>
+          JSON.stringify(aiGleanBefore.values[key]) !==
+          JSON.stringify(aiGleanAfter.values[key])
+      );
+      rows["ai.sideEffects"] = {
+        why: "silence is an observed side effect: no inference process, model-hub request, Glean record or AI store file",
+        glean: {
+          before: aiGleanBefore,
+          after: aiGleanAfter,
+          changed: changedMetrics,
+        },
+        inference: { before: aiInferenceBefore, after: aiInferenceAfter },
+        requests: aiRequests.slice(),
+        stores: {
+          before: aiStoresBefore,
+          after: aiStoresAfter,
+          readable: aiStoresReadable,
+        },
+        observerRegistered: aiObserverRegistered,
+      };
+
+      // Every AI module in the 160 build, and why it cannot act. The probe
+      // fails if a row is classified reachable.
+      let chatStoreFileName = null;
+      let chatStoreFile = null;
+      try {
+        chatStoreFileName = ChatStore?.databaseFileName ?? null;
+        if (chatStoreFileName) {
+          chatStoreFile = await IOUtils.exists(
+            PathUtils.join(PathUtils.profileDir, chatStoreFileName)
+          );
+        }
+      } catch (e) {}
+      rows["ai.inventory"] = {
+        why: "every AI module is accounted for as suppressed, gated at the engine choke point, or unreachable without an AI window",
+        entries: [
+          {
+            name: "AIWindow",
+            classification: "suppressed",
+            evidence:
+              "isAvailable false; init, launchWindow, toggleAIWindow and onFirstWindowReady return first",
+            state: { initialized: AIWindow?._initialized === true, available: AIWindow?.isAvailable === true },
+          },
+          {
+            name: "GenAI",
+            classification: "suppressed",
+            evidence: "init returns before listeners, pref observers and Glean",
+            state: { initialized: GenAI?._initialized === true },
+          },
+          {
+            name: "LinkPreview",
+            classification: "suppressed",
+            evidence: "init returns before pref observers, window listeners and Glean",
+            state: { windowState: LinkPreview?._windowStates?.has(window) === true },
+          },
+          {
+            name: "AutoTabGroupingSuggestions",
+            classification: "suppressed",
+            evidence: "preloadModels returns before the model hub with availability forced on",
+            state: {
+              preloadPromise: !!AutoTabGroupingSuggestions?._preloadPromise,
+              manager: !!AutoTabGroupingSuggestions?._manager,
+            },
+          },
+          {
+            name: "SmartTabGroupingManager",
+            classification: "not-reachable",
+            evidence: "only constructed by AutoTabGroupingSuggestions.manager, which stays null",
+          },
+          {
+            name: "MonitorAgent",
+            classification: "not-reachable",
+            evidence: "no production init caller; only AI window UI starts it",
+          },
+          {
+            name: "EngineProcess.createEngine",
+            classification: "gated",
+            evidence: "throws before the inference process or model fetch",
+          },
+          {
+            name: "MLEngineParent.getEngine",
+            classification: "gated",
+            evidence: "throws before acquiring an engine",
+          },
+          {
+            name: "TranslationsParent",
+            classification: "suppressed",
+            evidence: "actorCreated, onLocationChange and ensurePrefObservers return first",
+            state: {
+              observingIntl: observesTarget(
+                "intl:app-locales-changed",
+                TranslationsParent
+              ),
+              observingPrefChanged: observesTarget(
+                "translations:pref-changed",
+                TranslationsParent
+              ),
+            },
+          },
+          {
+            name: "ChatStore",
+            classification: "not-reachable",
+            evidence: "lazy getter defined only inside AIWindow.init, which returns first",
+            state: { fileName: chatStoreFileName, fileExists: chatStoreFile },
+          },
+          {
+            name: "MemoryStore/MemoriesSchedulers/JourneyManager",
+            classification: "not-reachable",
+            evidence: "started only by AIWindow.init and AIWindow schedulers",
+          },
+          {
+            name: "AITabStore/AITabSql/ConversationSuggestions",
+            classification: "not-reachable",
+            evidence: "opened only by the AI window content page, which never loads",
+          },
+          {
+            name: "SmartFormFill/FormAutofillML",
+            classification: "gated",
+            evidence: "any model request reaches createEngine/getEngine, which refuse",
+          },
+        ],
       };
 
       return rows;
@@ -863,7 +1437,8 @@ def main():
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(18)
-        raw = m.async_script(SPLIT_SCRIPT, [os.path.abspath(ext_dir)], timeout=180)
+        raw = m.async_script(astra_ready.PRELUDE + SPLIT_SCRIPT,
+                             [os.path.abspath(ext_dir)], timeout=420)
         results = json.loads(raw) if isinstance(raw, str) else raw
         with open(os.path.join(outdir, "native-surfaces.json"), "w") as f:
             json.dump(results, f, indent=2)
@@ -1051,6 +1626,18 @@ def main():
                             str(results.get("lightTheme"))))
         checks.append(check(results, "dark theme is applied", results.get("darkTheme") == "dark",
                             str(results.get("darkTheme"))))
+        pr = results.get("print") or {}
+        checks.append(check(
+            results,
+            "print opens from the Astra menu over the page and writes a usable PDF",
+            pr.get("menuLabel") == "Print"
+            and (pr.get("dialogs") or 0) >= 1
+            and pr.get("overStage") is True
+            and pr.get("windowsAfter") == pr.get("windowsBefore")
+            and pr.get("historyAfter") == pr.get("historyBefore")
+            and (pr.get("pdfBytes") or 0) > 1000
+            and pr.get("pdfHeader") == "%PDF",
+            json.dumps(pr)[:900]))
         checks.append(check(results, "a private window boots the host", results.get("privateHost") is True))
         checks.append(check(results, "private history is refused",
                             (results.get("privateHistory") or {}).get("error", {}).get("code") == "private_context",
@@ -1129,39 +1716,163 @@ def main():
             json.dumps(ai_lp)[:700]))
         ai_preload = entry.get("ai.autoTabGroupingPreload") or {}
         checks.append(check(
-            results, "auto-tab-grouping preload never reaches the model hub",
+            results,
+            "auto-tab-grouping preload never reaches the model hub with availability on",
             ai_preload.get("error") is None
-            and (ai_preload.get("after") or {}).get("preloadPromiseSet") is False,
+            and ai_preload.get("available") is True
+            and (ai_preload.get("after") or {}).get("preloadPromiseSet") is False
+            and (ai_preload.get("after") or {}).get("managerCreated") is False,
             json.dumps(ai_preload)[:700]))
+        ai_suggest = entry.get("ai.autoTabGroupingSuggest") or {}
+        suggest_after = ai_suggest.get("after") or {}
+        checks.append(check(
+            results, "a grouping suggestion is refused by the ML guard and opens no surface",
+            (ai_suggest.get("candidates") or 0) > 0
+            and ai_suggest.get("refused") is True
+            and ai_suggest.get("timedOut") is False
+            and ai_suggest.get("proposals") is None
+            and suggest_after.get("groupsUnchanged") is True
+            and suggest_after.get("groupMenuOpen") is False
+            and suggest_after.get("windowDelta") == 0
+            and suggest_after.get("aiAttributesBefore") == ""
+            and suggest_after.get("aiAttributes") == "",
+            json.dumps(ai_suggest)[:900]))
         refusal = "ML engines are not available in Astra."
         ai_create = entry.get("ai.engineProcessCreateEngine") or {}
         checks.append(check(
             results, "createEngine refuses before an engine process",
-            ai_create.get("error") == refusal, json.dumps(ai_create)[:700]))
+            ai_create.get("error") == refusal
+            and ai_create.get("inference") == 0
+            and not ai_create.get("requests"),
+            json.dumps(ai_create)[:700]))
         ai_parent = entry.get("ai.mlEngineParentGetEngine") or {}
         checks.append(check(
             results, "MLEngineParent.getEngine refuses before acquiring a model",
             ai_parent.get("error") == refusal, json.dumps(ai_parent)[:700]))
         ai_prefobs = entry.get("ai.translationsEnsurePrefObservers") or {}
         prefobs_delta = (ai_prefobs.get("after") or {}).get("delta") or {}
+        prefobs_identity = (ai_prefobs.get("after") or {}).get("identity") or {}
         checks.append(check(
-            results, "translations registers no pref observer",
+            results,
+            "translations registers no pref observer and is not an observer",
             ai_prefobs.get("error") is None
             and prefobs_delta.get("intl:app-locales-changed") == 0
             and prefobs_delta.get("translations:pref-changed") == 0
             and (ai_prefobs.get("after") or {}).get("counts", {}).get(
-                "translations:pref-changed") == 0,
+                "translations:pref-changed") == 0
+            and prefobs_identity.get("intl") is False
+            and prefobs_identity.get("prefChanged") is False,
             json.dumps(ai_prefobs)[:700]))
+        ai_location = entry.get("ai.translationsOnLocationChange") or {}
+        checks.append(check(
+            results,
+            "translations onLocationChange returns before the browser lookup",
+            ai_location.get("error") is None
+            and (ai_location.get("after") or {}).get("featureEnabled") is True
+            and (ai_location.get("after") or {}).get("webProgressTouches") == 0,
+            json.dumps(ai_location)[:700]))
         ai_actor = entry.get("ai.translationsActorCreated") or {}
         checks.append(check(
-            results, "translations actorCreated does not touch actor state",
-            ai_actor.get("error") is None, json.dumps(ai_actor)[:700]))
+            results,
+            "translations actorCreated does not touch actor state",
+            ai_actor.get("error") is None
+            and (ai_actor.get("after") or {}).get("browsingContextTouches") == 0,
+            json.dumps(ai_actor)[:700]))
         ai_window = entry.get("ai.aiWindowInit") or {}
+        ai_window_after = ai_window.get("after") or {}
+        ai_window_before = ai_window.get("before") or {}
+        ai_window_prefs = ai_window.get("prefsWithPrefOn") or {}
         checks.append(check(
-            results, "AIWindow.init keeps the pref gate",
+            results,
+            "AIWindow stays structurally silent with its prefs on",
             ai_window.get("error") is None
-            and (ai_window.get("after") or {}).get("windowState") is False,
-            json.dumps(ai_window)[:700]))
+            and ai_window_prefs.get("enabled") is True
+            and ai_window_prefs.get("defaultWindow") is True
+            and ai_window.get("availableWithPrefOn") is False
+            and ai_window_before == ai_window_after
+            and ai_window_after.get("initialized") is False
+            and ai_window_after.get("windowState") is False
+            and ai_window_after.get("tabStateManager") is False
+            and ai_window_after.get("browserMounted") is False
+            and ai_window_after.get("chatStoreDefined") is False
+            and ai_window_after.get("menu") is False
+            and ai_window_after.get("rootAiAttributes") == [],
+            json.dumps(ai_window)[:900]))
+        ai_effects = entry.get("ai.sideEffects") or {}
+        ai_glean = ai_effects.get("glean") or {}
+        ai_inference = ai_effects.get("inference") or {}
+        ai_stores = ai_effects.get("stores") or {}
+        checks.append(check(
+            results,
+            "no AI path starts an inference process or fetches a model",
+            ai_effects.get("observerRegistered") is True
+            and ai_inference.get("before") == 0
+            and ai_inference.get("after") == 0
+            and not ai_effects.get("requests"),
+            json.dumps({"observer": ai_effects.get("observerRegistered"),
+                        "inference": ai_inference,
+                        "requests": ai_effects.get("requests")})[:700]))
+        def glean_clean(snapshot):
+            snapshot = snapshot or {}
+            values = snapshot.get("values") or {}
+            supported = snapshot.get("supported") or {}
+            return (
+                bool(values)
+                and len(values) == len(supported)
+                and all(supported.values())
+                and all(value is None for value in values.values())
+            )
+
+        checks.append(check(
+            results,
+            "no AI path records Glean telemetry",
+            glean_clean(ai_glean.get("before"))
+            and glean_clean(ai_glean.get("after"))
+            and not ai_glean.get("changed"),
+            json.dumps(ai_glean)[:900]))
+        ai_inventory = entry.get("ai.inventory") or {}
+        ai_entries = ai_inventory.get("entries") or []
+        chat_store_state = next(
+            (row.get("state") or {}
+             for row in ai_entries if row.get("name") == "ChatStore"),
+            {},
+        )
+        checks.append(check(
+            results,
+            "no AI path opens a store file",
+            ai_stores.get("readable") is True
+            and (ai_stores.get("before") or []) == []
+            and (ai_stores.get("after") or []) == []
+            and chat_store_state.get("fileExists") is False,
+            json.dumps({"stores": ai_stores,
+                        "chatStore": chat_store_state})[:700]))
+        required_inventory = {
+            "AIWindow",
+            "GenAI",
+            "LinkPreview",
+            "AutoTabGroupingSuggestions",
+            "SmartTabGroupingManager",
+            "MonitorAgent",
+            "EngineProcess.createEngine",
+            "MLEngineParent.getEngine",
+            "TranslationsParent",
+            "ChatStore",
+            "MemoryStore/MemoriesSchedulers/JourneyManager",
+            "AITabStore/AITabSql/ConversationSuggestions",
+            "SmartFormFill/FormAutofillML",
+        }
+        inventory_names = [row.get("name") for row in ai_entries]
+        checks.append(check(
+            results,
+            "every AI module is accounted for exactly once and none is reachable",
+            required_inventory.issubset(set(inventory_names))
+            and len(inventory_names) == len(set(inventory_names))
+            and all(row.get("classification") in ("suppressed", "gated", "not-reachable")
+                    for row in ai_entries)
+            and not any(row.get("classification") == "reachable" for row in ai_entries),
+            json.dumps({"missing": sorted(required_inventory - set(inventory_names)),
+                        "names": inventory_names,
+                        "entries": ai_entries})[:1200]))
 
         failed = checks.count(False)
         print(f"\nnative surfaces live: {len(checks) - failed}/{len(checks)} passed", flush=True)

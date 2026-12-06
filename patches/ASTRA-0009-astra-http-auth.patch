@@ -5,7 +5,7 @@ Upstream-Files: toolkit/components/passwordmgr/LoginManagerAuthPrompter.sys.mjs
 Intent: replace the engine's tab-modal auth dialog with Astra's sign-in card for Astra tabs; the shell publishes one entry per window on Services, and a non-Astra tab keeps the engine prompt
 Risk: medium (one call site; saved-login prefill, retry bookkeeping and the save-password prompt stay upstream; unsupported NTLM/Negotiate challenges are cancelled by Astra rather than shown natively)
 Test: forge lint; `tools/perf/stress/http_auth_probe.py` (real 401 over loopback: card appears, wrong password retries, right password loads the page, cancel clears, no commonDialog window); `dialog_prompts_auth.mjs` contract
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: drop when the engine exposes a first-class HTTP-auth prompt integration point, or when Astra stops rendering its own sign-in card
 ---
 diff --git a/toolkit/components/passwordmgr/LoginManagerAuthPrompter.sys.mjs b/toolkit/components/passwordmgr/LoginManagerAuthPrompter.sys.mjs

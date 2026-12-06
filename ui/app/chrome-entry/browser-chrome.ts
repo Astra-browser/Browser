@@ -274,6 +274,7 @@ try {
     "preference_changed": "astra:preference-changed",
     "web-extension-prompt-changed": "astra:web-extension-prompt",
     "nav.find-result": "astra:find",
+    "nav.reader-changed": "astra:reader",
     "runtime-status-changed": "astra:runtime-status",
     "blocker-status-changed": "astra:blocker-status",
     "focus-changed": "astra:focus",

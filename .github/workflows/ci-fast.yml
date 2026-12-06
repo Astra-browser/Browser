@@ -23,6 +23,22 @@ jobs:
         with:
           node-version: "24"
       - run: node tools/no-any.mjs
+  comment-rules:
+    # ADR-0002: a fix is not stored in a comment. Unreferenced fix notes and
+    # commented-out code fail tree-wide (tools/comment-rules.mjs); the density
+    # rule covers every added file. The density ratchet needs the merge base,
+    # so the checkout is deep and the base ref is passed as data.
+    runs-on: ubuntu-latest
+    env:
+      BASE_REF: "origin/${{ github.base_ref || 'feat/firefox-160-base' }}"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node tools/comment-rules.mjs --base "$BASE_REF"
   setup-dry-run:
     # The public install path stays one command. A dry run checks the script's
     # plan, options and platform bridge without installing or building.

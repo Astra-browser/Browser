@@ -170,6 +170,25 @@ check(
   "staging refuses a build without onboarding.html",
   stageScript.includes('"onboarding.html"'),
 );
+const closure = await import(
+  pathToFileURL(path.join(ROOT, "ui/app/scripts/bundle-closure.mjs")).href
+);
+check(
+  "bundle closure sees a static import",
+  closure.jsImportRefs('import x from "./a.js"').includes("./a.js"),
+);
+check(
+  "bundle closure sees a side-effect import",
+  closure.jsImportRefs('import "./b.js"').includes("./b.js"),
+);
+check(
+  "bundle closure sees a lazy import",
+  closure.jsImportRefs('import("./c.js")').includes("./c.js"),
+);
+check(
+  "bundle closure resolves a parent path",
+  closure.resolveRelative("assets/a.js", "../b.js") === "b.js",
+);
 
 // === One appearance spelling =============================================
 const firstRun = await read("ui/app/src/features/welcome/lib/first-run.ts");

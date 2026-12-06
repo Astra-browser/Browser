@@ -5,7 +5,7 @@ Upstream-Files: browser/app.mozbuild
 Intent: include /astra (overlay: chrome://astra/, resource://astra/) in the build; no configure option can add a new top-level dir, so a hook is required
 Risk: low (one DIRS line before /browser; upstream rarely reorders this file)
 Test: forge overlay + forge lint; configure proof in UPSTREAM.md; full-build proof in P1-T04
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: none anticipated; drop if upstream ever supports out-of-tree app dirs
 ---
 diff --git a/browser/app.mozbuild b/browser/app.mozbuild

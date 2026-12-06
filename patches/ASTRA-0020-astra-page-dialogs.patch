@@ -5,7 +5,7 @@ Upstream-Files: browser/actors/PromptParent.sys.mjs
 Intent: stop the engine's commonDialog.xhtml from answering a page's alert, confirm, prompt and beforeunload in an Astra window; the window's page-dialog controller (published by the shell's Host API as win.__astraPageDialogs) draws the dialog in the app and returns the answer, while select, HTTP auth, certificate and repost prompts keep the engine path
 Risk: medium (only windows whose Host API installed a controller are intercepted; every answer is written onto the engine args exactly as CommonDialog does, a controller failure or a 60 s silence cancels instead of blocking the page, and select/auth/cert/repost keep commonDialog.xhtml; the engine browser-chrome prompt suite still sees the native dialog)
 Test: forge lint; node tests/contract/page_dialogs.mjs (present -> event, answer -> resolution, timeout -> cancelled, wrong request or window ignored, two windows isolated); node tests/contract/dialogs_events.mjs; live: a loopback page firing alert/confirm/prompt and a beforeunload trap, answered in the app with no chrome://global/content/commonDialog.xhtml in the tab dialog stack
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: drop when the engine exposes a first-class page-dialog provider that chrome can register per window, or when Astra no longer draws its own page dialogs
 ---
 diff --git a/browser/actors/PromptParent.sys.mjs b/browser/actors/PromptParent.sys.mjs

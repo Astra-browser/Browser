@@ -318,6 +318,11 @@ let tA, tB, tC;
   check("reader enabled", r.enabled === true && r.available === false);
   const ra = await Navigation.setReaderAvailable({ request_id: "n-15", astra_tab_id: tabId, available: true });
   check("reader availability merges", ra.enabled === true && ra.available === true);
+  const rl = await Navigation.setReaderMode({ request_id: "n-15b", astra_tab_id: tabId, enabled: false, available: true });
+  check("reader state takes the live availability in one write", rl.enabled === false && rl.available === true);
+  const rs = await Navigation.getReaderState({ request_id: "n-15c", astra_tab_id: tabId });
+  checkEnv("nav.getReaderState", rs, "n-15c");
+  check("reader state reads back per tab", rs.enabled === false && rs.available === true);
   check("emitted nav.reader-changed", seen.filter((e) => e.type === "nav.reader-changed").length >= 2);
 
   // External ingress: new URL pushes history, same URL is a reload.

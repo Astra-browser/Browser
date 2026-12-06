@@ -11,6 +11,239 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
+
+**ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
+correction may not leave behind: an unreferenced fix comment (`TODO`, `FIXME`,
+`HACK`, `XXX`, `workaround`, `quick fix`, `for now`; a reference is `#123`, an
+http(s) URL or a `*.md` path on the same line), a commented-out code block, and
+a file more than 20% comment by non-blank lines. The first two run tree-wide
+with no baseline. The density rule covers files a change adds and prints the
+pre-existing debt (`--density all --report` → 65 files); it does not carry an
+allowlist, and the narrowed scope is recorded in D-69 (which names D-66). Only
+ordinary comments count: doc comments (`/** */`, `///`, `//!`), licence headers
+and a trailing comment on a code line are not sediment, and a missing base ref
+fails the run rather than skipping the cap. String state (including a
+multi-line template literal) is tracked across lines, so `//` inside a string is
+content, and `.github/workflows` is scanned like any other first-party file.
+The tool names its correction in its header (ADR-0002 §3) and is exempt from its
+own scan.
+
+Seven existing comments were fixed rather than suppressed:
+`config/mozconfig.windows` ×3 and `forge/astra-forge/src/main.rs` now cite
+`docs/astra/WINDOWS_MASTER_PLAN.md` (W0.4, the task that resolves them),
+`PdfViewer.svelte` cites #75, the new ticket for its hardcoded "Download PDF"
+label, and the two workflow notes in `.github/workflows/` now cite their owner
+(`golden-firefox.yml` → `tests/golden/in-firefox/DEVIATIONS.md`; the CI comment
+names the check file).
+
+**Wiring:** CI job `comment-rules` (deep checkout, base ref passed as data), the
+discovered contract run, and `bun run check` / `bun run typecheck` beside
+`no-any`. ADR-0001 was already enforced (`tools/no-any.mjs`, strict flags in
+`ui/app/tsconfig.json`); ADR-0003 and ADR-0004 bind no path/model in Astra and
+the search evidence is in D-69.
+
+**#30 (MonitorAgent gate).** No production init caller exists in the 160 tree:
+`MonitorAgent.init`/`uninit` are called only by
+`browser/components/aiwindow/models/tests/browser/browser_monitor_agent.js`, the
+five production importers are AI-window modules reachable only through the
+AIWindow path ASTRA-0022 gates, and the module registers no startup observer or
+timer. A second gate would be dead code, so ASTRA-0022 is unchanged and the
+refusal is recorded in D-65 and on the issue.
+
+**Verification:** `node tests/contract/comment_rules.mjs` **30/30**; full
+contracts **79 suites: 77 passed, 2 skipped** (`sidecar_spike` fixture absent,
+`upstream_pin` engine source absent), 4 877 checks, 0 failed; `no-any` clean;
+`state-check` clean (93 rows); `brand-lint` clean; `node tools/comment-rules.mjs`
+clean over 2 205 files. No build or browser was run: this lane changes no
+product code.
+
+## An installed extension has an Astra action again, and an Astra page keeps it (2026-11-29, branch `fix/wave3-extpopup`, #53)
+
+**Symptom (wave-2 live run):** a `sidebar_action` extension installed on the
+live build had no Astra entry point. Its row said "No action on this page",
+no `[data-row-action="extension"]` existed, and the engine's own
+`gUnifiedExtensions.browserActionFor(policy).action` was live.
+
+**Cause, four stacked defects:**
+
+| Layer | Why the row was empty | Fix |
+|---|---|---|
+| Trigger | The projection only refreshed on tab events and on Astra's own mutation calls; nothing followed `AddonManager`. An install/update/enable performed by the engine or another surface never republished it. | `WebExtensions.install` registers one process-wide `AddonManager` listener (install/enable/disable/uninstall/startup), removed with the last window. |
+| Readiness | `onInstalled` fires before the extension's own manifest entry registers `browserAction`, so the first projection legitimately had no action and nothing republished once it appeared. | `scheduleActionSettle()` republishes at 40 ms and again at 300/1200 ms after a change (bounded, deduped, cleared on teardown). |
+| Enumeration | The host module runs in the shell's document realm, whose `AddonManager`/`WebExtensionPolicy` can enumerate only the builtins while its event stream still delivers the extension. `actionsForWindow` therefore skipped every installed extension. | The projection merges what `getAddonsByTypes` lists with the addons `AddonManager` reported, resolves policies through `win.WebExtensionPolicy`, and guards a null manifest (`manifest?.action`). |
+| UI context | The Extensions page is an Astra tab (`astra-page:extensions`); `activeActions` required the projection's native `tab_id`, so every action disappeared while the page was in front. `policy.manifest.action` also threw here and aborted the whole projection. | `pickActions` keeps the projection's actions when the tab in front is an Astra page (`isPageTabId`), and the projection no longer assumes a readable manifest. |
+
+A sidebar-only extension (no browser action) now states the refusal in both
+surfaces - "Sidebar panels are not shown in Astra" - per D-65; the native
+sidebar stays inert. Additive wire field `WebExtensionView.sidebar_only?:
+boolean` (bindings updated; no command or event name changed).
+
+Startup recovery does not depend on the event stream: when the watch attaches,
+and again on every `list()` and window projection, the projection seeds from the
+window's active policies plus the profile's `extensions.webextensions.uuids`
+map, so an extension installed before the shell started is present without an
+event and a disabled one is listed as off.
+
+The window teardown was also dead: two `uninstall` keys existed in the
+`WebExtensions` object, so the later (addon removal) always won and
+`uninstall({window})` installed nothing but a rejected promise. It is now
+`detach({window})`, called by the shell and by the window's own `unload`.
+
+**Verification:** `node tests/contract/webext_view.mjs` **39/39** (new: the
+projection republishes on an AddonManager install with no tab event,
+sidebar-only classification, the teardown removes the listener);
+`native_surfaces` **145/145**; full contracts **76 passed, 1 SKIP**; shell
+`node --test` 94/94; unit 22/22 for the touched domains; typecheck 0/0.
+Live on the packaged Windows dev build: new
+`tools/marionette-probe/extension-entry-probe.py` **18/18 PASS** — installs a
+browser-action + sidebar_action package and a sidebar-only package through
+`AddonManager`, sees the projection republish, shows `data-row-action="extension"`
+in the Extensions page (and the action in the door with the page in front),
+invokes the extension's own handler (badge A9, `sidebarAction.open()`), and
+finds `SidebarController` uninitialised with no sidebar box at every step.
+
+## A page's popup is marked by `popup-window` on Firefox 160 (2026-11-29, branch `fix/wave3-extpopup`, #57)
+
+The wave-2 run reported that a `window.open` popup kept full chrome and the
+`popup_window` probe failed. Firefox 160 removed the `chromehidden` attribute
+the shell and the probe used as the engine's popup marker; the engine now
+marks the window with `popup-window` (`browser-init.js` sets it when
+`!window.toolbar.visible`). The settled behaviour was already correct
+(`toolbar.visible` false, 520x640 page, no Astra shell), but the first-paint
+CSS guard matched nothing, so a popup could paint the product's chrome
+suppression rules before the shell script moved aside.
+
+`ui/shell/src/popup.js` and `shell-chrome.css` now read `popup-window`
+(keeping the older `chromehidden` and toolbar-flag signals), the probe
+identifies a popup by the engine marker or the toolbar flag and asserts the
+marker, and `native_surfaces` pins the marker in the CSS. `node --test
+ui/shell/src` **94/94**; `popup-window-probe.py` **21/21 PASS** on the
+packaged Windows dev build; `native_surfaces` **145/145**.
+
+## Wave 3 lane F: the owner-report blocker rows (2026-11-29, branch `fix/wave3-blocker`)
+
+Issue #56 (tlauncher document rule, New Tab as a stuck cover). Both product rows
+already answered correctly on `92b32c57`; the probe asked before the enabled list
+pack was applied and expected the 153-era New Tab URL.
+
+| Row | First wrong state | Fix |
+|---|---|---|
+| `the tlauncher document rule matches` | The `||tlauncher.org^$doc` rule lives in `ublock-origin-filters-badware-risks`, a network list. The probe waited for native `initialized`, which is already true once the bundled seed is compiled, and the seed carries no `$document` rule, so the lookup could run against a partial pack. | `owner-report-probe.py` waits for `protection === 'active'` with an applied source pack, the readiness signal `blocker-probe` and `blocker-refresh-probe` already use. |
+| `the New Tab is in front, not a stuck cover` | Firefox 160's initial tab is `chrome://browser/content/blanktab.html`, not `about:blank`; the stage was `app` with no loading cover, so the product was correct and only the probe's exact string was stale. The product already treats both URLs as blank (`Content`, `Tabs`, `SplitView` match the `blanktab` prefix). | The row keeps its `about:blank` condition verbatim and is recorded as a known red (printed, listed in the summary, not counted as green, so the failure stays evidence). A second row, `the New Tab is in front of the engine's 160 blank document`, pins the 160 behaviour against the product's blank definition. |
+
+**Verification:** `owner-report-probe` **24/24 PASS** with **1 recorded known
+red** (the 153-era New Tab URL) on the packaged Windows dev build, including the
+tlauncher document verdict; `node tests/contract/run-all.mjs` **77 passed / 1
+skipped / 0 failed** (4859 checks) after rebasing onto `4e2da58a`.
+
+## Wave 3 lane F: the page blocker had no actor on Firefox 160 (2026-11-29, branch `fix/wave3-blocker`)
+
+Issue #54 from the wave-2 live run, on base `92b32c57`: cosmetic rules hid no ad
+box, scriptlets and inline variants reported false in four probes. The network
+half kept working.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| No cosmetic CSS and no scriptlet on any page; native `cosmeticFor()` still returns selectors | Firefox 160 refuses a dynamic JS actor in a web content process unless it sets `safeForUntrustedWebProcess` (`dom.jsipc.check_safeForUntrustedWebProcess`, default true). `WindowGlobalParent.getExistingActor("AstraBlocker")` stayed null and the actor was never created, so the child's `#apply` never ran. Registration itself throws nothing, so `Blocker.status()` stayed `active`; only the page layer was missing, because the channel hook is process-side. | `overlay/astra/host/Blocker.sys.mjs` registers `AstraBlocker` and `AstraBlockerProcess` with `safeForUntrustedWebProcess: true`. `blocker_coverage` pins the flag on both registrations. |
+| Admitting the actor re-opened a page-controlled channel to the parent | The child bounded the number of class/id tokens but not their length, and the page also picks the size of its own URL, which every lookup re-sends; a huge token or URL was copied and re-serialized in the parent, where an OOM ends the whole browser. | `AstraBlockerChild` drops a token past `MAX_TOKEN_LENGTH` (256) while collecting and skips a document past `MAX_URL_LENGTH` (8192) before asking; `AstraBlockerParent` applies the same caps plus the 512-token limit again before the engine sees the JSON. |
+| The element-hiding and scriptlet switches were ignored by the request-time prefetch | The prefetch path skips `AstraBlockerParent`, which is where ordinary replies are filtered: `WARM_OBSERVER` handed the raw native payload to the content process and the window actor applied it, so scriptlets ran with `astra.blocker.scriptlets` off and CSS/procedural actions applied with `astra.blocker.cosmetic` off. | `filterPrefetchPayload` applies both switches before the hand-off (and skips a payload that carries nothing); `AstraBlockerChild` re-checks cosmetic filtering before CSS/procedural and scriptlets before injection, and `AstraBlockerProcess` refuses to inject when scriptlets are off. Contract checks in `blocker_host` and `blocker_actor`, plus three live probe rows. |
+
+**Verification:** `blocker-probe` PASS (cosmetic `display=none`, agent-sheet
+path, counters, settings); `blocker-refresh-probe` **35/35 PASS** (first load,
+three reloads, second and third tab, switch back, and the two switches: cosmetic
+only, scriptlets only, both back on); `shields-probe` PASS (incl.
+`cosmetic rule hid the ad box :: display=none`); `adblocktester-probe --runs 1`
+**443/443, score 100**; `blocker_coverage` **30/30**; `blocker_host` **102/102**;
+`blocker_actor` **10/10** (over-long token and URL bounded in the child and in the
+parent, 512-token cap, both switches honoured on the prefetch path). Live on the
+packaged Windows dev build (`D:\astra-build\obj-160-windows`, `--jobs 2`, overlay
+from this branch, rebased onto `4e2da58a`).
+
+## Post-merge gates after PR #62 (2026-11-29, branch `fix/post-merge-gates`)
+
+The merged base `f47096bb` (github/feat/firefox-160-base) was verified in a fresh
+worktree from a clean `bun install --frozen-lockfile`, `build:chrome`
+(806 files staged, CSP audit clean), `forge overlay` and `forge build --faster
+--os windows --jobs 2` (mach faster 16 s, 0 warnings, exit 0). Dist backup and
+per-file SHA-256 manifest: `out/dist-backup/dist.zip`,
+`out/dist-backup.sha256` (29 879 files, BuildID 20261128184635).
+
+| Gate | Result |
+|---|---|
+| contracts | 76 pass, 1 SKIP (`sidecar_spike`: `out/sidecar-stub` not built) |
+| frame check | PASS: typecheck 0, eslint 0, stylelint 0, prettier 0, knip 0, 1393 unit tests / 2 skips |
+| shell unit | PASS |
+| static | `no-any` clean, `state-check` clean, `brand-lint` clean, `docs-check` ok, `full-suite-selftest` PASS, `faster-manifest-check --self-test` PASS |
+| live, isolated | version 8/8, fresh-mount 8/8, split-view 33/33, native-surfaces 69/69, multi-window 23/23, sidebar-restart 28/28 |
+
+Two base defects blocked the frame check before any probe ran: `browser-chrome.ts`
+kept a quoted `"preference_changed"` key that Prettier removes (and
+`preference_event.mjs` pinned that exact quoting, so the two gates could not both
+pass), and `isSidebarMode` was exported but unused (knip). Both are fixed:
+Prettier owns the key, the contract now pins the mapping instead of its quoting,
+and the guard function is module-private.
+
+Cheap gates closed in this pass:
+
+| Issue | Cause | Fix |
+|---|---|---|
+| #59 | `isSidebarMode` exported, no importer | export dropped; callers were all in the module |
+| #41 | scripted `requestFullscreen()` has no transient activation, and a probe window is not the focused tab | trusted `WebDriver:PerformActions` click on the page after focusing `gBrowser.selectedBrowser`; a denial now names the engine's console reason and SKIPs (exit 2) instead of failing |
+| #45 | the Windows temp path was interpolated into a JS string literal, so `\Users` became an invalid `\U` escape | the path is `json.dumps`-quoted; the probe also resolves `astra_env.BINARY` (it asked for `firefox`, not `firefox.exe`) |
+| #46 | a release build ignores `xpinstall.signatures.required` and refuses the unsigned fixture | explicit SKIP with the refusal recorded (`AddonSettings.REQUIRE_SIGNING`), no 240 s script timeout; `webext_ui` uses the `ERROR_SIGNEDSTATE_REQUIRED` pre-check `webext_probe` already had |
+| #39 | probes slept a fixed time and then read rows that had not been created or laid out | shared `tools/perf/stress/astra_ready.py` (`__astraReady`, `__astraReadyDeck`, `__astraSettled`, `__astraPoll`); `split_view` compares the probe server's own request counts around the split and the detach instead of a load counter read from a browser that may not be presented |
+
+#39 evidence: `split_view` 33/33 and `native_surfaces` 69/69 in all six runs
+each (three with explicit profile/outdir, three suite-style with no arguments;
+logs in `out/cmp39/`). Row names and statuses are identical across all twelve
+runs; only volatile detail fields differ (request ids, visit timestamps, one
+observer count).
+
+**Footprint (#51-style red).** 19 patches reverse-apply cleanly against the
+160.0.1 engine source and carry `Verified-On: 160.0.1` now (0001-0013,
+0015-0020). `ASTRA-0014` (Linux passkeys) is **BLOCKED**: it neither
+reverse-applies nor applies forward, because 160 vendored `authenticator`
+into `dom/webauthn/authrs_bridge` (`Cargo.toml` line 5, an in-tree path instead
+of the `v0.6.0` git dependency), so the patch body is still 153-shaped. Its
+header stays at 153.6.0 and `forge lint` still reports it.
+
+**Base-level reds, reported and not fixed here** (none of them caused by this
+branch; each reproduces isolated on `f47096bb`):
+
+| Probe | First error |
+|---|---|
+| `blocker`, `blocker_lifecycle`, `shields`, `adblocktester` | cosmetic CSS and scriptlets never reach the page (`cosmetic rule hid the element :: display=block`, `scriptlet: false`), while network blocking and the 202 150 installed rules work |
+| `containers_space`, `containers_private` | space 2's tab lands in container 1 and no `Astra space-2` identity exists: `getPublicIdentities()` in 160 returns `l10nId` instead of `name`, so `userContextForSpace` throws into its `space-N -> N-1` fallback |
+| `passkeys` | `platform_unsupported` on this Windows build (the vault is Linux-only by design) |
+| `media_card`, `owner_report`, `tab_switch_seam` | reproduced isolated; see the run logs |
+
+`sessionstore`, `first_load` and `material_zoom_home` are red only in the serial
+suite and green isolated on the same build: the same readiness class as #39,
+still open for those three probes.
+
+
+### Wave-3 housekeeping: adoption tickets checked on `92b32c57` (2026-11-29)
+
+Lane E checked the still-open adoption tickets against the merged base instead of
+re-running the shipped work. Three are demonstrably shipped and were closed on
+GitLab (`kyoiske/astra`) and the GitHub mirror; three are not, with the exact
+remainder recorded so the next lane starts from the truth.
+
+| Ticket | Result | Evidence on `92b32c57` |
+|---|---|---|
+| #18 sidebar persistence (GitLab #16) | closed | `6ed7d784` adds `ui/app/src/session/sidebar-store.ts` (versioned `sidebar.state`, whole-record validation, default fallback, `sidebar.mode` kept as the Settings mirror) and the `sidebar-mode` read/write; `e65a7491` adds `sidebar-restart-probe.py` (28 checks over four real quit/relaunch phases); the post-merge gate above records `sidebar-restart 28/28` |
+| #19 history parity (GitLab #17) | closed | `HistoryCall.sys.mjs` (paged Places read, `v.id < :before` visit-id cursor, container predicate before `LIMIT`) plus `SpaceHistory.sys.mjs`, parity added by `fe145c1e`; re-run here: `history_places` 84/84, `history_mirror` 42/42, `history_model` 187/187; the live space-history rows are part of `native-surfaces` 69/69 |
+| #21 print (GitLab #19) | closed | `b4a00c7f` routes `page.print` to the calling window's live print seam, `6aee190f` adds the Astra Print row, `c97de0bc` admits a silent print, `766d4d53` adds the probe row (menu -> preview over the stage, usable `%PDF`, history untouched); re-run here: `commands_model` 112/112, `native_surfaces` 144/144 |
+| #20 delete the history mirror (GitLab #18) | done (PR #71, pending merge) | Parity was green (#19 above). The write-through mirror is gone: `overlay/astra/host/History.sys.mjs`, `host/schemas/history.json`, `tests/contract/history_mirror.{mjs,py}` and `docs/astra/HISTORY_MIRROR.md` deleted; `HostAPI.sys.mjs` no longer imports/exports/resets it, the shell's private `History.visit` guard is removed, and `jar.mn` is regenerated. History writes now go only `Content.onCommit -> SpaceHistory.noteTabVisit -> HistoryCall`; reads only `history_call -> SpaceHistory -> HistoryCall`. New `history_single_path` regression pins the single writer and the absent duplicate; `history_places` 84/84 and `history_model` 187/187 stay green unedited |
+| #25 split adapter (GitLab #23) | open | `addTabSplitView` is confined to `SplitAdapter.sys.mjs`, but `Content.sys.mjs:2029-2030` still reads `gb.splitViews` and calls `splitview.unsplitTabs("astra_setting")` directly, four `tab.splitview` reads (`:1021`, `:1382`, `:1487`, `:1681`) bypass `splitViewOf`, and the contract guards `addTabSplitView` only |
+| #13 matrix green (GitLab #11) | open, lane A | The post-merge gate ran its live subset isolated, not the registered matrix; the base-level reds below and the blocked `ASTRA-0014` footprint are still there, so the matrix and footprint are not green on this base |
+
+`state-check` is clean. One gate-hygiene follow-up found here:
+`sidebar-restart-probe.py` is not registered in `tools/perf/full-suite.ps1` or
+`.sh`, so its 28/28 above is an isolated run; registering it belongs to the
+matrix ticket's probe list.
+
 ## Engine base: 153.6.0 ESR → 160.0.1 (2026-11-23, branch `feat/firefox-160-base`)
 
 Owner direction: move the whole stack off the 153 ESR base onto Firefox 160.0.1.
@@ -50,6 +283,38 @@ worktree is 160. `UPSTREAM.md` does not mention this step. The repair is
 `git -C engine add -A` so the index matches the new tree; the 153 blobs stay in
 the object database and remain usable as the 3-way base. Without it, 3 of 21
 patches (0003, 0013, 0021) report as conflicts and no 3-way ever runs.
+
+## Reader mode from an Astra control (2026-11-29, branch `fix/wave5-reader`)
+
+Issue #22 (kyoiske/astra#20). The first wrong layer was the command route: the
+model flag `Navigation.setReaderMode` existed and `nav.reader-changed` was
+declared in the host event schema, but no command id reached the model, the
+live content binding never called the engine's reader actor, and the app had no
+control and never forwarded the event.
+
+| Layer | Change | Files |
+|---|---|---|
+| Route | `page.reader` toggles the tab in front; `page.reader.sync` publishes the live state after a tab switch or boot. Both run through the existing `run_command`, so no new wire name or schema command is added. | `overlay/astra/host/Commands.sys.mjs` |
+| Model | `setReaderMode` accepts the live `available` flag in the same write; `getReaderState` reads per tab; a closed tab drops its state. | `overlay/astra/host/Navigation.sys.mjs`, `overlay/astra/host/schemas/navigation.json` |
+| Engine | `readerStateOf` and `toggleReaderBrowser` read `browser.isArticle` / the `about:reader` address and send `Reader:ToggleReaderMode` to the `AboutReader` actor. `Reader:UpdateReaderButton` reports availability per browser, including background tabs. Commits record the state the engine landed on. | `overlay/astra/host/Content.sys.mjs` |
+| Suppression | `ASTRA-0024` hides `.toolbar-container` in the reader document, so no Firefox reader toolbar is drawn over the article. | `patches/ASTRA-0024-astra-reader-toolbar.patch` |
+| UI | A page control in the page-nav group is offered only when the tab reports an article; it reads pressed in reader mode and toggles through `page.reader`. `nav.reader-changed` is forwarded to `astra:reader`. | `features/toolbar/lib/reader.svelte.ts`, `features/toolbar/components/PageNav.svelte`, `shared/ipc/native-events.ts`, `chrome-entry/browser-chrome.ts` |
+
+**Write note (SCOPE rule 5):** `ReaderChanged` is a view type in the handwritten
+`shared/ipc/native-events.ts`, beside the transport it feeds; nothing was added
+to the generated `bindings.ts`. The event name and payload already exist in
+`overlay/astra/host/schemas/events.json`. No command or event name changed.
+
+**Footprint:** ASTRA-0024 adds five counted P2 body lines. The series sat exactly
+on the 4100 ceiling, so `forge/astra-forge/src/main.rs` records a reviewed
+4105 default with that reason; no other patch's counted lines were changed.
+ASTRA-0022's structural AIWindow silence (D-71, #28/#31) adds a further 13
+counted P2/P3 body lines, so D-72 records a reviewed **4118** default; again no
+other patch's counted lines changed.
+
+**Live probe:** `tools/marionette-probe/reader-mode-probe.py` serves a real
+article over HTTP, drives the Astra control, switches tabs mid-state and reads
+the engine URL afterwards. Registered in both full-suite launchers.
 
 ## Integration: the Phase 7 stack is on main (2026-11-22, owner-directed)
 
@@ -795,6 +1060,20 @@ staged 0.1.745 build (`tools/package-alpha.sh`, configs in
 `release/` (556 MB) is committed for the manual release handoff; `release/README-alpha.md`
 holds the install matrix. Not installed system-wide here (no sudo) â€” install
 paths are layout-verified from extracted trees, not live-installed.
+
+## Windows passkeys: Windows Hello, not a generic unsupported code (2026-11-29, lane G, issue #47)
+
+**Symptom:** on the packaged Windows dev build, Settings → Privacy → Passkeys answered `platform_unsupported` from `Passkeys.sys.mjs`, and `passkeys-probe.py` reported 5/22 (the vault was never created). On Windows there is no `@astra/passkeys;1` class because ASTRA-0014 and `passkeys/engine` are Linux-only by D-51, so `available()` was false and every verb returned the same generic code.
+
+**Root cause:** the host module treated "no Astra vault class" as one platform-neutral state. It never distinguished a Linux build without the patch from Windows, where the platform authenticator is Gecko's own `WinWebAuthnService` (`webauthn.dll` → Windows Hello). The Settings card therefore showed "Passkeys aren't available on this build" on a platform that has a real platform authenticator.
+
+**Fix:** `overlay/astra/host/Passkeys.sys.mjs` now reads `Services.appinfo.OS`. On `WINNT` it never looks up the vault class, leaves `astra.passkeys.ui` unset so the engine's Windows Hello prompt answers WebAuthn, and reports `error`/`reason` = `windows_hello` with `system_auth_available` from `nsIWebAuthnService.isUVPAA` (the same source as `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable`). `unsupported()` and `list()` now carry that platform code instead of a hard-coded generic one. The Settings card (`PasskeysGroup.svelte`, `passkey-model.ts`) renders a line that names Windows Hello, and says Windows Hello is not set up when `isUVPAA` is false. ASTRA-0014 is unchanged: excluding it on Windows is the intended behaviour (D-51), so no engine patch is needed for this refusal.
+
+**Platform evidence:** `dsregcmd /status` on this machine reports `NgcSet : NO` and `PreReqResult : WillNotProvision`, so `isUVPAA` is genuinely false here. `forge overlay --os windows` logs `passkeys/engine skipped on windows (ASTRA-0014 is Linux-only; Windows passkeys go through Windows Hello)`.
+
+**Verification:** `node tests/contract/passkeys_model.mjs` **37/37** (new Windows row: no vault lookup, pref untouched, `windows_hello` status, `isUVPAA` propagated, vault create refused, no vault verb run); `passkey-model.test.ts` **4/4** (Windows Hello copy, not-set-up copy, generic build copy); live `tools/marionette-probe/passkeys-probe.py` on `D:\astra-build\obj-160-windows` **11/11 PASS** — status names Windows Hello, no vault path or file, `system_auth_available` equals the engine's `isUVPAA`, the Settings card renders "Windows Hello" and not "Passkeys aren't available on this build". Linux behaviour is untouched (the Windows branch is the only new path; the generic `platform_unsupported` branch still runs when the OS is not `WINNT`).
+
+**Deferred:** a provisioned Windows Hello device was not available on this machine, so the OS prompt itself was not answered by the probe; the probe proves the platform authenticator state and that Astra delegates to it. ASTRA-0014 metadata is Lane A's file and was not touched.
 
 ## Owner report: passkeys on Linux â€” Astra's platform authenticator (2026-11-11)
 
@@ -1987,10 +2266,10 @@ accommodate a change is a failed ticket, not a passing one.
 | U-1 | **Inert suppression** (kyoiske/astra#15, GitHub 17) | Prove that CSS-hidden native surfaces are not initialised or observing: `#sidebar-container`, `#sidebar-box`, `#sidebar-launcher-splitter`, `#ai-window-box`, `#ai-window-splitter` (`overlay/astra/chrome/shell-chrome.css:15–26`). Record the idle baseline before and after with the plan's method. | **done 2026-11-24** — ASTRA-0022 removes the two sidebar startup category entries and D-65 makes the refusal structural: every native sidebar entry point returns before any work (no lazy path), `promiseInitialized` resolves so no caller hangs, `getUIState` returns null and `updateUIState` ignores. `gUIDensity`'s `#sidebar-container` observer never attaches, and `AIWindow.init`/`updateImmersiveView` return while `browser.smartwindow.enabled` is false, with the engine AI entry points refusing structurally. `native-surfaces-probe.py` startup and entry-point rows are the gate: no init, no observer-service identity, no `sidebar-main` upgrade, no density observer, no AI browser/root attributes. The D-65 amendment is patch-only and did not itself run the probe; the live run belongs to #27. Idle 463.3 → 466.15 MB private WS (median of 3 fresh sessions per side, BuildID `20261125133840`, before side the same binary with the pre-amendment JS restored; ranges 13.1/28.95 MB, so no effect is attributable; an earlier rebuilt bracket measured 468.0 → 484.6 MB, BuildIDs `20261124165736` → `20261124170452`), baseline and definitions in `docs/astra/IDLE-BASELINE-U1.md` | — |
 | U-2 | **Sidebar persistence, Astra-owned** (D-65, supersedes D-62; kyoiske/astra#16 rewritten 2026-11-27) | Persist Astra's own sidebar shape and mode across restart against Astra's model, falling back to the default. No adapter onto upstream `SidebarController` state and no registration; the native sidebar never initialises. Native sidebar session restore, extension `sidebar_action` and the GenAI/sync sidebar are permanently refused (D-64/D-65). No panel, launcher, splitter, panel switcher or visual change. | New restart-persistence probe passes; **every existing sidebar probe and component suite passes unchanged** (put-away/card head and address-bar ownership, modes, private bar, resize, utility tray, site shield, multi-window isolation) | U-1 |
 | U-3 | **History parity path** (D-63, commit 1) | Read through one Places path (`HistoryCall` + `SpaceHistory`, Space filtering by container identity) beside the existing mirror. | Parity proven: same rows, order, `:visited`, visit-id cursor, and private windows still empty, against `history_mirror`, `history_places`, `history_model` and the live probes | — |
-| U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | No duplicate Places writer; U-3 evidence quoted in the ticket | U-3 |
+| U-4 | **Delete the history mirror** (D-63, commit 2) | Remove `History.sys.mjs` only when U-3 is green. If parity fails, keep the mirror and report why. | **done 2026-11-29** - parity was green (U-3). Deleted `History.sys.mjs`, `host/schemas/history.json`, `tests/contract/history_mirror.{mjs,py}` and `docs/astra/HISTORY_MIRROR.md`; removed the HostAPI import/export/reset and the dead private-window `History.visit` guard; `jar.mn` regenerated. One writer remains: `Content.onCommit -> SpaceHistory.noteTabVisit -> HistoryCall`. `history_places` 84/84 and `history_model` 187/187 stay green without edits; new `history_single_path` regression pins it | - |
 | U-5 | **Print** | Stop refusing `page.print` (`Commands.sys.mjs:527`) and wire the native `PrintUtils` path (`Content.printBrowser`, 433–441) to an Astra surface. This is a bug, not a new feature. | Live probe opens print preview from the Astra menu/key and completes a print-to-PDF | — |
-| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — |
-| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | Live probe translates a page, restores the original, and private windows behave as decided | — |
+| U-6 | **Reader mode** | Wire the model flag that already exists (`Navigation.setReaderMode`, 328–352) to `ReaderMode`/`AboutReader` with an Astra toggle. | Live probe toggles reader on an article and back, state survives tab switch | — — code and static gates on `fix/wave5-reader` (see the reader section above); live probe added, not run while the release gate holds the build and Marionette locks |
+| U-7 | **Translations** | Design and build the first Astra surface over `TranslationsFeature`/`toolkit/components/translations`; no Firefox panel. | **refused 2026-11-29 (D-70)** — translation is an engine AI subsystem: `TranslationsFeature` extends `AIFeature`, `browser.ai.control.translations` is its native AI Controls row, the engine downloads and runs Bergamot models, and ASTRA-0022 makes `TranslationsParent.actorCreated` / `ensurePrefObservers` / `onLocationChange` inert. An Astra surface cannot run without re-enabling those entry points and starting a model, which D-54/D-65 forbid. #23 closed as not planned; no new probe row, because the D-65 rows `ai.translationsActorCreated` and `ai.translationsEnsurePrefObservers` already fail if the actor initialises. | — |
 | U-8 | **Smart grouping into Spaces** (conditional) | Use `SmartTabGrouping` only if the suggested groups can be expressed as Spaces with no second tab UI. If a second tab UI is required, decline and record it. | Live probe groups tabs into a Space; no native tab-strip surface appears | — |
 | U-9 | **Split adapter extraction** | Confine Astra's third pane to one adapter module over `addTabSplitView`, with the upstream dependency named. No behaviour change. | `split-view-probe.py` unchanged-pass 30/30, three panes still work, only the adapter references the engine method | — |
 
@@ -2088,6 +2367,65 @@ a new decision, not a dormant path. Flipping
 `browser.smartwindow.enabled` from false to true at runtime does not re-run
 `AIWindow.init` until the next window or restart; the pref is not reachable from
 an Astra surface (D-54).
+
+### Translation refusal (D-70, #23)
+
+Translation does not work on this base and is not a wiring gap: it is switched
+off at the layer that D-54/D-65 own. `browser.translations.enable` ships false;
+`TranslationsFeature` extends `AIFeature` and reads the native
+`browser.ai.control.translations` AI Controls row; the Bergamot engine downloads
+and runs language models; and ASTRA-0022 returns from
+`TranslationsParent.actorCreated`, `ensurePrefObservers` and `onLocationChange`
+before any state or observer exists. A detect/offer/translate/restore surface
+would need every one of those re-enabled, so #23 is refused rather than wired.
+No control, command, route, empty state or mock detect state was added.
+
+The gate is already live: `native-surfaces-probe.py` rows
+`ai.translationsEnsurePrefObservers` and `ai.translationsActorCreated` fail the
+run if the actor registers an observer or touches state. Those rows stay as
+they are. Reopening translation needs a new decision that lifts the AI gate for
+translation alone, keeps the native selector and panel suppressed, and brings a
+probe amendment plus target-language and per-tab restore design.
+
+### AI silence: observed side effects, not refusal strings (2026-11-29, #28/#31)
+
+Lane 4 (`fix/wave5-ai`) closed the ASTRA-0022 proof gaps, recorded as **D-71**
+(which supersedes the AIWindow half of D-64 and D-65's pref-only gate). Every
+claim below is a live probe row and the Python checker fails when a row is
+missing or no longer discriminates. **Live run deferred:** the release gate held the build and
+browser locks, so no packaged build was launched or rebuilt in this lane. The
+engine change is patch-only until `forge overlay` and a rebuild; the existing
+binary carries the old AIWindow gate, so its AIWindow rows are expected **red**
+before the rebuild and green after, which is the red-before evidence.
+
+| #28 gap | Why the old row could not discriminate | Now |
+|---|---|---|
+| `AutoTabGroupingSuggestions.preloadModels` | `isAvailable` was false, so old code also returned early | The row forces `browser.ml.enable`, the feature and preload prefs and the memory gate, records `isAvailable`, and fails if it is not true; `_preloadPromise` and `_manager` must both stay unset, so the guard — not availability — is what stops the hub |
+| `TranslationsParent.onLocationChange` | no row called it | The row forces `browser.translations.enable`, passes a `webProgress` whose `browsingContext` accessor counts and throws, and fails on any touch or error |
+| `AIWindow.init` | the old patch carried the same `isAvailable` guard, so nothing distinguished it | AIWindow is now structurally suppressed (`isAvailable` false; `launchWindow`, `toggleAIWindow`, `onFirstWindowReady` return first); the row forces `browser.smartwindow.enabled` and `browser.smartwindow.isDefaultWindow` on and fails on any window state, root `ai-window`/`hide-ai-sidebar` attribute, chatStore getter or observer |
+| GenAI "no Glean" | inferred from `_initialized === false` | The probe reads `Glean.genaiChatbot.*`, `Glean.selectionMenu.*` and `Glean.smartWindow.*` with `testGetValue()` and fails if any value changes across the whole AI section |
+| Engine process/model fetch | refusal message only | `createEngine` is called with a real `smart-tab-topic-engine` / `smart-tab-topic` pipeline; the probe counts `ChromeUtils.getAllDOMProcesses()` entries with `remoteType == "inference"` and records `http-on-modify-request` for model-hub, huggingface, inference-options and ml-onnx URLs; either appearing fails. `MLEngineParent.getEngine` has no instance without that process, so the row pins the refusal and records that `createEngine` (its only production caller) carries the observed effects |
+| Translations `intl:app-locales-changed` count | absolute count 50 includes other observers | Observer **identity** is checked for both topics (`wrappedJSObject === TranslationsParent`) plus a zero `translations:pref-changed` absolute count; the intl count is recorded, not asserted |
+
+**#31 inventory and side effects.** The probe publishes `ai.inventory`: every AI
+module in the 160 build is classified `suppressed`, `gated` at the
+`createEngine`/`getEngine` choke point, or `not-reachable` without an AI window
+(AIWindow, GenAI, LinkPreview, AutoTabGroupingSuggestions,
+SmartTabGroupingManager, MonitorAgent, TranslationsParent, ChatStore,
+MemoryStore/MemoriesSchedulers/JourneyManager,
+AITabStore/AITabSql/ConversationSuggestions, SmartFormFill/FormAutofillML). A
+row classified `reachable`, or a module missing from the table, fails. The same
+section snapshots the profile for AI-named store files and fails if one appears.
+
+**Tests on this branch (no browser):** `node tests/contract/ai_silence.mjs`
+**61/61** — every guard is the first statement in its entry point, the sidebar
+startup categories stay removed, and every probe row and observation token is
+still present. Full contract suite **78 passed / 1 skipped (pre-existing
+`sidecar_spike`), 4,910 checks**. `python -m py_compile` on the probe and
+`node --check` on its extracted script are clean. Probe and engine build are the
+deferred live gate; run `node tests/contract/ai_silence.mjs`,
+`python tools/marionette-probe/native-surfaces-probe.py <profile> <out>` and the
+full suite after the release gate releases its locks.
 
 ### Wire record: Back/Forward history menu (2026-11-10)
 

@@ -88,10 +88,15 @@ const vault = {
   },
 };
 
+let helloAvailable = true;
+
 globalThis.Cc = {
   "@astra/passkeys;1": { getService: () => vault },
   "@mozilla.org/webauthn/service;1": {
     getService: () => ({
+      get isUVPAA() {
+        return helloAvailable;
+      },
       cancel: (tid) => calls.push(["cancel", tid]),
       pinCallback: (tid, pin) => calls.push(["pin", tid, pin]),
       selectionCallback: (tid, selection) =>
@@ -121,6 +126,7 @@ globalThis.Services = {
     setStringPref: () => {},
   },
   dirsvc: { get: () => ({ path: "/tmp/astra-test-profile" }) },
+  appinfo: { OS: "linux" },
   obs: {
     addObserver: (observer) => {
       promptObserver = observer;
@@ -256,6 +262,9 @@ globalThis.Cc = new Proxy(
       if (key === "@mozilla.org/webauthn/service;1") {
         return {
           getService: () => ({
+            get isUVPAA() {
+              return helloAvailable;
+            },
             cancel: (tid) => calls.push(["cancel", tid]),
             pinCallback: (tid, pin) => calls.push(["pin", tid, pin]),
             selectionCallback: (tid, selection) => calls.push(["select", tid, selection]),
@@ -319,6 +328,65 @@ check(
 );
 
 absent.deactivate();
+
+// --- Windows: Windows Hello, not the Linux vault ---------------------------
+// ASTRA-0014 and the vault crate are Linux-only (D-51). On Windows the host
+// must not look for the vault class at all, and must name Windows Hello rather
+// than answer with a generic platform_unsupported.
+globalThis.Services.appinfo.OS = "winnt";
+const lookupsBeforeWindows = vaultLookups;
+prefValues.delete("astra.passkeys.ui");
+const windowsHost = await import(
+  new URL("../../overlay/astra/host/Passkeys.sys.mjs?windows", import.meta.url)
+);
+windowsHost.activate();
+check(
+  "Windows does not look up the Linux vault class",
+  vaultLookups === lookupsBeforeWindows,
+);
+check(
+  "Windows leaves the engine's Windows Hello prompt in charge",
+  prefValues.get("astra.passkeys.ui") === undefined,
+);
+
+helloAvailable = true;
+const helloReady = windowsHost.call({ call: { kind: "status" } });
+check(
+  "Windows status names Windows Hello",
+  helloReady.status.error === "windows_hello" &&
+    helloReady.status.reason === "windows_hello",
+);
+check(
+  "Windows reports Hello as the system authenticator",
+  helloReady.status.system_auth_available === true,
+);
+check(
+  "Windows has no Astra vault",
+  helloReady.status.exists === false && helloReady.status.available === false,
+);
+const helloCreate = windowsHost.call({
+  call: { kind: "enable", pin: "123456", system_unlock: false },
+});
+check(
+  "Windows refuses the Linux vault without a generic code",
+  helloCreate.ok === false && helloCreate.error === "windows_hello",
+  JSON.stringify(helloCreate),
+);
+
+helloAvailable = false;
+const helloMissing = windowsHost.call({ call: { kind: "status" } });
+check(
+  "Windows reports Windows Hello not set up",
+  helloMissing.status.error === "windows_hello" &&
+    helloMissing.status.system_auth_available === false,
+);
+check(
+  "no vault verb ran on Windows",
+  !calls.slice(callsBeforeAbsent).some(([name]) => name === "create"),
+);
+
+windowsHost.deactivate();
+globalThis.Services.appinfo.OS = "linux";
 
 console.log(`\npasskey host contract: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

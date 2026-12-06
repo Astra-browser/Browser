@@ -5,7 +5,7 @@ Upstream-Files: widget/windows/nsWindow.cpp
 Intent: The first Show() clears a new top-level window with the chrome theme's Window colour, which is white on a light system before Astra's dark ground loads. Use the product ground so the pre-XUL window is never a white flash.
 Risk: low (top-level window clear colour; all content paints over it)
 Test: forge lint, forge import --check; startup capture shows the dark Astra ground from the first frame
-Verified-On: 153.6.0
+Verified-On: 160.0.1
 Removal-Plan: none anticipated
 ---
 diff --git a/widget/windows/nsWindow.cpp b/widget/windows/nsWindow.cpp

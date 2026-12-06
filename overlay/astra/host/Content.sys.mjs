@@ -33,13 +33,25 @@ import {
   __itemsSnapshot,
   emitItemsChanged,
 } from "./Tabs.sys.mjs";
-import { Navigation, __commitExternal } from "./Navigation.sys.mjs";
+import { Navigation, __commitExternal, __forgetReaderState } from "./Navigation.sys.mjs";
 import { setDriver as setTabHistoryDriver } from "./TabHistory.sys.mjs";
 import { Favicons, __setFaviconEventSink } from "./Favicons.sys.mjs";
 import { Media } from "./Media.sys.mjs";
 import { chooseMedia } from "./MediaSelection.sys.mjs";
 import { Blocker } from "./Blocker.sys.mjs";
+import {
+  __bindPrintWindow,
+  __bindReaderWindow,
+  __unbindPrintWindow,
+  __unbindReaderWindow,
+} from "./Commands.sys.mjs";
 import { __bindSplitWindow, __unbindSplitWindow } from "./SplitView.sys.mjs";
+import {
+  splitViewOf,
+  splitViewsOf,
+  tabList,
+  unsplitView,
+} from "./SplitAdapter.sys.mjs";
 import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
 import { userContextForSpace } from "./Containers.sys.mjs";
@@ -431,19 +443,92 @@ export function applyZoomToBrowser(browser, zoom) {
   }
 }
 
-/** Live print for one browser. Returns false when PrintUtils is unreachable. */
+/** Live print for one browser. Returns false when PrintUtils is unreachable
+ *  or the tab-modal preview did not open. */
 export function printBrowser(browser) {
   try {
     const win = browserWindow(browser);
     const PrintUtils = win?.PrintUtils;
-    if (!PrintUtils || typeof PrintUtils.startPrintWindow !== "function") {
+    const browsingContext = browser?.browsingContext;
+    if (
+      !PrintUtils ||
+      typeof PrintUtils.startPrintWindow !== "function" ||
+      !browsingContext
+    ) {
       return false;
     }
-    PrintUtils.startPrintWindow(browser.browsingContext, { printToFile: false });
-    return true;
+    const manager = PrintUtils.getTabDialogBox?.(browser)?.getTabDialogManager?.();
+    const before = manager?._dialogs?.length ?? 0;
+    // A profile configured for silent printing opens no preview; the engine is
+    // still printing, so the press must not be reported as a failed preview.
+    let silent = false;
+    try {
+      silent = win.Services?.prefs?.getBoolPref("print.always_print_silent", false) === true;
+    } catch {
+      silent = false;
+    }
+    PrintUtils.startPrintWindow(browsingContext, {});
+    const dialogs = manager?._dialogs;
+    if (!Array.isArray(dialogs)) return true;
+    if (dialogs.length > before) {
+      return dialogs.slice(before).some((dialog) => dialog?._frame != null);
+    }
+    return silent;
   } catch {
     return false;
   }
+}
+
+/** True when an address is the engine's reader document for an article. */
+export function isReaderUrl(url) {
+  return typeof url === "string" && url.startsWith("about:reader");
+}
+
+/**
+ * What the engine's reader mode offers for one browser: whether it is showing
+ * the reader document, and whether the page it would read is an article. This
+ * is the only source of truth for the control; the model stores its answer.
+ */
+export function readerStateOf(browser) {
+  let spec = "";
+  try {
+    spec = browser?.currentURI?.spec ?? "";
+  } catch {
+    spec = "";
+  }
+  const enabled = isReaderUrl(spec);
+  if (enabled) return { enabled: true, available: true };
+  let available = false;
+  try {
+    available = browser?.isArticle === true;
+  } catch {
+    available = false;
+  }
+  return { enabled: false, available };
+}
+
+/**
+ * Toggle reader mode for one browser. Returns null when this page offers no
+ * reader document or the actor is unreachable. The answer is the state observed
+ * now, not a prediction: the reader document commits asynchronously and that
+ * commit is what sets `enabled`.
+ */
+export function toggleReaderBrowser(browser) {
+  const state = readerStateOf(browser);
+  if (!state.enabled && !state.available) return null;
+  let actor = null;
+  try {
+    actor = browser?.browsingContext?.currentWindowGlobal?.getActor("AboutReader") ?? null;
+  } catch {
+    actor = null;
+  }
+  if (!actor) return null;
+  try {
+    actor.sendAsyncMessage("Reader:ToggleReaderMode", {});
+  } catch {
+    return null;
+  }
+  return readerStateOf(browser);
 }
 
 /** Stop one browser's in-flight load. */
@@ -998,10 +1083,10 @@ export const Content = {
             // selection in front decide again once the player closes.
             let selected = false;
             try {
-              const split = gb.selectedTab?.splitview;
+              const split = splitViewOf(gb.selectedTab);
               selected =
                 gb.selectedTab === nativeTab ||
-                (split ? split.tabs.includes(nativeTab) : false);
+                (split ? tabList(split).includes(nativeTab) : false);
             } catch {
               selected = false;
             }
@@ -1087,7 +1172,9 @@ export const Content = {
           case "pause":
             if (!controller) return false;
             try {
-              controller.pause();
+              // The engine's pause takes the reason the caller is pausing for:
+              // the card is the person's own pause, not an audio-focus loss.
+              controller.pause("user");
             } catch {
               return false;
             }
@@ -1185,6 +1272,7 @@ export const Content = {
       }
       detachMedia(id);
       __setTabGroup(id, null);
+      __forgetReaderState(id);
       tabOf.delete(id);
       browsers.delete(id);
       pending.delete(id);
@@ -1359,9 +1447,9 @@ export const Content = {
       // is hidden, or a background video never fires VideoTabHidden and the
       // automatic picture-in-picture window cannot open. Every pane of a
       // native split stays active; parking the siblings made them go dark.
-      const split = tab.splitview;
+      const split = splitViewOf(tab);
       const active = split
-        ? split.tabs.map((member) => idOfTab(member)).filter(Boolean)
+        ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
         : [id];
       applyTabActivation(browsers, active);
       // Only a real return to the tab brings the video back. A redundant
@@ -1465,9 +1553,9 @@ export const Content = {
       if (applying || nativeClosing > 0) return;
       const id = idOfTab(gb.selectedTab);
       if (id) {
-        const split = gb.selectedTab?.splitview;
+        const split = splitViewOf(gb.selectedTab);
         const active = split
-          ? split.tabs.map((member) => idOfTab(member)).filter(Boolean)
+          ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
           : [id];
         applyTabActivation(browsers, active);
         for (const memberId of active) {
@@ -1556,6 +1644,33 @@ export const Content = {
     ];
     for (const type of groupEvents) win.addEventListener(type, projectGroups);
 
+    // The engine reports article availability per browser after it parses a
+    // document. That message is the truthful availability for a background tab
+    // too, so the control is offered before the tab is ever in front.
+    const onReaderUpdate = (message) => {
+      try {
+        const browser = message?.target;
+        const id = browser ? idOfTab(gb.getTabForBrowser(browser)) : null;
+        if (!id) return;
+        void Navigation.setReaderAvailable({
+          astra_tab_id: id,
+          available: message.data?.isArticle === true,
+        }).catch(() => {
+          // The tab closed between the message and this write.
+        });
+      } catch {
+        // A torn-down actor must not break the page.
+      }
+    };
+    // The actor calls `listener.receiveMessage(message)`, so the listener is an
+    // object; the same object is removed in detach.
+    const readerListener = { receiveMessage: onReaderUpdate };
+    try {
+      win.AboutReaderParent?.addMessageListener?.("Reader:UpdateReaderButton", readerListener);
+    } catch {
+      // No reader actor in this build; availability then arrives on commit.
+    }
+
     const progress = makeProgressListener({
       tabIdOf: (browser) => idOfTab(gb.getTabForBrowser(browser)),
       // A covering failure owns the row's title until a real page commits.
@@ -1575,11 +1690,21 @@ export const Content = {
         if (direction && extra.loading !== true) historyMoves.delete(id);
         return result;
       },
-      onCommit: (id, url) => {
+      onCommit: (id, url, browser) => {
         // The native location commit is the single place a visit is recorded:
         // a model `nav.committed` only starts the load this listener commits,
         // so noting there too would book one navigation twice.
         if (!isPrivateWindow(win)) noteTabVisit(id, url);
+        // Entering or leaving about:reader is a commit; record the state the
+        // engine really landed on so the Astra control follows the page.
+        const reader = readerStateOf(browser);
+        void Navigation.setReaderMode({
+          astra_tab_id: id,
+          enabled: reader.enabled,
+          available: reader.available || isReaderUrl(url),
+        }).catch(() => {
+          // The tab closed between the commit and this write.
+        });
       },
       onTitle: (id, title) => {
         noteTabTitle(id, title);
@@ -1665,9 +1790,9 @@ export const Content = {
         const id = idOfTab(tab);
         if (!id) return;
         presentSelected(tab);
-        const split = tab.splitview;
+        const split = splitViewOf(tab);
         const active = split
-          ? split.tabs.map((member) => idOfTab(member)).filter(Boolean)
+          ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
           : [id];
         applyTabActivation(browsers, active);
       } catch {
@@ -1994,6 +2119,23 @@ export const Content = {
     // stops this window's timer, as does closing the window.
     const archiveWindow = window_id || DEFAULT_WINDOW_ID;
     __startArchiveScheduler({ window_id: archiveWindow });
+    // `page.print` prints the tab in front of the window that pressed it, and
+    // only this module holds that tab's live browser.
+    __bindPrintWindow({
+      window_id: archiveWindow,
+      print: (astra_tab_id) =>
+        printBrowser(tabOf.get(astra_tab_id)?.linkedBrowser),
+    });
+    // `page.reader` toggles the tab in front of the window that pressed it, and
+    // reads that tab's live availability; only this module holds its browser.
+    __bindReaderWindow({
+      window_id: archiveWindow,
+      reader: (astra_tab_id, action) => {
+        const browser = tabOf.get(astra_tab_id)?.linkedBrowser;
+        if (!browser) return null;
+        return action === "toggle" ? toggleReaderBrowser(browser) : readerStateOf(browser);
+      },
+    });
 
     // A restored session can carry split views. `split.restore` off means the
     // pages come back as ordinary tabs, not as a split.
@@ -2001,8 +2143,8 @@ export const Content = {
       const restore =
         win.Services?.prefs?.getStringPref("astra.settings.split.restore", "true") !== "false";
       if (!restore) {
-        for (const splitview of gb.splitViews ?? []) {
-          splitview.unsplitTabs("astra_setting");
+        for (const splitview of splitViewsOf(gb)) {
+          unsplitView(splitview, "astra_setting");
         }
       }
     } catch {
@@ -2024,6 +2166,16 @@ export const Content = {
       detach() {
         off();
         __flushSpaceHistory();
+        __unbindPrintWindow({ window_id: archiveWindow });
+        __unbindReaderWindow({ window_id: archiveWindow });
+        try {
+          win.AboutReaderParent?.removeMessageListener?.(
+            "Reader:UpdateReaderButton",
+            readerListener,
+          );
+        } catch {
+          // The actor's module is gone with the window.
+        }
         __unbindSplitWindow(archiveWindow);
         __forgetWindow(archiveWindow);
         Media.__setEngine(null, window_id);

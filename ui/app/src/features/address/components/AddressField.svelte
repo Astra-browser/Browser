@@ -99,7 +99,8 @@
   // Asked from the store's own page, the question waits in the field; a
   // hidden column comes out with it.
   $effect(() => {
-    if (removing) attention.hold();
+    if (!removing) return;
+    return attention.hold();
   });
   $effect(() => {
     if (webext.error() !== null && webext.review() === null) attention.pulse(4000);

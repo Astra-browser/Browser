@@ -1,3 +1,4 @@
+export { isPageTabId, PAGE_TAB_PREFIX } from "./surface.svelte";
 export * as surface from "./surface.svelte";
 export type { PageTab } from "./surface.svelte";
 export type { BrowserPage, SurfaceKind, SurfaceRow, ToolKind } from "./surfaces";

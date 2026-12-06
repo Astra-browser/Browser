@@ -1,2 +1,7 @@
 export * as passkeys from "./passkeys.svelte";
-export { passkeyErrorMessage, passkeyPromptMessage, passkeyStateLabel } from "./passkey-model";
+export {
+  passkeyErrorMessage,
+  passkeyPromptMessage,
+  passkeyStateLabel,
+  passkeyUnavailableMessage,
+} from "./passkey-model";

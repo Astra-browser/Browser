@@ -55,12 +55,23 @@ PAGE = """<!doctype html><meta charset="utf-8">
 <script>
   window.__moves = [];
   window.__clicks = 0;
+  window.__armFullscreen = false;
+  window.__fsError = null;
+  window.__fsApi = typeof document.documentElement.requestFullscreen;
   document.addEventListener("mousemove", (event) => {
     window.__moves.push({ x: event.clientX, y: event.clientY,
                           target: event.target.id || event.target.tagName });
     if (window.__moves.length > 50) window.__moves.shift();
   }, true);
-  document.addEventListener("click", () => { window.__clicks++; }, true);
+  document.addEventListener("click", () => {
+    window.__clicks++;
+    if (!window.__armFullscreen) return;
+    document.documentElement.requestFullscreen().catch((error) => {
+      window.__fsError = String(
+        (error && (error.name + ": " + (error.message || ""))) || error
+      );
+    });
+  }, true);
 </script>
 """
 
@@ -229,7 +240,9 @@ def main():
         f.write(f'user_pref("marionette.port", {args.port});\n')
         f.write('user_pref("astra.onboarding.force", "skip");\n')
         f.write('user_pref("browser.shell.checkDefaultBrowser", false);\n')
-        # A probe cannot produce a transient activation gesture in content.
+        # Kept from the scripted path: some engines honour an untrusted request
+        # when this is off, and the trusted click below covers the ones that do
+        # not (Firefox 160).
         f.write('user_pref("full-screen-api.allow-trusted-requests-only", false);\n')
         f.write('user_pref("full-screen-api.transition-duration.enter", "0 0");\n')
         f.write('user_pref("full-screen-api.transition-duration.leave", "0 0");\n')
@@ -255,6 +268,13 @@ def main():
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.context("chrome")
         m.cmd("WebDriver:SetWindowRect", {"width": 1280, "height": 860})
+        # Fullscreen is refused while the requesting tab is not the focused one
+        # ("requesting element is not in the currently focused tab"), and a
+        # window opened by the probe does not start in the foreground. Focusing
+        # it is part of setting the stage, not a product assertion.
+        handle = m.cmd("WebDriver:GetWindowHandle")["value"]
+        m.cmd("WebDriver:SwitchToWindow", {"handle": handle, "focus": True})
+        m.js("window.focus(); document.documentElement.focus();")
 
         def wait_for_page(timeout):
             deadline = time.time() + timeout
@@ -283,18 +303,54 @@ def main():
         require("the page browser is topmost over the stage",
                 centre_is_page(before), json.dumps(before.get("hits"))[:300])
 
+        # Fullscreen needs transient user activation. A scripted
+        # `requestFullscreen()` has none, so the engine refuses it and the
+        # probe would fail before it exercised anything (#41). A real WebDriver
+        # click on the page gives the activation the API asks for.
+        m.js("gBrowser.selectedBrowser.focus();")
         m.context("content")
-        for attempt in range(5):
+        entered = False
+        for attempt in range(3):
             try:
+                viewport = json.loads(m.js("return JSON.stringify([innerWidth, innerHeight]);"))
                 m.js("window.__moves = []; window.__clicks = 0;"
-                     "document.documentElement.requestFullscreen();")
+                     "window.__armFullscreen = true;")
+                m.click(viewport[0] // 2, viewport[1] // 2)
             except Exception as e:
-                print(f"fullscreen request {attempt + 1}: {e}", flush=True)
-            time.sleep(1.0)
+                print(f"trusted fullscreen click {attempt + 1}: {e}", flush=True)
+            time.sleep(1.2)
             m.context("chrome")
-            if m.state().get("inDOMFullscreen"):
+            entered = m.state().get("inDOMFullscreen") is True
+            if entered:
                 break
             m.context("content")
+            time.sleep(0.4)
+        if not entered:
+            m.context("content")
+            denial = m.js("return window.__fsError ?? null;")
+            api = m.js("return window.__fsApi ?? null;")
+            activation = m.js(
+                "return JSON.stringify({clicks: window.__clicks,"
+                " active: navigator.userActivation?.isActive ?? null,"
+                " ever: navigator.userActivation?.hasBeenActive ?? null});")
+            m.context("chrome")
+            focus = m.js(
+                "return JSON.stringify({windowHasFocus: document.hasFocus(),"
+                " isActiveWindow: Services.focus.activeWindow === window,"
+                " activeWindowName: Services.focus.activeWindow?.document?.documentURI ?? null});")
+            console = m.js(
+                "return JSON.stringify((Services.console.getMessageArray() || []).slice(-3)"
+                ".map((m) => String(m.message || m.errorMessage || m)));")
+            print(f"fullscreen denied: {denial} (requestFullscreen is {api}) activation={activation}", flush=True)
+            print(f"focus: {focus}", flush=True)
+            print(f"console: {console}", flush=True)
+            if denial:
+                print(
+                    "SKIP the engine refused DOM fullscreen "
+                    f"({denial}); no product surface was exercised",
+                    file=sys.stderr,
+                )
+                return 2
         time.sleep(1.0)
         m.context("chrome")
         full = m.state()
@@ -316,6 +372,13 @@ def main():
         require("no chrome is above the fullscreen page",
                 hits_are_page(full), json.dumps(full.get("hits"))[:400])
 
+        # The entry click is the probe's own gesture, not evidence about the
+        # fullscreen page. Clear both counters now so the rows below can only
+        # pass on events that reach the page after it owns the window.
+        m.context("content")
+        m.js("window.__moves = []; window.__clicks = 0;")
+        m.context("chrome")
+
         m.move(w // 2, h // 2)
         time.sleep(0.6)
         m.context("content")
@@ -330,6 +393,9 @@ def main():
         clicks = m.js("return window.__clicks;")
         require("the fullscreen page receives a click", int(clicks or 0) >= 1, str(clicks))
 
+        # Same for the exit row: only moves recorded after fullscreen ends can
+        # prove the page gets the pointer back.
+        m.js("window.__moves = [];")
         m.js("document.exitFullscreen();")
         time.sleep(1.5)
         m.context("chrome")

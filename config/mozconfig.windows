@@ -3,8 +3,9 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 # Astra mozconfig — Windows (scaffold, UNVERIFIED).
-# TODO(windows-port): verify every flag against ESR 153.6.0 Windows build
-#   docs (MozillaBuild + VS2022 + Win SDK). Mirrored from
+# TODO(W0.4 docs/astra/WINDOWS_MASTER_PLAN.md): verify every flag against the 160.0.1 Windows build
+#   docs (MozillaBuild + VS2022 + Win SDK); remainder tracked in
+#   docs/astra/WINDOWS_MASTER_PLAN.md (W0.4). Mirrored from
 #   config/mozconfig.linux; Windows-specific flags (toolchain paths,
 #   target triple, sccache, crashreporter/updater defaults, sandbox) still
 #   need confirmation on a real Windows toolchain before use.
@@ -32,8 +33,9 @@ ac_add_options --disable-updater
 # Parental controls off (mirrored from linux; verify literal on Windows).
 ac_add_options --disable-parental-controls
 
-# TODO(windows-port): verify whether --disable-backgroundtasks applies on
-# Windows (mirrored from linux; the Windows task agent may differ).
+# TODO(W0.4 docs/astra/WINDOWS_MASTER_PLAN.md): verify whether --disable-backgroundtasks applies on Windows
+# (mirrored from linux; the Windows task agent may differ). Owner:
+# docs/astra/WINDOWS_MASTER_PLAN.md.
 ac_add_options --disable-backgroundtasks
 
 # No legacy profile creation (mirrored from linux; verify literal on Windows).
@@ -42,8 +44,8 @@ ac_add_options --disable-legacy-profile-creation
 # WebDriver for contract/E2E tests (mirrored from linux).
 ac_add_options --enable-geckodriver
 
-# TODO(windows-port): sccache on Windows (mirrored from linux).
-# Verify install path + --with-ccache=sccache under MozillaBuild.
+# TODO(W0.4 docs/astra/WINDOWS_MASTER_PLAN.md): sccache on Windows (mirrored from linux). Verify install path +
+# --with-ccache=sccache under MozillaBuild; docs/astra/WINDOWS_MASTER_PLAN.md.
 ac_add_options --with-ccache=sccache
 
 # Release-like first build (mirrored from linux).

@@ -27,6 +27,7 @@ import time
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "perf", "stress"))
 import astra_env  # noqa: E402
+import astra_ready  # noqa: E402
 
 HOST, PORT = "127.0.0.1", 2828
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -58,14 +59,10 @@ async function waitFor(fn, label, ms = 8000) {
 try {
   const host = Services.astraHost;
   if (!host) throw new Error("no Services.astraHost");
-  const frameEl = await waitFor(
-    () => document.querySelector("iframe[data-astra-app-frame]"),
-    "app frame",
-  );
-  const app = await waitFor(
-    () => frameEl.contentDocument?.querySelector(".browse-tab") && frameEl.contentDocument,
-    "app rows",
-  );
+  // Readiness, not a fixed sleep: under a loaded serial run the frame mounts
+  // later, and every row below is read from it (#39).
+  const app = await __astraReady();
+  if (!app) throw new Error("timeout: app frame never booted");
   const Win = app.defaultView;
   const row = (id) => app.querySelector(`.browse-tab[data-astra-tab-id="${CSS.escape(id)}"]`);
   const tabOfId = (id) => [...gBrowser.tabs].find((tab) => tab.getAttribute("astra-tab-id") === id);
@@ -117,10 +114,6 @@ try {
   const splitShape = () => [...gBrowser.splitViews].map((view) => view.tabs.length).sort().join(",");
   const paneCount = () => gBrowser.selectedTab.splitview?.tabs.length ?? 0;
   const resizers = () => document.querySelectorAll(".astra-pane-resizer").length;
-  const loads = (id) => {
-    try { return tabOfId(id).linkedBrowser.contentWindow.wrappedJSObject.__loads; }
-    catch { return null; }
-  };
 
   // 0. The default gesture: drop one tab on the middle of another. This runs
   //    before the picker flows so a clean list proves the gesture itself.
@@ -146,7 +139,16 @@ try {
   // 1. The right-click row opens the picker, and the picker splits the
   //    right-clicked tab with the one that is chosen.
   const a = ids[0], b = ids[1];
-  const beforeLoads = loads(a);
+  // "No reload" is proven by the probe's own server, not by a counter read off
+  // a browser that may not be presented yet: a background tab has no live
+  // content window, so reading `__loads` there raced the load and reported a
+  // reload that never happened (#39).
+  const hitsFor = async (id) => {
+    const response = await fetch("__BASE__/__hits", { cache: "no-store" });
+    const table = await response.json();
+    return table["/t" + ids.indexOf(id) + ".html"] ?? 0;
+  };
+  const beforeHits = await hitsFor(a);
   const beforeSplits = splitCount();
   const beforeCards = app.querySelectorAll(".split-group").length;
   const labels = await openPicker(a);
@@ -166,7 +168,7 @@ try {
   out.checks.firstSplit = paneCount() === 2;
   out.checks.members = gBrowser.selectedTab.splitview.tabs.map((tab) => tab.getAttribute("astra-tab-id"));
   out.checks.rightClickedIsSource = gBrowser.selectedTab.getAttribute("astra-tab-id") === a;
-  out.checks.noReload = beforeLoads !== null && loads(a) === beforeLoads;
+  out.checks.noReload = (await hitsFor(a)) === beforeHits;
   out.checks.oneResizer = resizers() === 1;
   out.checks.sidebarCard = app.querySelectorAll(".split-group").length === beforeCards + 1;
 
@@ -189,13 +191,13 @@ try {
     entry.querySelector(`[data-astra-tab-id="${CSS.escape(a)}"]`));
   const detach = card?.querySelector(".tab-detach");
   out.checks.detachControl = !!detach;
-  const loadsA = loads(a);
+  const hitsA = await hitsFor(a);
   detach.click();
   await waitFor(() => !tabOfId(a).splitview, "detach");
   await sleep(250);
   out.checks.detached = !tabOfId(a).splitview;
   out.checks.detachedIsFront = gBrowser.selectedTab.getAttribute("astra-tab-id") === a;
-  out.checks.detachNoReload = loads(a) === loadsA;
+  out.checks.detachNoReload = (await hitsFor(a)) === hitsA;
   out.checks.detachNoHandles = resizers() === 0;
 
   // 4. Three panes are allowed; a fourth is refused in the menu.
@@ -212,6 +214,76 @@ try {
   const full = await menuRow("Split view full");
   out.checks.fullRow = !!full && full.disabled === true;
   await closeMenu();
+
+  // 4b. Detaching from a THREE-pane split (not the two-pane case above) must
+  //     leave the detached tab painting the stage and the parked pair keeping
+  //     real shares. The old probe only detached from a pair, where the split
+  //     ends cleanly, so it could not see this.
+  const three = gBrowser.selectedTab.splitview;
+  const threeFront = gBrowser.selectedTab.getAttribute("astra-tab-id");
+  const threeMembers = three.tabs.map((tab) => tab.getAttribute("astra-tab-id"));
+  const stageEl = document.getElementById("tabbrowser-tabbox");
+  const stageRect = stageEl.getBoundingClientRect();
+  const threeCard = [...app.querySelectorAll(".split-group")].find((entry) =>
+    entry.querySelector(`[data-astra-tab-id="${CSS.escape(threeFront)}"]`));
+  const threeDetach = threeCard?.querySelector(".tab-detach");
+  threeDetach?.click();
+  await waitFor(() => !tabOfId(threeFront).splitview, "three-pane detach");
+  // Let the engine finish tearing down the old wrapper and re-laying the pair.
+  await sleep(900);
+  const frontTab = tabOfId(threeFront);
+  const frontPanel = document.getElementById(frontTab.linkedPanel);
+  const frontRect = frontPanel.getBoundingClientRect();
+  const topPanelAt = (x, y) => {
+    // Astra's own chrome (the app frame, menus) can sit above the native deck;
+    // what this row decides is which *pane* the stage paints. The first panel
+    // in the stack must be the front tab's, never a parked split's.
+    for (const node of document.elementsFromPoint(x, y)) {
+      const panel = node.closest?.("#tabbrowser-tabpanels > *") ?? node;
+      if (panel && panel.id && panel.id.startsWith("tabpanel-")) return panel;
+    }
+    return null;
+  };
+  const hits = [
+    [stageRect.left + stageRect.width / 2, stageRect.top + stageRect.height / 2],
+    [stageRect.left + stageRect.width * 0.25, stageRect.top + stageRect.height / 2],
+    [stageRect.left + stageRect.width * 0.75, stageRect.top + stageRect.height / 2],
+  ].map(([x, y]) => topPanelAt(x, y));
+  const frontOk =
+    gBrowser.selectedTab === frontTab &&
+    frontRect.width > stageRect.width * 0.9 &&
+    frontRect.height > 0 &&
+    hits.every((hit) => hit && (frontPanel === hit || frontPanel.contains(hit)));
+  out.checks.leaveThreePanesFront = frontOk;
+  // The pair this detach left behind: the two panes that shared the split with
+  // the detached tab. Other 2-pane splits parked earlier in the run are not
+  // the subject here, and their panels are dormant.
+  const threeRemaining = threeMembers.filter((id) => id !== threeFront);
+  const parkedPair = [...gBrowser.splitViews].find((view) => {
+    const members = view.tabs.map((tab) => tab.getAttribute("astra-tab-id"));
+    return members.length === 2 && threeRemaining.every((id) => members.includes(id));
+  });
+  const shares = parkedPair
+    ? parkedPair.tabs.map((tab) => document.getElementById(tab.linkedPanel).getBoundingClientRect().width)
+    : [];
+  out.checks.leaveThreePanesShares =
+    shares.length === 2 &&
+    shares.every((width) => width > 200) &&
+    // The engine's panes carry a small outer margin that is not part of a
+    // pane's width, so two panes that fill the stage sum to a little less
+    // than it.
+    Math.abs(shares.reduce((sum, width) => sum + width, 0) - stageRect.width) < 12;
+  out.checks.leaveThreePanesFrontDetail = {
+    frontWidth: Math.round(frontRect.width), stageWidth: Math.round(stageRect.width),
+    frontHeight: Math.round(frontRect.height),
+    isSelected: gBrowser.selectedTab === frontTab,
+    hitsAreFront: hits.every((hit) => hit && (frontPanel === hit || frontPanel.contains(hit))),
+    shares: shares.map((width) => Math.round(width)),
+    frontPanel: frontPanel.id,
+    selected: gBrowser.selectedTab.getAttribute("astra-tab-id"),
+    front: threeFront,
+    hits: hits.map((hit) => (hit ? hit.id : "none")),
+  };
 
   // 5. Dragging a tab onto another tab opens a split, and the setting turns
   //    the gesture off again.
@@ -314,6 +386,10 @@ class Marionette:
                 return msg[3]
 
     def async_script(self, script, args=None, timeout=120):
+        # The socket must outlive the script limit: readiness waits inside the
+        # script spend their own bounded allowance, and a shorter socket timeout
+        # would cut a slow run short before that allowance is used.
+        self.sock.settimeout(timeout + 60)
         self.cmd("WebDriver:SetTimeouts", {"script": timeout * 1000})
         reply = self.cmd("WebDriver:ExecuteAsyncScript", {"script": script, "args": args or []})
         return reply.get("value")
@@ -342,6 +418,14 @@ def serve_pages():
             super().__init__(*args, directory=directory, **kwargs)
 
         def do_GET(self):
+            if self.path == "/__hits":
+                body = json.dumps(hits).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             hits[self.path] = hits.get(self.path, 0) + 1
             super().do_GET()
 
@@ -390,7 +474,8 @@ def main():
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
         time.sleep(12)
-        raw = m.async_script(SPLIT_SCRIPT.replace("__BASE__", base), timeout=180)
+        raw = m.async_script(
+            (astra_ready.PRELUDE + SPLIT_SCRIPT).replace("__BASE__", base), timeout=300)
         results = json.loads(raw) if isinstance(raw, str) else raw
     except Exception as error:
         results = {"errors": [str(error)], "checks": {}}
@@ -404,10 +489,10 @@ def main():
         errlog.close()
 
     checks = results.setdefault("checks", {})
-    # A page that is only carried into a split, not loaded again, is requested
-    # once: the local server counted every GET. Detaching must not add another.
-    checks["noReload"] = hits.get("/t0.html", 0) == 1
-    checks["detachNoReload"] = hits.get("/t0.html", 0) == 1
+    # The probe script compares the server's own counters around the split and
+    # the detach (#39). Equality alone would also hold for a page that never
+    # loaded, so record that it was served at least once.
+    checks["pageServed"] = hits.get("/t0.html", 0) >= 1
     results["serverHits"] = hits
     with open(os.path.join(outdir, "report.json"), "w", encoding="utf-8") as handle:
         json.dump(results, handle, indent=2)
@@ -421,6 +506,7 @@ def main():
         "firstSplit": True,
         "rightClickedIsSource": True,
         "noReload": True,
+        "pageServed": True,
         "oneResizer": True,
         "sidebarCard": True,
         "twoSplits": True,
@@ -436,6 +522,8 @@ def main():
         "threePanes": True,
         "twoHandles": True,
         "fullRow": True,
+        "leaveThreePanesFront": True,
+        "leaveThreePanesShares": True,
         "dragDefault": True,
         "dragGesture": True,
         "dragOff": True,

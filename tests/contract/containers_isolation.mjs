@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// P3-T05 contract test: Host API Containers module — spaces/profiles
+// P3-T05 contract test: Host API Containers module â€” spaces/profiles
 // isolation on contextual identities (spike S-02, U-07).
 //
 // Imports the chrome module by file path (pure logic, no Firefox internals)
@@ -21,7 +21,7 @@
 // partitions real storage per originAttributes.userContextId (verified in
 // S-02 against the pinned ESR source). Live follow-up: re-run the same
 // property with real cookies/localStorage via geckodriver once the P3
-// binary exists (red-cookie-in-A / read-in-B scenario in S-02 §5).
+// binary exists (red-cookie-in-A / read-in-B scenario in S-02 Â§5).
 //
 // Usage: node tests/contract/containers_isolation.mjs
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
@@ -237,7 +237,7 @@ reset();
     "no_such_container",
   );
 
-  // Ephemeral agent-session container: create → use → remove wipes.
+  // Ephemeral agent-session container: create â†’ use â†’ remove wipes.
   const eph = await Containers.create({ request_id: "r-7", name: "agent-run-7", ephemeral: true });
   checkEnv("create ephemeral", eph, "r-7");
   check("ephemeral flagged", eph.container.ephemeral === true);
@@ -594,6 +594,27 @@ reset();
     globalThis.Services = previousServices;
     reset();
   }
+}
+
+// === The live identity module is reachable on the pinned engine ===
+{
+  // Firefox 160 moved ContextualIdentityService to MOZ_SRC_FILES; the old
+  // resource path stopped existing there and the host silently fell back to
+  // the numeric mapping, so a space stopped being a real container.
+  const source = await (await import("node:fs/promises")).readFile(
+    path.join(HOST, "Containers.sys.mjs"),
+    "utf8",
+  );
+  check(
+    "Containers imports ContextualIdentityService from the 160 source module",
+    source.includes(
+      "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs",
+    ),
+  );
+  check(
+    "Containers no longer names the removed resource path",
+    !source.includes("resource://gre/modules/ContextualIdentityService.sys.mjs"),
+  );
 }
 
 // === Schema file parses and matches the module surface ===

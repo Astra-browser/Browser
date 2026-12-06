@@ -74,10 +74,11 @@
     list: () => list,
     region: () => scroller,
     reorder: () => ({ essential: false }),
-    splitTarget: (id, over, x, y) =>
+    splitTarget: (id, over, rect, x, y) =>
       splitDropTarget({
         dragged: id,
         over,
+        rect,
         x,
         y,
         enabled: preferences.value("split.drag-tab") !== "false",

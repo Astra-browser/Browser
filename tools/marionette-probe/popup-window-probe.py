@@ -10,8 +10,8 @@ window, not to a sign-in popup.
 The probe serves a parent page and a popup page, opens the popup the way a site
 does, and checks the chrome window that appears:
 
-  1. exactly one new chrome window, and it is a popup (`toolbar.visible` false,
-     `chromehidden` carries `toolbar`);
+  1. exactly one new chrome window, and it is a popup (the engine's
+     `popup-window` marker, `toolbar.visible` false);
   2. the window kept the requested 520x640 size (within the engine's clamp);
   3. the Astra shell is not mounted in it (no `.astra-frame`, no #astra-root
      chrome) and the native content deck is the visible surface;
@@ -172,6 +172,7 @@ WINDOWS = """return JSON.stringify((() => {
       url,
       content_title: contentTitle,
       chromehidden: root.getAttribute("chromehidden") ?? "",
+      popup_window: root.hasAttribute("popup-window"),
       toolbar_visible: w.toolbar?.visible !== false,
       width: w.outerWidth,
       height: w.outerHeight,
@@ -194,7 +195,9 @@ POPUP_HANDLE = """return (() => {
   while (iter.hasMoreElements()) {
     const w = iter.getNext();
     if (w.closed) continue;
-    if ((w.document.documentElement.getAttribute("chromehidden") || "").includes("toolbar")) {
+    const root = w.document.documentElement;
+    if (root.hasAttribute("popup-window") || w.toolbar?.visible === false ||
+        (root.getAttribute("chromehidden") || "").includes("toolbar")) {
       return NavigableManager.getIdForBrowser(w.gBrowser.selectedBrowser);
     }
   }
@@ -282,13 +285,21 @@ def main():
               json.dumps(json.loads(session.js(WINDOWS)))[:500])
         if not windows:
             return
-        popup = next((w for w in windows if "toolbar" in (w.get("chromehidden") or "")), None)
+        popup = next(
+            (w for w in windows
+             if w.get("popup_window")
+             or w.get("toolbar_visible") is False
+             or "toolbar" in (w.get("chromehidden") or "")),
+            None,
+        )
         parent = next((w for w in windows if w is not popup and w.get("url", "").startswith(BASE)), None)
         check("the new window is a popup", popup is not None, json.dumps(windows)[:500])
         check("the parent window is still there", parent is not None, json.dumps(windows)[:500])
         if not popup or not parent:
             return
 
+        check("the engine marks it a popup window", popup["popup_window"] is True,
+              json.dumps(popup))
         check("popup has no toolbar", popup["toolbar_visible"] is False, json.dumps(popup))
         check("popup is not a full-size browser window",
               (popup.get("width") or 0) < 900 and (popup.get("height") or 0) < 900,
