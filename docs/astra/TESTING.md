@@ -79,7 +79,7 @@ tens of MB, so a single pair is not a comparison.
 
 | Command | What it proves |
 |---|---|
-| `node tests/contract/chrome_extensions.mjs` | Store URL rule, review mapping, website-grant disclosure, blocked refusal, post-review swap refusal, artifact-digest binding at install and restore, Host method surface (138 checks; no browser) |
+| `node tests/contract/chrome_extensions.mjs` | Store URL rule, review mapping, website-grant disclosure, blocked refusal, post-review swap refusal, artifact-digest binding at install and restore, Host method surface (150 checks; no browser) |
 | `tools/perf/hidden-display.sh python3 tools/perf/stress/chrome_ext_probe.py out/chrome-ext` | A signed CRX3 installs, adapts, runs background + content scripts + messaging + storage, survives disable/enable and a restart, updates, uninstalls; blocked/tampered/traversal packages are refused (55 checks) |
 | `ASTRA_REAL_EXTENSIONS=1 tools/perf/hidden-display.sh python3 tools/perf/stress/real_extensions_probe.py out/real-extensions` | uBlock Origin Lite, Dark Reader, Tampermonkey, Stylus (Chrome) and uBlock Origin (signed AMO XPI) install, run, expose permissions/content scripts/DNR and uninstall (57 checks; network, opt-in) |
 | `ASTRA_EXT_BENCH=1 tools/perf/hidden-display.sh python3 tools/perf/stress/extension_bench.py out/extension-bench` | Startup, per-extension inspect/install time, PSS baseline/after/remove, idle CPU, 60 s growth, 3-cycle install/remove growth (opt-in) |
