@@ -1,18 +1,24 @@
 import { commands } from "$shared/ipc/bindings";
+import {
+  COMPACT_WIDTH,
+  DEFAULT_EXPANDED_WIDTH,
+  MAX_EXPANDED_WIDTH,
+  MIN_EXPANDED_WIDTH,
+  SIDEBAR_MODE_KEY,
+  SIDEBAR_STATE_KEY,
+  legacySidebarMode,
+  parseSidebarState,
+  serializeSidebarState,
+  shapeOfMode,
+  type SidebarMode,
+  type SidebarState,
+} from "./sidebar-store";
 
-/** Compact is the rail that Work, Tasks and tools put the column into; the
- *  shape a person picks is expanded or hidden. */
-export type SidebarMode = "default" | "compact" | "hidden";
+export { COMPACT_WIDTH, MAX_EXPANDED_WIDTH, MIN_EXPANDED_WIDTH } from "./sidebar-store";
+export type { SidebarMode } from "./sidebar-store";
 
 /** What the toggle puts the column into. */
 const PUT_AWAY: SidebarMode = "hidden";
-
-/** The rail width. Native admits it as a real sidebar width, not a mode flag. */
-export const COMPACT_WIDTH = 56;
-// Eight utility plates plus their gaps and the header inset: below this the
-// bar wraps and the column stops being the designed one-row rail.
-export const MIN_EXPANDED_WIDTH = 252;
-export const MAX_EXPANDED_WIDTH = 460;
 
 /**
  * Dragging the handle below this snaps to the rail, and dragging back out of
@@ -21,11 +27,9 @@ export const MAX_EXPANDED_WIDTH = 460;
  */
 export const SNAP_THRESHOLD = 140;
 
-const MODE_SETTING = "sidebar.mode";
-
 let mode = $state.raw<SidebarMode>("default");
 let desiredMode: SidebarMode = "default";
-let expandedWidth = $state.raw(260);
+let expandedWidth = $state.raw(DEFAULT_EXPANDED_WIDTH);
 let drag: { mode: SidebarMode; desired: SidebarMode; expanded: number; pending: number } | null =
   null;
 /**
@@ -137,7 +141,7 @@ export function applyDragWidth(value: number) {
   expandedWidth = next.expanded;
   desiredMode = mode;
   publish(modeChanged);
-  if (modeChanged) save(mode);
+  save();
 }
 
 export function beginSidebarResize() {
@@ -200,15 +204,20 @@ export function adoptResizeWidth(value: number, revision = resizeRevision) {
   if (next.mode === "hidden") {
     expandedWidth = next.expanded;
     resizeSettlement++;
-    setMode("hidden");
+    cancelSidebarResize();
+    if (mode !== "hidden") {
+      mode = "hidden";
+      desiredMode = "hidden";
+      publish(true);
+    }
+    save();
     return;
   }
-  const changed = next.mode !== mode;
   mode = next.mode;
   desiredMode = mode;
   expandedWidth = next.expanded;
   resizeSettlement++;
-  if (changed) save(mode);
+  save();
 }
 
 let resizeListenerInstalled = false;
@@ -230,10 +239,17 @@ function installResizeListener() {
 // it has already left. A save whose report never comes stops counting.
 let saving: { mode: SidebarMode; timer: ReturnType<typeof setTimeout> } | null = null;
 
-function save(next: SidebarMode) {
+/** The record written for this column. The mode is mirrored to its own key so
+ *  the Settings page reads the shape that is actually on screen. */
+function state(): SidebarState {
+  return { shape: shapeOfMode(mode), mode, width: expandedWidth };
+}
+
+function save() {
   if (saving) clearTimeout(saving.timer);
-  saving = { mode: next, timer: setTimeout(() => (saving = null), 2000) };
-  void commands.settingSet(MODE_SETTING, next);
+  saving = { mode, timer: setTimeout(() => (saving = null), 2000) };
+  void commands.settingSet(SIDEBAR_STATE_KEY, serializeSidebarState(state()));
+  void commands.settingSet(SIDEBAR_MODE_KEY, mode);
 }
 
 /** The rail was once a shape a person picked; it is the hidden one now. */
@@ -254,6 +270,7 @@ export function adoptMode(stored: SidebarMode) {
   mode = next;
   desiredMode = next;
   publish();
+  save();
 }
 
 export function setMode(next: SidebarMode) {
@@ -262,7 +279,7 @@ export function setMode(next: SidebarMode) {
   mode = next;
   desiredMode = next;
   publish(true);
-  save(next);
+  save();
 }
 
 /**
@@ -296,15 +313,28 @@ export function toggleMode() {
  */
 export async function init(): Promise<void> {
   installResizeListener();
-  try {
-    const stored = await commands.settingGet(MODE_SETTING);
-    if (stored === "compact" || stored === "hidden") {
-      mode = chosen(stored);
+  const raw = await read(SIDEBAR_STATE_KEY);
+  const stored = parseSidebarState(raw);
+  if (stored) {
+    mode = chosen(stored.mode);
+    desiredMode = mode;
+    expandedWidth = clampExpanded(stored.width);
+  } else if (raw === null) {
+    const legacy = legacySidebarMode(await read(SIDEBAR_MODE_KEY));
+    if (legacy) {
+      mode = chosen(legacy);
       desiredMode = mode;
     }
-  } catch {
-    // A missing or unreadable preference is not a startup failure; the
-    // default shape is always valid.
   }
   publish();
+}
+
+/** A missing or unreadable value is not a startup failure; the default shape
+ *  and width are always valid. */
+async function read(key: string): Promise<string | null> {
+  try {
+    return await commands.settingGet(key);
+  } catch {
+    return null;
+  }
 }
