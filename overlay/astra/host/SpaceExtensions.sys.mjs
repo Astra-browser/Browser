@@ -304,11 +304,8 @@ export const SpaceExtensions = {
     }
     if (space === __activeSpaceId()) {
       try {
-        const generation = _application;
         await setAddonEnabled(id, enabled === true, {
-          spaceIntent: () => generation === _application && space === __activeSpaceId()
-            ? spaceWantsAddon(space, id)
-            : null,
+          spaceIntent: () => space === __activeSpaceId() ? spaceWantsAddon(space, id) : null,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : "the engine refused the state change";

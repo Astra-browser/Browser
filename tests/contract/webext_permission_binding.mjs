@@ -19,9 +19,10 @@
 //
 // Usage: node tests/contract/webext_permission_binding.mjs
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { HOST, check, passed, failed } from "./lib/harness.mjs";
+import { HOST, check, checkEqual, passed, failed } from "./lib/harness.mjs";
 
 // --- the engine surface these modules reach through globals -----------------
 globalThis.Ci = { nsIFile: function NsIFile() {} };
@@ -999,6 +1000,35 @@ const retrySpace = await SpaceExtensions.apply({ space_id: "space-1" });
 check("retry applies the destination after the postponed operation ends",
   retrySpace.applied === true && switchAddon.userDisabled === true,
 );
+switchAddon.userDisabled = false;
+persistedPrefs.set(ASSIGN_PREF, JSON.stringify({ "space-1": [RETAINED_ID, switchId] }));
+const releaseAssigned = await holdInstall();
+const assignedWhileBusy = SpaceExtensions.assign({ space_id: "space-1", id: switchId, enabled: false });
+await waitTurn();
+const reapplied = SpaceExtensions.apply({ space_id: "space-1" });
+await waitTurn();
+await releaseAssigned();
+await Promise.all([assignedWhileBusy, reapplied]);
+check("a same-space reapply preserves the latest saved assignment",
+  switchAddon.userDisabled === true && !JSON.parse(persistedPrefs.get(ASSIGN_PREF))["space-1"].includes(switchId),
+);
+const commands = JSON.parse(readFileSync(new URL("../../schemas/commands.json", import.meta.url), "utf8"));
+checkEqual(
+  "the confirm outcome declares its disabled response and null in the command schema",
+  commands.commands.web_extension_confirm.returns.schema,
+  {
+    anyOf: [
+      {
+        type: "object",
+        properties: { disabled: { const: true }, grants_may_remain: { type: "boolean" } },
+        required: ["disabled", "grants_may_remain"],
+        additionalProperties: false,
+      },
+      { type: "null" },
+    ],
+  },
+);
+
 __resetSpaceExtensionsForTests();
 
 off();

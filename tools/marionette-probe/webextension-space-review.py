@@ -20,12 +20,51 @@ PROBE_ID = "space-review-probe@astra.test"
 
 RUN = """
 const [path, id, done] = arguments;
+
+async function promptHandoff(host) {
+  const win = Services.wm.getMostRecentWindow("navigator:browser");
+  host.WebExtensions.install({window: win});
+  const completed = [];
+  let prompt;
+  const off = host.addEventListener(event => {
+    if (event.type === "web-extension-prompt-changed") prompt = event.data.prompt;
+  });
+  const show = name => win.PopupNotifications.show(
+    win.gBrowser.selectedBrowser, "addon-install-confirmation", name, null,
+    {callback: () => completed.push(name)}, [{callback: () => {}}], {name},
+  );
+  let first;
+  let second;
+  try {
+    first = show("First fixture prompt");
+    second = show("Second fixture prompt");
+    const latestVisible = prompt?.name === "Second fixture prompt";
+    await host.WebExtensions.answerPrompt({prompt_id: prompt.prompt_id, accept: true});
+    const earlierRestored = prompt?.name === "First fixture prompt";
+    await host.WebExtensions.answerPrompt({prompt_id: prompt.prompt_id, accept: true});
+    return {
+      latestVisible,
+      earlierRestored,
+      callbacksInAnswerOrder: completed.join(",") === "Second fixture prompt,First fixture prompt",
+      promptClosed: prompt === null,
+    };
+  } finally {
+    first?.remove();
+    second?.remove();
+    off();
+  }
+}
+
 (async () => {
   const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
   const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
   const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
   await AddonManager.readyPromise;
-  const addon = await AddonManager.installTemporaryAddon(new FileUtils.File(path));
+  const file = new FileUtils.File(path);
+  const candidate = await AddonManager.getInstallForFile(file);
+  const signingRequired = candidate.error === AddonManager.ERROR_SIGNEDSTATE_REQUIRED;
+  if (!candidate.error) candidate.cancel();
+  const addon = await AddonManager.installTemporaryAddon(file);
   const token = "internal:privateBrowsingAllowed";
   const pref = "astra.webext.pending-grant-cleanup." + encodeURIComponent(id);
   const host = Services.astraHost;
@@ -55,6 +94,8 @@ const [path, id, done] = arguments;
       includedEnabled: included.applied && !addon.userDisabled,
       grantRemoved: !(await hasGrant()),
       recordCleared: !Services.prefs.prefHasUserValue(pref),
+      ...await promptHandoff(host),
+      signingRequired,
     };
   } finally {
     await addon.uninstall();
@@ -115,7 +156,9 @@ def main():
                 result = client.cmd("WebDriver:ExecuteAsyncScript", {"script": RUN, "args": [str(xpi), PROBE_ID]})
                 value = result.get("value")
                 print(value, flush=True)
-                if not isinstance(value, dict) or len(value) != 5 or not all(value.values()):
+                if not isinstance(value, dict) or len(value) != 10:
+                    raise RuntimeError("Space review probe failed")
+                if not all(value[key] is True for key in value if key != "signingRequired"):
                     raise RuntimeError("Space review probe failed")
             finally:
                 client.f.close()

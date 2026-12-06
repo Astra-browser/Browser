@@ -5039,9 +5039,29 @@
       },
       "returns": {
         "schema": {
-          "x-astra-rust-type": "WebExtensionConfirmOutcome"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "disabled": {
+                  "const": true
+                },
+                "grants_may_remain": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "disabled",
+                "grants_may_remain"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "ts": "(unknown | null)",
+        "ts": "({ disabled: true; grants_may_remain: boolean } | null)",
         "rust": "Result<Option<WebExtensionConfirmOutcome>, String>"
       }
     },
