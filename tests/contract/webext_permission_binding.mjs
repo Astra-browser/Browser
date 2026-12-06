@@ -27,6 +27,7 @@ import { HOST, check, passed, failed } from "./lib/harness.mjs";
 globalThis.Ci = { nsIFile: function NsIFile() {} };
 globalThis.Cc = {};
 const persistedPrefs = new Map();
+let refusedPref = null;
 globalThis.Services = {
   dirsvc: { get: () => ({ path: "/tmp/astra-f037-contract" }) },
   prefs: {
@@ -38,7 +39,10 @@ globalThis.Services = {
           ? true
           : fallback,
     getStringPref: (name, fallback) => persistedPrefs.get(name) ?? fallback,
-    setStringPref: (name, value) => persistedPrefs.set(name, value),
+    setStringPref: (name, value) => {
+      if (name === refusedPref) throw new Error("profile write refused");
+      persistedPrefs.set(name, value);
+    },
     clearUserPref: (name) => persistedPrefs.delete(name),
   },
 };
@@ -868,7 +872,7 @@ persistedPrefs.set(ASSIGN_PREF, JSON.stringify({ "space-1": [RETAINED_ID] }));
 const blockedSpace = await SpaceExtensions.apply({ space_id: "space-1" });
 check(
   "applying an existing space assignment cannot enable an extension with failed cleanup",
-  blockedSpace.applied === true && blockedSpace.changed === 0 && !enabledAfterCleanup,
+  blockedSpace.error?.code === "apply_failed" && !enabledAfterCleanup,
   JSON.stringify(blockedSpace),
 );
 const blockedAssignment = await SpaceExtensions.assign({ space_id: "space-1", id: RETAINED_ID });
@@ -957,6 +961,43 @@ const [oldResult, newResult] = await Promise.all([earlier, latest]);
 check("a newer space supersedes the waiting deactivation",
   oldResult.error?.code === "superseded" && newResult.applied === true &&
     switchAddon.userDisabled === false && disabledDuringSwitch === 1,
+);
+
+const consentId = "data-choice-replacement@astra.test";
+const consentAddon = {
+  id: consentId,
+  name: "Data choice",
+  permissions: 1,
+  installPermissions: { data_collection: ["technicalAndInteraction"], permissions: [] },
+};
+engine.installs.push({ id: consentId, addon: consentAddon, installed: true });
+engine.fileInstalls.push({ addon: consentAddon, async install() {} });
+const consent = await WebExtensions.prepareFile({ path: "/tmp/data-choice-fixture.xpi" });
+await WebExtensions.confirm({ review_id: consent.review_id, technical_data: consent.technical_allowed });
+check("a replacement opens with the installed technical-data consent",
+  consent.show_technical === true && consent.technical_allowed === false &&
+    !engine.store[consentId].data_collection.includes("technicalAndInteraction"),
+);
+
+const { Tabs: SpaceTabs, __spacesState: listSpaces } = await import("../../overlay/astra/host/Tabs.sys.mjs");
+await SpaceTabs.createSpace({ name: "Unsaved assignment", activate: false });
+const unsavedSpace = listSpaces().spaces.at(-1).id;
+refusedPref = ASSIGN_PREF;
+const failedAssignment = await SpaceExtensions.apply({ space_id: unsavedSpace });
+refusedPref = null;
+check("a failed first assignment save leaves the current extension state alone",
+  failedAssignment.error?.code === "store_failed" && switchAddon.userDisabled === false,
+);
+
+const releasePostponed = await holdInstall();
+const timedOutSpace = await SpaceExtensions.apply({ space_id: "space-1" });
+check("a postponed install returns an incomplete space application",
+  timedOutSpace.error?.code === "apply_failed" && switchAddon.userDisabled === false,
+);
+await releasePostponed();
+const retrySpace = await SpaceExtensions.apply({ space_id: "space-1" });
+check("retry applies the destination after the postponed operation ends",
+  retrySpace.applied === true && switchAddon.userDisabled === true,
 );
 __resetSpaceExtensionsForTests();
 

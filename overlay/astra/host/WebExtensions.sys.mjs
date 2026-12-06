@@ -23,13 +23,36 @@ import {
 const REVIEWS = new Map();
 const INSTALLING = new Map();
 
-function beginAddonOperation(key) {
+function beginAddonOperation(key, kind = "install") {
   const { promise, resolve } = Promise.withResolvers();
-  INSTALLING.set(key, promise);
+  const operation = { kind, promise, resolve };
+  INSTALLING.set(key, operation);
   return () => {
-    INSTALLING.delete(key);
+    const current = INSTALLING.get(key) === operation;
+    if (current) INSTALLING.delete(key);
     resolve();
+    if (current) operation.retrySpace?.();
   };
+}
+
+function busyAddonMessage(key) {
+  return INSTALLING.get(key)?.kind === "activation"
+    ? "this extension is changing its enabled state"
+    : "another install for this extension is in progress";
+}
+
+async function waitForAddonOperation(operation, deadline) {
+  let timer;
+  try {
+    await Promise.race([
+      operation.promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(fail("the extension is busy; retry applying the space")), Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const VOLATILE_CLEANUP = new Map();
@@ -226,7 +249,12 @@ async function clearDisabledGrants(id, grants = [], installedAddon = null) {
       // The current session can still keep enablement blocked.
     }
   }
-  const pending = VOLATILE_CLEANUP.get(id) ?? JSON.parse(Services.prefs.getStringPref(pref, "null"));
+  let pending;
+  try {
+    pending = VOLATILE_CLEANUP.get(id) ?? JSON.parse(Services.prefs.getStringPref(pref, "null"));
+  } catch {
+    throw fail("the pending extension permission cleanup could not be read");
+  }
   if (pending === null) return true;
   if (!Array.isArray(pending.names) ||
       pending.names.some(name => !OPTIONAL_GRANTS.some(grant => grant.name === name))) {
@@ -433,26 +461,6 @@ async function installPermissionDetails(install) {
   } catch {
     privateAllowed = false;
   }
-  if (showPrivate) {
-    // A package that replaces an installed add-on starts from that add-on's
-    // current grant, not from the browser-wide default: the review sheet's
-    // answer is written to the store, so a wrong default would revoke access the
-    // person never touched.
-    try {
-      const existing = await manager.getAddonByID(String(addon.id ?? ""));
-      if (existing) {
-        const { ExtensionPermissions } = ChromeUtils.importESModule(
-          "resource://gre/modules/ExtensionPermissions.sys.mjs",
-        );
-        const current = await ExtensionPermissions.get(existing.id);
-        showPrivate = Array.isArray(current?.permissions);
-        privateAllowed =
-          showPrivate && current.permissions.includes("internal:privateBrowsingAllowed");
-      }
-    } catch {
-      showPrivate = false;
-    }
-  }
   let showTechnical = false;
   try {
     showTechnical =
@@ -463,13 +471,32 @@ async function installPermissionDetails(install) {
   } catch {
     showTechnical = false;
   }
+  let technicalAllowed = true;
+  if (showPrivate || showTechnical) {
+    try {
+      const existing = await manager.getAddonByID(String(addon.id ?? ""));
+      if (existing) {
+        const { ExtensionPermissions } = ChromeUtils.importESModule(
+          "resource://gre/modules/ExtensionPermissions.sys.mjs",
+        );
+        const current = await ExtensionPermissions.get(existing.id);
+        showPrivate = showPrivate && Array.isArray(current?.permissions);
+        showTechnical = showTechnical && Array.isArray(current?.data_collection);
+        privateAllowed = showPrivate && current.permissions.includes("internal:privateBrowsingAllowed");
+        technicalAllowed = showTechnical && current.data_collection.includes("technicalAndInteraction");
+      }
+    } catch {
+      showPrivate = false;
+      showTechnical = false;
+    }
+  }
   return {
     warnings: Array.isArray(strings?.msgs) ? strings.msgs.map(String) : [],
     data_collection: typeof data?.msg === "string" ? data.msg : null,
     show_private: showPrivate,
     private_allowed: privateAllowed,
     show_technical: showTechnical,
-    technical_allowed: true,
+    technical_allowed: technicalAllowed,
   };
 }
 
@@ -483,7 +510,7 @@ async function prepareNativeReview(install, fromFile) {
     } catch {
       // Gecko already settled the unused installation.
     }
-    throw fail("another install for this extension is in progress");
+    throw fail(busyAddonMessage(lock));
   }
   const finish = beginAddonOperation(lock);
   try {
@@ -815,14 +842,22 @@ async function findAddon(id) {
   }
 }
 
-export async function setAddonEnabled(id, enabled, { persist = false, spaceIntent } = {}) {
+export async function setAddonEnabled(id, enabled, { persist = false, spaceIntent, deadline = Date.now() + 1000 } = {}) {
   const lock = `addon:${id}`;
   while (INSTALLING.has(lock)) {
-    if (!spaceIntent) throw fail("another install for this extension is in progress");
+    if (!spaceIntent) throw fail(busyAddonMessage(lock));
     if (spaceIntent() === null) return false;
-    await INSTALLING.get(lock);
+    const operation = INSTALLING.get(lock);
+    try {
+      await waitForAddonOperation(operation, deadline);
+    } catch (error) {
+      operation.retrySpace = () => {
+        void setAddonEnabled(id, enabled, { spaceIntent }).catch(() => {});
+      };
+      throw error;
+    }
   }
-  const finish = beginAddonOperation(lock);
+  const finish = beginAddonOperation(lock, "activation");
   try {
     const addon = await findAddon(id);
     if (!addon) throw fail("no such extension");
@@ -1109,7 +1144,7 @@ export const WebExtensions = {
     const extensionId = String(entry.review.id ?? "");
     const installKey = extensionId ? `addon:${extensionId}` : `review:${key}`;
     if (INSTALLING.has(installKey)) {
-      throw fail("another install for this extension is in progress");
+      throw fail(busyAddonMessage(installKey));
     }
     const finish = beginAddonOperation(installKey);
     const written = [];
@@ -1397,6 +1432,10 @@ export const WebExtensions = {
 // calls this.
 export function __resetWebExtensionsForTests() {
   __resetChromeExtensionsForTests();
+  for (const operation of INSTALLING.values()) operation.resolve();
+  INSTALLING.clear();
+  VOLATILE_CLEANUP.clear();
+  REVIEWS.clear();
   PROMPTS.clear();
   _nextPrompt = 0;
   ACTION_WINDOWS.clear();

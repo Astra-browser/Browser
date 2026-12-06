@@ -194,22 +194,31 @@ async function applySpace(spaceId, { force = false, window_id = "" } = {}) {
     rememberBaseline(all.filter((addon) => addon.userDisabled === true).map((addon) => addon.id));
     assigned = initialSet(all);
     assignments[space] = assigned;
-    writeAssignments(assignments);
+    if (!writeAssignments(assignments)) {
+      return { applied: false, reason: "store_failed" };
+    }
   }
   const all = await allExtensions(manager);
   if (!isCurrent()) return { applied: false, reason: "superseded" };
-  const results = await Promise.all(all.map(async ({ id }) => {
+  const deadline = Date.now() + 1000;
+  let changed = 0;
+  let incomplete = false;
+  for (const { id } of all) {
+    if (!isCurrent()) return { applied: false, reason: "superseded" };
     try {
-      return await setAddonEnabled(id, false, {
+      const updated = await setAddonEnabled(id, false, {
         spaceIntent: () => isCurrent() ? spaceWantsAddon(space, id) : null,
+        deadline,
       });
+      if (updated) changed += 1;
     } catch {
-      return false;
+      incomplete = true;
     }
-  }));
+  }
   void force;
   if (!isCurrent()) return { applied: false, reason: "superseded" };
-  return { applied: true, space, changed: results.filter(Boolean).length };
+  if (incomplete) return { applied: false, reason: "apply_failed", changed };
+  return { applied: true, space, changed };
 }
 
 function listenToSpaces() {

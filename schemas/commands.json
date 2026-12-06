@@ -5023,6 +5023,12 @@
           },
           "review_id": {
             "type": "string"
+          },
+          "private_windows": {
+            "type": "boolean"
+          },
+          "technical_data": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5032,9 +5038,11 @@
         ]
       },
       "returns": {
-        "schema": {},
-        "ts": "unknown",
-        "rust": "Result<(), String>"
+        "schema": {
+          "x-astra-rust-type": "WebExtensionConfirmOutcome"
+        },
+        "ts": "(unknown | null)",
+        "rust": "Result<Option<WebExtensionConfirmOutcome>, String>"
       }
     },
     "web_extension_list": {
