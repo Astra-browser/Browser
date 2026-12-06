@@ -21,6 +21,7 @@ import {
 } from "./ChromeExtensions.sys.mjs";
 
 const REVIEWS = new Map();
+const INSTALLING = new Set();
 let _nextReview = 0;
 // The person's pinned toolbar actions. A pref, not a file: it is a view
 // preference, not extension state.
@@ -118,20 +119,16 @@ function applyInstallChoices(
 async function writeReviewChoices(
   id,
   review,
-  { privateWindows = false, technicalData = true } = {},
+  { privateWindows, technicalData },
+  written,
 ) {
-  if (id === "" || !review) return [];
+  if (id === "" || !review) return;
   const showPrivate = review.show_private === true;
   const showTechnical = review.show_technical === true;
-  if (!showPrivate && !showTechnical) return [];
-  let permissions = null;
-  try {
-    permissions = ChromeUtils.importESModule(
-      "resource://gre/modules/ExtensionPermissions.sys.mjs",
-    ).ExtensionPermissions;
-  } catch {
-    return [];
-  }
+  if (!showPrivate && !showTechnical) return;
+  const permissions = ChromeUtils.importESModule(
+    "resource://gre/modules/ExtensionPermissions.sys.mjs",
+  ).ExtensionPermissions;
   const wanted = [];
   if (showPrivate) {
     wanted.push([
@@ -147,30 +144,16 @@ async function writeReviewChoices(
       technicalData !== false,
     ]);
   }
-  const written = [];
   for (const [key, name, grant] of wanted) {
-    let before = null;
-    try {
-      const current = await permissions.get(id);
-      before = Array.isArray(current?.[key]) && current[key].includes(name);
-    } catch {
-      before = null;
-    }
-    // Without the state it would replace, a write could not be undone: skip it
-    // rather than leave a grant behind on a failed install.
-    if (before === null || before === grant) continue;
+    const current = await permissions.get(id);
+    const before = Array.isArray(current?.[key]) && current[key].includes(name);
+    if (before === grant) continue;
     const delta = { permissions: [], origins: [], data_collection: [] };
     delta[key] = [name];
-    try {
-      if (grant) await permissions.add(id, delta);
-      else await permissions.remove(id, delta);
-      written.push({ key, name, before });
-    } catch {
-      // A refused write leaves the add-on at the state the review showed as its
-      // default; the install itself is what reports failure.
-    }
+    written.push({ key, name, before });
+    if (grant) await permissions.add(id, delta);
+    else await permissions.remove(id, delta);
   }
-  return written;
 }
 
 /** Put back exactly the state each write replaced, never the request inverted. */
@@ -1000,21 +983,33 @@ export const WebExtensions = {
     if (id !== "" && entry.review.id !== "" && id !== entry.review.id) {
       throw fail("the package does not match the review");
     }
-    REVIEWS.delete(review_id || reviewId);
     const extensionId = String(entry.review.id ?? "");
-    // The engine reads these when it loads the add-on, so they go in before the
-    // install; an install the engine refuses takes them out again.
-    const written = await writeReviewChoices(extensionId, entry.review, {
-      privateWindows: private_windows === true,
-      technicalData: technical_data !== false,
-    });
+    if (extensionId && INSTALLING.has(extensionId)) {
+      throw fail("another install for this extension is in progress");
+    }
+    if (extensionId) INSTALLING.add(extensionId);
+    REVIEWS.delete(key);
+    const written = [];
     try {
-      await entry.install.install();
+      try {
+        await writeReviewChoices(extensionId, entry.review, {
+          privateWindows: private_windows === true,
+          technicalData: technical_data !== false,
+        }, written);
+      } catch {
+        await undoReviewChoices(extensionId, written);
+        throw fail("the extension permission choices could not be saved");
+      }
+      try {
+        await entry.install.install();
+      } catch {
+        await undoReviewChoices(extensionId, written);
+        throw fail("the engine refused the install");
+      }
       scheduleActions();
       return null;
-    } catch {
-      await undoReviewChoices(extensionId, written);
-      throw fail("the engine refused the install");
+    } finally {
+      INSTALLING.delete(extensionId);
     }
   },
 

@@ -92,6 +92,7 @@ globalThis.ChromeUtils = {
           data_collection: [],
         });
       const change = (id, delta, op) => {
+        if (engine.refuseWrite?.(delta, op)) throw new Error("write refused");
         engine.permissionCalls.push({
           op,
           id,
@@ -652,6 +653,71 @@ check(
     "internal:privateBrowsingAllowed",
   ) === true,
   JSON.stringify(engine.store[REPLACED_ID]),
+);
+
+const QUEUED_ID = "queued@astra.test";
+let started;
+const installStarted = new Promise(resolve => { started = resolve; });
+let complete;
+const installComplete = new Promise(resolve => { complete = resolve; });
+const addon = {
+  id: QUEUED_ID,
+  name: "Queued",
+  version: "1.0",
+  permissions: 1,
+  installPermissions: { permissions: ["tabs"], origins: [] },
+};
+let secondInstall = false;
+engine.fileInstalls.push(
+  { addon, async install() { started(); await installComplete; } },
+  { addon, async install() { secondInstall = true; } },
+);
+const firstReview = await WebExtensions.prepareFile({ path: "/tmp/first.xpi" });
+const secondReview = await WebExtensions.prepareFile({ path: "/tmp/second.xpi" });
+const pendingInstall = WebExtensions.confirm({ review_id: firstReview.review_id });
+await installStarted;
+const secondConfirmation = { review_id: secondReview.review_id, private_windows: true };
+const busy = await WebExtensions.confirm(secondConfirmation).catch(error => error);
+check("another confirmation waits for the user to retry", busy instanceof Error && !secondInstall, busy);
+complete();
+await pendingInstall;
+await WebExtensions.confirm(secondConfirmation);
+check("the review can be retried after the first install completes", secondInstall);
+
+const SAVE_ID = "save-choices@astra.test";
+let refusedInstallRan = false;
+engine.fileInstalls.push({
+  addon: {
+    ...addon,
+    id: SAVE_ID,
+    installPermissions: {
+      permissions: ["tabs"],
+      origins: [],
+      data_collection: ["technicalAndInteraction"],
+    },
+  },
+  async install() {
+    refusedInstallRan = true;
+  },
+});
+const saveReview = await WebExtensions.prepareFile({ path: "/tmp/save-choices.xpi" });
+engine.refuseWrite = (delta, op) => op === "add" && delta.data_collection.length > 0;
+const refusedWrite = await WebExtensions.confirm({
+  review_id: saveReview.review_id,
+  private_windows: true,
+  technical_data: true,
+}).catch(error => error);
+engine.refuseWrite = null;
+check(
+  "a failed permission write is visible and stops installation",
+  String(refusedWrite?.message).includes("permission choices could not be saved") &&
+    !refusedInstallRan,
+  refusedWrite,
+);
+check(
+  "a failed permission write restores the first choice",
+  engine.store[SAVE_ID]?.permissions.length === 0,
+  engine.store[SAVE_ID],
 );
 
 off();
