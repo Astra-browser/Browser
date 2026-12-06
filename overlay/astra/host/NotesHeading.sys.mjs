@@ -57,4 +57,3 @@ export function withoutHeadingMarker(line) {
   const start = markerEnd(line);
   return start === -1 ? line : line.slice(start);
 }
-
