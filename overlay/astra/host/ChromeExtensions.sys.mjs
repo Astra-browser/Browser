@@ -384,7 +384,7 @@ async function writeRecords(doc) {
   if (!ioUtils) throw fail("unavailable", "the profile store is not writable");
   const path = nativePath(`${root()}/records.json`);
   await ioUtils.makeDirectory(root(), { createAncestors: true, ignoreExisting: true });
-  await ioUtils.writeJSON(path, doc, { tmpPath: `${path}.tmp`, mode: "overwrite" });
+  await ioUtils.writeJSON(path, doc, { tmpPath: `${path}.tmp`, mode: "overwrite", flush: true });
   _recordsCache = doc;
 }
 
@@ -395,15 +395,8 @@ async function recordFor(installId) {
 
 async function putRecord(record) {
   const doc = await readRecords();
-  const previous = doc.records[record.install_id];
   doc.records[record.install_id] = record;
-  try {
-    await writeRecords(doc);
-  } catch (error) {
-    if (previous) doc.records[record.install_id] = previous;
-    else delete doc.records[record.install_id];
-    throw error;
-  }
+  await writeRecords(doc);
 }
 
 async function dropRecord(installId) {
@@ -602,29 +595,46 @@ function replacementMarker(id) {
   return dir === null ? null : nativePath(`${dir}/replacement.json`);
 }
 
+async function readReplacementPaths(marker) {
+  const ioUtils = io();
+  if (!(await ioUtils.exists(marker))) return [];
+  const value = await ioUtils.readJSON(marker, { maxBytes: 16_384 });
+  if (!Array.isArray(value?.paths) || !value.paths.every(path => typeof path === "string")) {
+    throw new Error("invalid replacement marker");
+  }
+  return value.paths.map(nativePath);
+}
+
+async function writeReplacementPaths(marker, paths) {
+  const ioUtils = io();
+  if (paths.length === 0) {
+    await ioUtils.remove(marker, { ignoreAbsent: true });
+    return;
+  }
+  await ioUtils.writeJSON(
+    marker,
+    { paths },
+    { tmpPath: `${marker}.tmp`, mode: "overwrite", flush: true },
+  );
+}
+
 async function markReplacement(record) {
   const marker = replacementMarker(record.install_id);
-  const ioUtils = io();
-  if (!marker || !ioUtils) throw fail("record_failed", "the previous package could not be retired");
   try {
-    await ioUtils.writeJSON(
-      marker,
-      { xpi_path: record.xpi_path },
-      { tmpPath: `${marker}.tmp`, mode: "overwrite", flush: true },
-    );
+    const previous = await readReplacementPaths(marker);
+    const path = nativePath(record.xpi_path);
+    if (previous.includes(path)) return null;
+    await writeReplacementPaths(marker, [...previous, path]);
+    return { marker, previous };
   } catch {
     throw fail("record_failed", "the previous package could not be retired");
   }
 }
 
 async function replacedRecord(record) {
-  const marker = replacementMarker(record.install_id);
-  const ioUtils = io();
-  if (!marker || !ioUtils) return true;
   try {
-    if (!(await ioUtils.exists(marker))) return false;
-    const replacement = await ioUtils.readJSON(marker, { maxBytes: 16_384 });
-    return typeof replacement?.xpi_path !== "string" || nativePath(replacement.xpi_path) === nativePath(record.xpi_path);
+    const paths = await readReplacementPaths(replacementMarker(record.install_id));
+    return paths.includes(nativePath(record.xpi_path));
   } catch {
     return true;
   }
@@ -649,52 +659,68 @@ async function installStaged(staged, report) {
       `another add-on already uses the id ${id}; Astra will not replace it automatically`,
     );
   }
-  if (record) await markReplacement(record);
-  if (existing) {
-    try {
-      await existing.uninstall();
-    } catch {
-      throw fail("install_failed", "the previous copy could not be removed before the update");
+  const retirement = record ? await markReplacement(record) : null;
+  let installStarted = false;
+  try {
+    if (existing) {
+      try {
+        await existing.uninstall();
+        if (!(await waitForGone(manager, id))) throw new Error("still registered");
+      } catch {
+        throw fail("install_failed", "the previous copy could not be removed before the update");
+      }
     }
-    await waitForGone(manager, id);
-  }
 
-  if (persistence === "session") {
-    try {
-      await manager.installTemporaryAddon(file);
-    } catch (error) {
-      const details = Array.isArray(error?.additionalErrors)
-        ? `: ${error.additionalErrors.join("; ")}`
-        : "";
-      throw fail(
-        "install_failed",
-        `the engine refused the package: ${String(error?.message ?? error)}${details}`,
-      );
+    if (persistence === "session") {
+      try {
+        installStarted = true;
+        await manager.installTemporaryAddon(file);
+      } catch (error) {
+        const details = Array.isArray(error?.additionalErrors)
+          ? `: ${error.additionalErrors.join("; ")}`
+          : "";
+        throw fail(
+          "install_failed",
+          `the engine refused the package: ${String(error?.message ?? error)}${details}`,
+        );
+      }
+    } else {
+      let install = null;
+      try {
+        install = await manager.getInstallForFile(file, null);
+      } catch {
+        install = null;
+      }
+      if (!install) throw fail("install_failed", "the engine could not read the package");
+      try {
+        installStarted = true;
+        await install.install();
+      } catch (error) {
+        const details = Array.isArray(error?.additionalErrors)
+          ? `: ${error.additionalErrors.join("; ")}`
+          : "";
+        throw fail(
+          "install_failed",
+          `the engine refused the install: ${String(error?.message ?? error)}${details}`,
+        );
+      }
     }
-  } else {
-    let install = null;
-    try {
-      install = await manager.getInstallForFile(file, null);
-    } catch {
-      install = null;
-    }
-    if (!install) throw fail("install_failed", "the engine could not read the package");
-    try {
-      await install.install();
-    } catch (error) {
-      const details = Array.isArray(error?.additionalErrors)
-        ? `: ${error.additionalErrors.join("; ")}`
-        : "";
-      throw fail(
-        "install_failed",
-        `the engine refused the install: ${String(error?.message ?? error)}${details}`,
-      );
-    }
-  }
 
-  const addon = await waitForAddon(manager, id);
-  if (!addon) throw fail("install_failed", "the engine did not register the extension");
-  return { addon, persistence };
+    const addon = await waitForAddon(manager, id);
+    if (!addon) throw fail("install_failed", "the engine did not register the extension");
+    return { addon, persistence };
+  } catch (error) {
+    if (retirement) {
+      try {
+        if (!installStarted || !(await manager.getAddonByID(id))) {
+          await writeReplacementPaths(retirement.marker, retirement.previous);
+        }
+      } catch {
+        // Retain the marker if the add-on state or marker removal is uncertain.
+      }
+    }
+    throw error;
+  }
 }
 
 async function moveStaged(staged, installId, version) {
@@ -930,56 +956,63 @@ export const ChromeExtensions = {
       const doc = await readRecords();
       let restored = 0;
       let failed = 0;
-      for (const record of Object.values(doc.records)) {
-        if (!record || typeof record.install_id !== "string") continue;
-        const existing = await manager.getAddonByID(record.install_id);
-        if (existing) continue;
-        if (await replacedRecord(record)) {
-          record.missing = true;
-          failed += 1;
-          continue;
-        }
-        const xpi = nativePath(record.xpi_path);
+      for (const id of Object.keys(doc.records)) {
+        if (INSTALLING.has(id)) continue;
+        INSTALLING.add(id);
         try {
-          const ioUtils = io();
-          const info = await ioUtils?.stat(xpi);
-          if (!info || info.size <= 0) throw new Error("missing");
-        } catch {
-          record.missing = true;
-          failed += 1;
-          continue;
-        }
-        // The stored package is what this record was bound to. A file changed
-        // since the install is not restored: the user reviewed the recorded
-        // bytes, and a restore must not run different code under the same
-        // provenance.
-        const expectedDigest = String(record.xpi_sha256 ?? "").toLowerCase();
-        const storedDigest = expectedDigest === "" ? null : await artifactDigest(xpi);
-        if (storedDigest === null || storedDigest !== expectedDigest) {
-          record.missing = true;
-          failed += 1;
-          continue;
-        }
-        try {
-          if (record.persistence === "session") {
-            const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
-            await manager.installTemporaryAddon(new FileUtils.File(xpi));
-          } else {
-            const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
-            const install = await manager.getInstallForFile(new FileUtils.File(xpi), null);
-            if (!install) throw new Error("unreadable");
-            await install.install();
+          const record = doc.records[id];
+          if (!record || record.install_id !== id) continue;
+          const existing = await manager.getAddonByID(record.install_id);
+          if (existing) continue;
+          if (await replacedRecord(record)) {
+            record.missing = true;
+            failed += 1;
+            continue;
           }
-          record.missing = false;
-          record.restored_at = new Date().toISOString();
-          if (record.enabled === false) {
-            const addon = await manager.getAddonByID(record.install_id);
-            if (addon) await addon.disable().catch(() => {});
+          const xpi = nativePath(record.xpi_path);
+          try {
+            const ioUtils = io();
+            const info = await ioUtils?.stat(xpi);
+            if (!info || info.size <= 0) throw new Error("missing");
+          } catch {
+            record.missing = true;
+            failed += 1;
+            continue;
           }
-          restored += 1;
-        } catch {
-          record.missing = true;
-          failed += 1;
+          // The stored package is what this record was bound to. A file changed
+          // since the install is not restored: the user reviewed the recorded
+          // bytes, and a restore must not run different code under the same
+          // provenance.
+          const expectedDigest = String(record.xpi_sha256 ?? "").toLowerCase();
+          const storedDigest = expectedDigest === "" ? null : await artifactDigest(xpi);
+          if (storedDigest === null || storedDigest !== expectedDigest) {
+            record.missing = true;
+            failed += 1;
+            continue;
+          }
+          try {
+            if (record.persistence === "session") {
+              const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+              await manager.installTemporaryAddon(new FileUtils.File(xpi));
+            } else {
+              const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+              const install = await manager.getInstallForFile(new FileUtils.File(xpi), null);
+              if (!install) throw new Error("unreadable");
+              await install.install();
+            }
+            record.missing = false;
+            record.restored_at = new Date().toISOString();
+            if (record.enabled === false) {
+              const addon = await manager.getAddonByID(record.install_id);
+              if (addon) await addon.disable().catch(() => {});
+            }
+            restored += 1;
+          } catch {
+            record.missing = true;
+            failed += 1;
+          }
+        } finally {
+          INSTALLING.delete(id);
         }
       }
       try {
