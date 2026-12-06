@@ -1000,11 +1000,17 @@ export const WebExtensions = {
         await undoReviewChoices(extensionId, written);
         throw fail("the extension permission choices could not be saved");
       }
+      let addon;
       try {
-        await entry.install.install();
+        addon = await entry.install.install();
       } catch {
         await undoReviewChoices(extensionId, written);
         throw fail("the engine refused the install");
+      }
+      if (addon?.appDisabled === true || addon?.userDisabled === true) {
+        await undoReviewChoices(extensionId, written);
+        scheduleActions();
+        throw fail("the extension is installed but disabled; the permission choices were not applied");
       }
       scheduleActions();
       return null;

@@ -720,6 +720,25 @@ check(
   engine.store[SAVE_ID],
 );
 
+const DISABLED_ID = "disabled@astra.test";
+engine.fileInstalls.push({
+  addon: { ...addon, id: DISABLED_ID },
+  async install() {
+    return { id: DISABLED_ID, appDisabled: true };
+  },
+});
+const disabledReview = await WebExtensions.prepareFile({ path: "/tmp/disabled.xpi" });
+const disabledInstall = await WebExtensions.confirm({
+  review_id: disabledReview.review_id,
+  private_windows: true,
+}).catch(error => error);
+check(
+  "an installed but disabled extension is reported without retaining the grant",
+  String(disabledInstall?.message).includes("installed but disabled") &&
+    engine.store[DISABLED_ID]?.permissions.length === 0,
+  disabledInstall,
+);
+
 off();
 console.log(
   `\nwebext permission binding contract: ${failed === 0 ? "PASS" : "FAIL"} (${passed} checks, ${failed} failed)`,
