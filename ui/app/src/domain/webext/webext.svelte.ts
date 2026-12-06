@@ -7,6 +7,7 @@ import {
   type WebExtensionView,
 } from "$shared/ipc/bindings";
 import { events } from "$shared/ipc/native-events";
+import * as notices from "$session/notice.svelte";
 
 let available = $state<boolean | null>(null);
 let installed = $state<WebExtensionView[]>([]);
@@ -204,13 +205,15 @@ export async function confirm(
     );
     if (result.status === "ok") {
       const disabled = result.data?.disabled === true;
+      const warning = disabled
+        ? result.data?.grants_may_remain
+          ? "The extension was installed but is disabled. Some newly granted permissions could not be removed."
+          : "The extension was installed but is disabled."
+        : null;
+      if (warning !== null) notices.show(warning, "data");
       if (pendingReview?.review_id === current.review_id) {
         pendingReview = null;
-        failure = disabled
-          ? result.data?.grants_may_remain
-            ? "The extension was installed but is disabled. Some newly granted permissions could not be removed."
-            : "The extension was installed but is disabled."
-          : null;
+        failure = warning;
       }
       settling = disabled ? null : current.id;
       await refresh();

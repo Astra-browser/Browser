@@ -22,6 +22,11 @@ import {
 
 const REVIEWS = new Map();
 const INSTALLING = new Set();
+const VOLATILE_CLEANUP = new Map();
+const OPTIONAL_GRANTS = [
+  { key: "permissions", name: "internal:privateBrowsingAllowed", before: false },
+  { key: "data_collection", name: "technicalAndInteraction", before: false },
+];
 let _nextReview = 0;
 // The person's pinned toolbar actions. A pref, not a file: it is a view
 // preference, not extension state.
@@ -183,6 +188,35 @@ async function undoReviewChoices(id, written) {
     } catch {
       restored = false;
     }
+  }
+  return restored;
+}
+
+async function clearDisabledGrants(id, grants = []) {
+  if (!id) return true;
+  const pref = `astra.webext.pending-grant-cleanup.${encodeURIComponent(id)}`;
+  const pending = grants.length > 0
+    ? grants.map(({ name }) => name)
+    : VOLATILE_CLEANUP.get(id) ?? JSON.parse(Services.prefs.getStringPref(pref, "[]"));
+  if (!Array.isArray(pending) ||
+      pending.some(name => !OPTIONAL_GRANTS.some(grant => grant.name === name))) {
+    throw fail("the pending extension permission cleanup could not be read");
+  }
+  if (pending.length === 0) return true;
+  if (grants.length > 0) {
+    try {
+      Services.prefs.setStringPref(pref, JSON.stringify(pending));
+    } catch {
+      VOLATILE_CLEANUP.set(id, pending);
+    }
+  }
+  const restored = await undoReviewChoices(
+    id,
+    OPTIONAL_GRANTS.filter(({ name }) => pending.includes(name)),
+  );
+  if (restored) {
+    Services.prefs.clearUserPref(pref);
+    VOLATILE_CLEANUP.delete(id);
   }
   return restored;
 }
@@ -419,9 +453,19 @@ async function prepareNativeReview(install, fromFile) {
   }
   INSTALLING.add(lock);
   try {
+    if (!(await clearDisabledGrants(review.id))) {
+      throw fail("the previous install's new permissions could not be removed");
+    }
     Object.assign(review, await installPermissionDetails(install));
     REVIEWS.set(reviewId, { install, review });
     return review;
+  } catch (error) {
+    try {
+      install.cancel?.();
+    } catch {
+      // Gecko already settled the unused installation.
+    }
+    throw error;
   } finally {
     INSTALLING.delete(lock);
   }
@@ -914,6 +958,9 @@ export const WebExtensions = {
     try {
       const addon = await findAddon(id);
       if (!addon) throw fail("no such extension");
+      if (enabled === true && !(await clearDisabledGrants(id))) {
+        throw fail("the extension stays disabled because new permissions could not be removed");
+      }
       try {
         if (enabled === true) await addon.enable();
         else await addon.disable();
@@ -1019,6 +1066,9 @@ export const WebExtensions = {
     INSTALLING.add(installKey);
     const written = [];
     try {
+      if (!(await clearDisabledGrants(extensionId))) {
+        throw fail("the previous install's new permissions could not be removed");
+      }
       try {
         await writeReviewChoices(extensionId, entry.review, {
           privateWindows: private_windows === true,
@@ -1040,10 +1090,10 @@ export const WebExtensions = {
         throw fail("the engine refused the install");
       }
       if (addon?.appDisabled === true || addon?.userDisabled === true) {
-        const restored = await undoReviewChoices(
+        const restored = await clearDisabledGrants(
           extensionId,
           written.filter(({ before }) => !before),
-        );
+        ).catch(() => false);
         scheduleActions();
         return { disabled: true, grants_may_remain: !restored };
       }

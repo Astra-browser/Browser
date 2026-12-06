@@ -26,6 +26,7 @@ import { HOST, check, passed, failed } from "./lib/harness.mjs";
 // --- the engine surface these modules reach through globals -----------------
 globalThis.Ci = { nsIFile: function NsIFile() {} };
 globalThis.Cc = {};
+const persistedPrefs = new Map();
 globalThis.Services = {
   dirsvc: { get: () => ({ path: "/tmp/astra-f037-contract" }) },
   prefs: {
@@ -36,8 +37,9 @@ globalThis.Services = {
         : name === "extensions.dataCollectionPermissions.enabled"
           ? true
           : fallback,
-    getStringPref: (name, fallback) => fallback,
-    setStringPref: () => {},
+    getStringPref: (name, fallback) => persistedPrefs.get(name) ?? fallback,
+    setStringPref: (name, value) => persistedPrefs.set(name, value),
+    clearUserPref: (name) => persistedPrefs.delete(name),
   },
 };
 globalThis.IOUtils = {
@@ -826,12 +828,37 @@ const retained = await WebExtensions.confirmForReview({
   review_id: retainedReview.review_id,
   private_windows: true,
 });
-engine.refuseWrite = null;
 check(
   "the confirm route reports a disabled install whose new grant could not be removed",
   retained?.disabled === true && retained.grants_may_remain === true &&
     engine.store[RETAINED_ID]?.permissions.includes(PRIVATE),
   retained,
+);
+
+let enabledAfterCleanup = false;
+engine.installs.push({
+  id: RETAINED_ID,
+  installed: true,
+  addon: {
+    id: RETAINED_ID,
+    async enable() { enabledAfterCleanup = true; },
+  },
+});
+const restartedHost = await import(
+  "../../overlay/astra/host/WebExtensions.sys.mjs?clean-restart-fixture"
+);
+const blockedEnable = await restartedHost.WebExtensions.setEnabled({ id: RETAINED_ID }).catch(error => error);
+check(
+  "a later enable stays blocked while the pending grant cannot be removed",
+  !enabledAfterCleanup && String(blockedEnable?.message).includes("stays disabled") &&
+    [...persistedPrefs.keys()].some(key => key.endsWith(encodeURIComponent(RETAINED_ID))),
+);
+engine.refuseWrite = null;
+await restartedHost.WebExtensions.setEnabled({ id: RETAINED_ID });
+check(
+  "enablement retries the cleanup and proceeds after the grant is gone",
+  enabledAfterCleanup && !engine.store[RETAINED_ID].permissions.includes(PRIVATE) &&
+    ![...persistedPrefs.keys()].some(key => key.endsWith(encodeURIComponent(RETAINED_ID))),
 );
 
 off();
