@@ -19,7 +19,33 @@ SOURCE = ROOT / "engine/obj-astra-windows/dist/bin"
 PROBE_ID = "space-review-probe@astra.test"
 
 RUN = """
-const [path, id, done] = arguments;
+const [path, id, signedPath, done] = arguments;
+
+async function replacementConsent(host, manager, permissions, path) {
+  const first = await host.WebExtensions.prepareFile({path});
+  const id = first.id;
+  const token = "internal:privateBrowsingAllowed";
+  const hasGrant = async () => (await permissions.get(id)).permissions.includes(token);
+  try {
+    const installed = await host.WebExtensions.confirmForReview({
+      id, review_id: first.review_id, private_windows: true,
+    });
+    const initialGrant = first.show_private && installed === null && await hasGrant();
+    const replacement = await host.WebExtensions.prepareFile({path});
+    const replacementDefault = replacement.show_private && replacement.private_allowed;
+    const replaced = await host.WebExtensions.confirmForReview({
+      id, review_id: replacement.review_id, private_windows: false,
+    });
+    return {
+      initialGrant,
+      replacementDefault,
+      replacementDecline: replaced === null && !(await hasGrant()),
+    };
+  } finally {
+    await (await manager.getAddonByID(id))?.uninstall();
+  }
+}
+
 
 async function promptHandoff(host) {
   const win = Services.wm.getMostRecentWindow("navigator:browser");
@@ -61,9 +87,6 @@ async function promptHandoff(host) {
   const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
   await AddonManager.readyPromise;
   const file = new FileUtils.File(path);
-  const candidate = await AddonManager.getInstallForFile(file);
-  const signingRequired = candidate.error === AddonManager.ERROR_SIGNEDSTATE_REQUIRED;
-  if (!candidate.error) candidate.cancel();
   const addon = await AddonManager.installTemporaryAddon(file);
   const token = "internal:privateBrowsingAllowed";
   const pref = "astra.webext.pending-grant-cleanup." + encodeURIComponent(id);
@@ -95,7 +118,7 @@ async function promptHandoff(host) {
       grantRemoved: !(await hasGrant()),
       recordCleared: !Services.prefs.prefHasUserValue(pref),
       ...await promptHandoff(host),
-      signingRequired,
+      ...await replacementConsent(host, AddonManager, ExtensionPermissions, signedPath),
     };
   } finally {
     await addon.uninstall();
@@ -153,12 +176,13 @@ def main():
             try:
                 client.cmd("WebDriver:NewSession", {"capabilities": {}})
                 client.cmd("Marionette:SetContext", {"value": "chrome"})
-                result = client.cmd("WebDriver:ExecuteAsyncScript", {"script": RUN, "args": [str(xpi), PROBE_ID]})
+                signed = ROOT / "engine/remote/shared/test/browser/webextensions/amosigned.xpi"
+                result = client.cmd("WebDriver:ExecuteAsyncScript", {
+                    "script": RUN, "args": [str(xpi), PROBE_ID, str(signed)],
+                })
                 value = result.get("value")
                 print(value, flush=True)
-                if not isinstance(value, dict) or len(value) != 10:
-                    raise RuntimeError("Space review probe failed")
-                if not all(value[key] is True for key in value if key != "signingRequired"):
+                if not isinstance(value, dict) or len(value) != 12 or not all(value.values()):
                     raise RuntimeError("Space review probe failed")
             finally:
                 client.f.close()
