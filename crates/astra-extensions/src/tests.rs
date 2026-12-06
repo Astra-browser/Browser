@@ -102,7 +102,7 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
     let source = dir.path().join("probe.crx");
     std::fs::write(&source, fixture_crx()).expect("write");
     let destination = dir.path().join("staged");
-    let staged = crate::stage(&source, Source::Chrome, &destination).expect("stages");
+    let staged = crate::stage(&source, Source::Chrome, &destination, None).expect("stages");
     assert!(std::path::Path::new(&staged.xpi_path).is_file());
     assert_eq!(staged.xpi_sha256.len(), 64);
     assert!(destination.join("report.json").is_file());
@@ -135,8 +135,66 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 
     // Two stages of the same source produce the same XPI hash.
     let second = dir.path().join("staged-2");
-    let staged2 = crate::stage(&source, Source::Chrome, &second).expect("stages twice");
+    let staged2 = crate::stage(&source, Source::Chrome, &second, None).expect("stages twice");
     assert_eq!(staged.xpi_sha256, staged2.xpi_sha256);
+}
+
+#[test]
+fn stage_refuses_a_source_that_changed_after_review() {
+    let dir = tempfile::tempdir().expect("temp");
+    let source = dir.path().join("probe.zip");
+    let manifest = r#"{"manifest_version":3,"name":"Probe","version":"1.0"}"#;
+    std::fs::write(
+        &source,
+        zip(&[
+            ("manifest.json", manifest),
+            ("cs.js", "globalThis.probe = 1;"),
+        ]),
+    )
+    .expect("write");
+    let reviewed = crate::inspect(&source, Source::File).expect("inspects");
+
+    // The provider replaces the file while the review is open.
+    std::fs::write(
+        &source,
+        zip(&[
+            ("manifest.json", manifest),
+            ("cs.js", "globalThis.probe = 2;"),
+        ]),
+    )
+    .expect("swap");
+    let destination = dir.path().join("staged");
+    let refused = crate::stage(
+        &source,
+        Source::File,
+        &destination,
+        Some(&reviewed.package_sha256),
+    );
+    assert!(
+        matches!(refused, Err(crate::ExtensionsError::Stage(_))),
+        "{refused:?}"
+    );
+    assert!(!destination.exists(), "a refused stage writes nothing");
+
+    // The replacement stages only under its own digest.
+    let current = crate::inspect(&source, Source::File).expect("inspects the replacement");
+    assert_ne!(current.package_sha256, reviewed.package_sha256);
+    let staged = crate::stage(
+        &source,
+        Source::File,
+        &destination,
+        Some(&current.package_sha256),
+    )
+    .expect("stages the reviewed bytes");
+    assert_eq!(staged.report.package_sha256, current.package_sha256);
+
+    // An empty digest is not "no opinion"; it must never stage unverified.
+    let blank = crate::stage(&source, Source::File, &dir.path().join("blank"), Some(""));
+    assert!(
+        matches!(blank, Err(crate::ExtensionsError::Stage(_))),
+        "{blank:?}"
+    );
+    assert!(!dir.path().join("blank").exists());
 }
 
 #[test]
@@ -155,7 +213,7 @@ fn a_directory_package_hashes_every_file() {
     let report = crate::inspect(&source, Source::Chrome).expect("inspects");
     assert_eq!(report.format, PackageFormat::Directory);
     let destination = dir.path().join("staged");
-    let staged = crate::stage(&source, Source::Chrome, &destination).expect("stages");
+    let staged = crate::stage(&source, Source::Chrome, &destination, None).expect("stages");
     assert_eq!(staged.report.package_sha256, report.package_sha256);
 
     let bytes = std::fs::read(&staged.xpi_path).expect("read xpi");

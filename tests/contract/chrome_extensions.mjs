@@ -243,6 +243,30 @@ async function confirmSwap(reviewedReport, stagedReport) {
   }
 }
 
+// The rows below that reach the install boundary now pass an artifact
+// verification first, so model the staged bytes as the ones staging reported.
+// The refused rows never get that far: they stop at the reviewed-hash check.
+globalThis.Cc = {};
+globalThis.IOUtils = {
+  async write() {},
+  async readJSON() {
+    throw new Error("absent");
+  },
+  async writeJSON() {},
+  async makeDirectory() {},
+  async move() {},
+  async getChildren() {
+    return [];
+  },
+  async stat() {
+    return { size: 1 };
+  },
+  async remove() {},
+  async computeHexDigest() {
+    return "a".repeat(64);
+  },
+};
+
 const gained = await confirmSwap(reviewed, widened);
 check("the swapped package is reviewed as storage-only", !gained.review.warnings.includes(ALL_SITES));
 check("a package that gains a grant after review is refused", String(gained.error?.code) === "review_mismatch", gained.error);
@@ -351,6 +375,7 @@ for (const unsafeId of ["..", "../..", "a/b", "a\\b", "", "\u0000", "victim@chro
 // The sink itself: drive confirm with a forged version and watch every path
 // IOUtils is asked to delete recursively.
 const removeCalls = [];
+const movedTo = [];
 const packagesDeletes = () =>
   removeCalls.filter((call) => call.target.startsWith(`${PACKAGES}/`));
 globalThis.Cc = {};
@@ -361,12 +386,20 @@ globalThis.IOUtils = {
   },
   async writeJSON() {},
   async makeDirectory() {},
-  async move() {},
+  async move(_source, target) {
+    movedTo.push(target);
+  },
   async getChildren() {
     return [];
   },
   async stat() {
     throw new Error("absent");
+  },
+  // The artifact these rows install is the one staging reported, so the
+  // integrity gate in front of the move is satisfied and the store sink is
+  // what the rows exercise.
+  async computeHexDigest() {
+    return reviewed.package_sha256;
   },
   async remove(target, options) {
     removeCalls.push({ target: String(target), recursive: options?.recursive === true });
@@ -432,19 +465,374 @@ const safeError = await confirmForged("1.0", SAFE_ID);
 check("a safe version reaches the install boundary", String(safeError?.code) === "unavailable", safeError);
 check(
   "the safe install deletes only its own package directory",
-  packagesDeletes().length > 0 &&
-    packagesDeletes().every((call) => call.recursive && call.target === `${PACKAGES}/${SAFE_ID}/1.0`),
+  movedTo.length === 1 &&
+    movedTo[0].startsWith(`${PACKAGES}/${SAFE_ID}/install-`) &&
+    packagesDeletes().length === 1 &&
+    packagesDeletes().every((call) => call.recursive && call.target === movedTo[0]),
   removeCalls,
 );
 check(
   "no recursive delete leaves the package store or the staging area",
   removeCalls.every(
     (call) =>
-      call.target === `${PACKAGES}/${SAFE_ID}/1.0` || call.target.startsWith(STAGING_ROOT),
+      call.target === movedTo[0] || call.target.startsWith(STAGING_ROOT),
   ),
   removeCalls,
 );
 
+// --- F-026: the artifact installed is the one that was reviewed ------------
+// `confirm` stages a copy and then installs whatever file sits at the staged
+// path. A writer that replaces that file between staging and install (or
+// replaces a stored package before the next startup restore) would otherwise
+// run code, and request permissions, under the reviewed package's provenance.
+const F026_ID = "f026@chrome.astra";
+const F026_PACKAGE = "a".repeat(64);
+const F026_REPLACEMENT = "b".repeat(64);
+let placedDigest;
+const f026Report = {
+  ...reviewed,
+  identity: { install_id: F026_ID, chrome_id: null, kind: "chrome_key" },
+  package_sha256: F026_PACKAGE,
+  manifest: { ...reviewed.manifest, version: "1.0" },
+  adapted_manifest: { ...reviewed.adapted_manifest, version: "1.0" },
+};
+const artifactInstalls = [];
+const uninstalls = [];
+const removedPaths = [];
+const digestByPath = new Map();
+const confirmPayloads = [];
+let addonPresent = false;
+let recordsDoc = null;
+let refuseRecordWrite = false;
+let refuseMarkerWrite = false;
+let refuseUninstall = false;
+let refuseInstall = false;
+let pauseDigest = null;
+const replacementMarkers = new Map();
+globalThis.IOUtils = {
+  async write() {},
+  async exists(target) {
+    return replacementMarkers.has(String(target));
+  },
+  async readJSON(target) {
+    if (replacementMarkers.has(String(target))) {
+      return replacementMarkers.get(String(target));
+    }
+    if (!recordsDoc) throw new Error("absent");
+    return structuredClone(recordsDoc);
+  },
+  async writeJSON(target, value, options) {
+    if (options?.flush !== true) throw new Error("package state must be flushed");
+    if (String(target).endsWith("/replacement.json")) {
+      if (refuseMarkerWrite) throw new Error("profile write refused");
+      replacementMarkers.set(String(target), value);
+      return;
+    }
+    if (refuseRecordWrite) throw new Error("profile write refused");
+    recordsDoc = structuredClone(value);
+  },
+  async makeDirectory() {},
+  async move(_source, target) {
+    digestByPath.set(`${target}/package.xpi`, placedDigest);
+  },
+  async getChildren(base) {
+    return [...replacementMarkers.keys()].filter(name => name.startsWith(`${base}/`));
+  },
+  async stat() {
+    return { size: 1 };
+  },
+  async remove(target, options) {
+    removedPaths.push({ target: String(target), recursive: options?.recursive === true });
+    digestByPath.delete(`${target}/package.xpi`);
+    replacementMarkers.delete(String(target));
+  },
+  async computeHexDigest(target) {
+    await pauseDigest?.(target);
+    const digest = digestByPath.get(String(target));
+    if (!digest) throw new Error("absent");
+    return digest;
+  },
+};
+globalThis.ChromeUtils = {
+  importESModule(name) {
+    if (name.includes("AddonManager")) {
+      return {
+        AddonManager: {
+          readyPromise: Promise.resolve(),
+          async getAddonByID(id) {
+            return addonPresent
+              ? {
+                  id,
+                  async uninstall() {
+                    if (refuseUninstall) throw new Error("engine refused uninstall");
+                    uninstalls.push(id);
+                    addonPresent = false;
+                  },
+                }
+              : null;
+          },
+          async installTemporaryAddon(file) {
+            if (refuseInstall) throw new Error("engine refused install");
+            artifactInstalls.push(file.path);
+            addonPresent = true;
+          },
+          async getInstallForFile() {
+            return null;
+          },
+        },
+      };
+    }
+    if (name.includes("FileUtils")) {
+      return {
+        FileUtils: {
+          File: class {
+            constructor(pathname) {
+              this.path = pathname;
+            }
+          },
+        },
+      };
+    }
+    if (name.includes("IOUtils")) return { IOUtils: globalThis.IOUtils };
+    throw new Error(name);
+  },
+};
+async function confirmArtifact({ stagedDigest, fileDigest, finalDigest = fileDigest }) {
+  const staging = `${STAGING_ROOT}/chrome-review-f026`;
+  confirmPayloads.length = 0;
+  digestByPath.set(`${staging}/package.xpi`, fileDigest);
+  placedDigest = finalDigest;
+  mod.__setCoreCallForTests((name, payload) => {
+    if (name === "extensions.inspect") return { report: f026Report };
+    if (name === "extensions.stage") {
+      confirmPayloads.push(payload);
+      return {
+        staged: {
+          report: f026Report,
+          xpi_path: `${staging}/package.xpi`,
+          xpi_sha256: stagedDigest,
+          work_dir: staging,
+        },
+      };
+    }
+    throw new Error(`unexpected core call ${name}`);
+  });
+  const review = await mod.ChromeExtensions.prepareFile({ path: "/tmp/f026.zip", source: "chrome" });
+  try {
+    await mod.ChromeExtensions.confirm({ review_id: review.review_id });
+    return { review, error: null };
+  } catch (error) {
+    return { review, error };
+  }
+}
+
+artifactInstalls.length = 0;
+const boundOk = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("staging is asked for the digest the review approved", confirmPayloads[0]?.expected_sha256 === F026_PACKAGE, confirmPayloads[0]);
+check("a matching artifact reaches the install boundary", boundOk.error === null, boundOk.error);
+check("the install reads the staged artifact once", artifactInstalls.length === 1, artifactInstalls);
+
+artifactInstalls.length = 0;
+addonPresent = false;
+const swappedArtifact = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_REPLACEMENT });
+check(
+  "an artifact that changed after staging is refused",
+  String(swappedArtifact.error?.code) === "package_mismatch",
+  swappedArtifact.error,
+);
+check("a replaced artifact never reaches AddonManager", artifactInstalls.length === 0, artifactInstalls);
+
+artifactInstalls.length = 0;
+addonPresent = false;
+const digestless = await confirmArtifact({ stagedDigest: "", fileDigest: F026_PACKAGE });
+check("an artifact without a digest is refused", String(digestless.error?.code) === "stage_failed", digestless.error);
+check("an undigested artifact never reaches AddonManager", artifactInstalls.length === 0, artifactInstalls);
+
+// --- F-026 at startup: a replaced stored package is not restored ----------
+const storedRecord = {
+  install_id: F026_ID,
+  name: "Probe",
+  version: "1.0",
+  xpi_path: `${PACKAGES}/${F026_ID}/1.0/package.xpi`,
+  work_dir: `${PACKAGES}/${F026_ID}/1.0`,
+  package_sha256: F026_PACKAGE,
+  xpi_sha256: F026_PACKAGE,
+  persistence: "session",
+  enabled: true,
+};
+function storedRecords() {
+  return { version: 1, records: { [F026_ID]: { ...storedRecord } } };
+}
+artifactInstalls.length = 0;
+addonPresent = false;
+recordsDoc = storedRecords();
+digestByPath.clear();
+digestByPath.set(storedRecord.xpi_path, F026_REPLACEMENT);
+mod.__resetChromeExtensionsForTests();
+const replacedRestore = await mod.ChromeExtensions.restore();
+check("a stored package that changed is not restored", replacedRestore.restored === 0 && replacedRestore.failed === 1, replacedRestore);
+check("the replaced stored package never reaches AddonManager", artifactInstalls.length === 0, artifactInstalls);
+
+artifactInstalls.length = 0;
+addonPresent = false;
+recordsDoc = storedRecords();
+digestByPath.clear();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
+mod.__resetChromeExtensionsForTests();
+const matchedRestore = await mod.ChromeExtensions.restore();
+check("the unchanged stored package is restored", matchedRestore.restored === 1 && matchedRestore.failed === 0, matchedRestore);
+check("the restore re-installs the stored artifact", artifactInstalls.length === 1, artifactInstalls);
+
+artifactInstalls.length = 0;
+addonPresent = false;
+recordsDoc = { version: 1, records: { [F026_ID]: { ...storedRecord, xpi_sha256: "" } } };
+digestByPath.clear();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
+mod.__resetChromeExtensionsForTests();
+const legacyRestore = await mod.ChromeExtensions.restore();
+check("a record without a package digest is not restored", legacyRestore.restored === 0 && legacyRestore.failed === 1, legacyRestore);
+check("an undigested record never reaches AddonManager", artifactInstalls.length === 0, artifactInstalls);
+
+// The digest is checked before the previous copy is touched: a replaced
+// artifact must leave the installed extension in place.
+artifactInstalls.length = 0;
+uninstalls.length = 0;
+removedPaths.length = 0;
+addonPresent = true;
+recordsDoc = storedRecords();
+mod.__resetChromeExtensionsForTests();
+const replacedExisting = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_REPLACEMENT });
+check(
+  "a replaced artifact is refused before the previous copy is removed",
+  String(replacedExisting.error?.code) === "package_mismatch",
+  replacedExisting.error,
+);
+check("a replaced artifact leaves the previous copy installed", uninstalls.length === 0, uninstalls);
+check(
+  "a replaced artifact is refused before the stored package is deleted",
+  removedPaths.every((call) => call.target !== `${PACKAGES}/${F026_ID}/1.0`),
+  removedPaths,
+);
+
+// A file that changes between the pre-move check and the path AddonManager
+// reads is refused too, while the previous package remains restorable.
+artifactInstalls.length = 0;
+uninstalls.length = 0;
+addonPresent = true;
+recordsDoc = storedRecords();
+mod.__resetChromeExtensionsForTests();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
+const movedThenChanged = await confirmArtifact({
+  stagedDigest: F026_PACKAGE,
+  fileDigest: F026_PACKAGE,
+  finalDigest: F026_REPLACEMENT,
+});
+check(
+  "an artifact changed after the move is refused",
+  String(movedThenChanged.error?.code) === "package_mismatch",
+  movedThenChanged.error,
+);
+check("a changed-after-move artifact never reaches AddonManager", artifactInstalls.length === 0, artifactInstalls);
+check(
+  "a refused replacement preserves the previous package and restore record",
+  digestByPath.get(storedRecord.xpi_path) === F026_PACKAGE &&
+    recordsDoc.records[F026_ID].xpi_path === storedRecord.xpi_path && uninstalls.length === 0,
+  recordsDoc,
+);
+
+// Positive control for the row above: the same scenario with the artifact the
+// review approved does remove the previous copy, so `uninstalls` is measuring.
+artifactInstalls.length = 0;
+uninstalls.length = 0;
+addonPresent = true;
+recordsDoc = storedRecords();
+mod.__resetChromeExtensionsForTests();
+const unchangedExisting = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check(
+  "an unchanged artifact replaces the previous copy",
+  unchangedExisting.error === null && uninstalls.length === 1 && artifactInstalls.length === 1,
+  { error: unchangedExisting.error, uninstalls, artifactInstalls },
+);
+
+artifactInstalls.length = 0;
+uninstalls.length = 0;
+addonPresent = true;
+recordsDoc = storedRecords();
+refuseMarkerWrite = true;
+mod.__resetChromeExtensionsForTests();
+const markerRefused = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("a refusal to mark the previous package stops the replacement",
+  markerRefused.error?.code === "record_failed" && uninstalls.length === 0 && artifactInstalls.length === 0);
+refuseMarkerWrite = false;
+
+refuseUninstall = true;
+const uninstallRefused = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("an uninstall refusal leaves the previous package active",
+  uninstallRefused.error?.code === "install_failed" && addonPresent);
+refuseUninstall = false;
+addonPresent = false;
+mod.__resetChromeExtensionsForTests();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
+const restoredAfterRefusal = await mod.ChromeExtensions.restore();
+check("startup restores the previous package after uninstall was refused",
+  restoredAfterRefusal.restored === 1 && artifactInstalls[0] === storedRecord.xpi_path);
+
+refuseInstall = true;
+const installRefused = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("a rejected replacement reports failure after removal",
+  installRefused.error?.code === "install_failed" && !addonPresent);
+refuseInstall = false;
+mod.__resetChromeExtensionsForTests();
+const restoredAfterInstallFailure = await mod.ChromeExtensions.restore();
+check("startup can restore the previous package after a rejected replacement",
+  restoredAfterInstallFailure.restored === 1);
+
+addonPresent = false;
+artifactInstalls.length = 0;
+let resumeDigest;
+let digestStarted;
+const digestWaiting = new Promise(resolve => { digestStarted = resolve; });
+pauseDigest = async target => {
+  if (target !== storedRecord.xpi_path) return;
+  await new Promise(resolve => {
+    resumeDigest = resolve;
+    digestStarted();
+  });
+};
+const restoring = mod.ChromeExtensions.restore();
+await digestWaiting;
+try {
+  const concurrent = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+  check("confirmation waits for another attempt while the same extension is restoring",
+    concurrent.error?.code === "install_busy" && artifactInstalls.length === 0);
+} finally {
+  pauseDigest = null;
+  resumeDigest();
+  await restoring;
+}
+artifactInstalls.length = 0;
+
+refuseRecordWrite = true;
+mod.__resetChromeExtensionsForTests();
+digestByPath.set(storedRecord.xpi_path, F026_PACKAGE);
+const recordRefused = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("a failure to save the replacement record is reported", recordRefused.error?.code === "record_failed");
+check("the replacement was the only package passed to the engine", artifactInstalls.length === 1);
+const liveReplacement = await mod.ChromeExtensions.record({ id: F026_ID });
+check("a failed save keeps the running replacement metadata in memory",
+  liveReplacement.xpi_path === artifactInstalls[0] && recordsDoc.records[F026_ID].xpi_path === storedRecord.xpi_path);
+const secondRefusal = await confirmArtifact({ stagedDigest: F026_PACKAGE, fileDigest: F026_PACKAGE });
+check("a later failed save still leaves the persisted package retired",
+  secondRefusal.error?.code === "record_failed" && artifactInstalls.length === 2);
+refuseRecordWrite = false;
+addonPresent = false;
+mod.__resetChromeExtensionsForTests();
+const blockedRestore = await mod.ChromeExtensions.restore();
+check("startup does not restore the superseded package after a record write fails",
+  blockedRestore.failed === 1 && blockedRestore.restored === 0 && artifactInstalls.length === 2);
+
+recordsDoc = null;
+delete globalThis.ChromeUtils;
 delete globalThis.IOUtils;
 delete globalThis.Cc;
 if (stubProfile) {
