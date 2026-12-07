@@ -178,10 +178,23 @@ function main() {
   }
 
   const groups = groupFiles(targets);
+  const refusedTargets = targets.filter(
+    (file) => resolveContainedFile(ROOT, join(ROOT, file)) === null,
+  );
   const correctionsFiles = groups.corrections.filter(
     (file) => resolveContainedFile(ROOT, join(ROOT, file)) !== null,
   );
   const steps = [
+    {
+      name: "containment",
+      files: refusedTargets,
+      run: () => {
+        console.error(
+          `check-fast: refusing targets that are not contained regular files: ${refusedTargets.join(", ")}`,
+        );
+        return 1;
+      },
+    },
     {
       name: "typecheck",
       files: groups.typecheck,
