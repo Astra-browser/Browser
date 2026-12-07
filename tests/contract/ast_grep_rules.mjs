@@ -419,12 +419,12 @@ check(
 
 const earlierComment = fixture(
   "src/EarlierComment.svelte",
-  '<script lang="ts">\n// setup\nconst value = 1; // end\n</script><p>{value as any}</p>\n',
+  '<script lang="ts">\n// setup\nconst value = 1; // end</script><p>{value as any}</p>\n',
 );
 check(
   "an earlier line comment does not hide a terminal one",
   scanFiles({ files: [earlierComment], rules: ["adr-0001-"] }).some(
-    (finding) => finding.rule === "any" && finding.line === 4,
+    (finding) => finding.rule === "any" && finding.line === 3,
   ),
 );
 
