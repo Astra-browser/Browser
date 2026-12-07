@@ -314,17 +314,13 @@ pub(crate) fn bookmarks(profile: &Path) -> Result<Vec<ImportNode>, ImportError> 
     };
     let mut nodes = roots
         .get("toolbar_____")
-        .map(|id| tree.children(*id, 0))
-        .unwrap_or_default();
+        .map_or_default(|id| tree.children(*id, 0));
     for (guid, title) in [
         ("menu________", "Bookmarks Menu"),
         ("unfiled_____", "Other Bookmarks"),
         ("mobile______", "Mobile Bookmarks"),
     ] {
-        let inside = roots
-            .get(guid)
-            .map(|id| tree.children(*id, 0))
-            .unwrap_or_default();
+        let inside = roots.get(guid).map_or_default(|id| tree.children(*id, 0));
         if !inside.is_empty() {
             nodes.push(ImportNode::Folder {
                 title: title.into(),

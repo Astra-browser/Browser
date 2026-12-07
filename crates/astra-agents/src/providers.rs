@@ -1072,8 +1072,7 @@ impl ModelProvider for EchoProvider {
         let text = req
             .messages
             .last()
-            .map(|message| format!("echo: {}", message.content))
-            .unwrap_or_default();
+            .map_or_default(|message| format!("echo: {}", message.content));
         Ok(ChatResponse {
             text,
             tool_calls: Vec::new(),

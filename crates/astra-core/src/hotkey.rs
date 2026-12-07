@@ -270,10 +270,11 @@ mod platform {
 mod platform {
     use super::{HotkeyError, Shortcut};
 
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     pub struct HotkeyService;
 
     impl HotkeyService {
+        #[must_use]
         pub fn new() -> Self {
             Self
         }
