@@ -164,12 +164,20 @@ if (-not $SkipZip) {
     $zip = Join-Path $Out "$name.zip"
     if (Test-Path $zip) { Remove-Item $zip -Force }
     Write-Host "== zip $zip"
-    $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
-    if ($tar) {
-        & $tar.Source -a -c -f $zip -C $stageRoot Astra
+    # Git Bash puts MSYS tar first on PATH, and it reads "E:" as a remote host.
+    # Use the Windows bsdtar that knows about drive letters.
+    $windowsTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path $windowsTar) {
+        & $windowsTar -a -c -f $zip -C $stageRoot Astra
         if ($LASTEXITCODE -ne 0) { throw "tar failed with exit code $LASTEXITCODE" }
     } else {
-        Compress-Archive -Path (Join-Path $stageRoot 'Astra') -DestinationPath $zip -CompressionLevel Optimal
+        $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+        if ($tar) {
+            & $tar.Source -a -c -f $zip -C $stageRoot Astra
+            if ($LASTEXITCODE -ne 0) { throw "tar failed with exit code $LASTEXITCODE" }
+        } else {
+            Compress-Archive -Path (Join-Path $stageRoot 'Astra') -DestinationPath $zip -CompressionLevel Optimal
+        }
     }
 
     $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()

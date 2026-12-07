@@ -928,6 +928,9 @@ fn cmd_config(root: &Path, os: &str, branding: &str, objdir: Option<&str>) -> Re
                 }
             }
         }
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            candidates.push(format!("{home}/.mozbuild/sysroot-wasm32-wasi"));
+        }
         candidates.push("D:/astra-build/wasi-34/wasi-sysroot-34.0".into());
         candidates.push("D:/astra-build/wasi/wasi-sysroot".into());
         candidates.push("C:/tools/wasi-sysroot".into());
@@ -1847,20 +1850,37 @@ fn cmd_import(root: &Path, check_only: bool, os: &str) -> Result<(), String> {
             let mozconfig = env::var("MOZCONFIG")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| root.join("out/mozconfig.windows"));
+            // MSYS2 logs in as MSYS and drops USERPROFILE, so both config.guess
+            // (host msys) and Python's Path.home() fail unless the shell script
+            // restores them. cmd.exe mangles nested quotes, so the commands go
+            // through a .sh/.bat pair like the build path.
             let script = format!(
-                "cd {} && export MOZCONFIG={} && ./mach vendor rust --ignore-modified",
+                "set -e\n\
+                 export MSYSTEM=MINGW64\n\
+                 export USERPROFILE=\"$(cygpath -w \"$HOME\")\"\n\
+                 export MOZBUILD_STATE_PATH=\"$(cygpath -w \"$HOME/.mozbuild\")\"\n\
+                 export ProgramFiles=\"${{PROGRAMFILES:-C:/Program Files}}\"\n\
+                 export ProgramW6432=\"${{PROGRAMW6432:-$ProgramFiles}}\"\n\
+                 cd {} && export MOZCONFIG={} && ./mach vendor rust --ignore-modified --force\n",
                 to_msys_path(&engine),
                 to_msys_path(&mozconfig)
             );
+            let script_path = root.join("out").join(".forge-import-windows.sh");
+            if let Some(parent) = script_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::write(&script_path, script)
+                .map_err(|e| format!("import: write {}: {e}", script_path.display()))?;
+            let bat_path = root.join("out").join(".forge-import-windows.bat");
+            let bat = format!(
+                "@call C:\\mozilla-build\\start-shell.bat -no-start -defterm -c \"bash {}\"\r\n",
+                to_msys_path(&script_path)
+            );
+            fs::write(&bat_path, bat)
+                .map_err(|e| format!("import: write {}: {e}", bat_path.display()))?;
             Command::new("cmd")
-                .args([
-                    "/C",
-                    "C:\\mozilla-build\\start-shell.bat",
-                    "-no-start",
-                    "-defterm",
-                    "-c",
-                ])
-                .arg(script)
+                .arg("/C")
+                .arg(&bat_path)
                 .output()
                 .map_err(|e| format!("spawn MozillaBuild: {e}"))
         }
@@ -2238,13 +2258,7 @@ fn cmd_build(root: &Path, os: &str, faster: bool, jobs: Option<&str>) -> Result<
     }
     let sccache = std::env::var("SCCACHE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if os == "windows" {
-                PathBuf::from("D:/astra-build/sccache")
-            } else {
-                root.join("out/sccache")
-            }
-        });
+        .unwrap_or_else(|_| root.join("out/sccache"));
     let mut mach_args: Vec<String> = vec!["build".into()];
     if faster {
         mach_args.push("faster".into());
@@ -2303,8 +2317,20 @@ fn cmd_build(root: &Path, os: &str, faster: bool, jobs: Option<&str>) -> Result<
         }
         let nasm_dir = std::env::var("ASTRA_NASM_DIR").unwrap_or_else(|_| "C:\\tools\\nasm".into());
         let mut script = String::from("set -e\n");
+        // MSYS2 logs in as MSYS, which makes config.guess report an unknown
+        // "msys" host, and drops USERPROFILE, which Windows Python's
+        // Path.home() needs before mach can create its state directory.
+        script.push_str(
+            "export MSYSTEM=MINGW64\n\
+             export USERPROFILE=\"$(cygpath -w \"$HOME\")\"\n\
+             export MOZBUILD_STATE_PATH=\"$(cygpath -w \"$HOME/.mozbuild\")\"\n\
+             export ProgramFiles=\"${PROGRAMFILES:-C:/Program Files}\"\n\
+             export ProgramW6432=\"${PROGRAMW6432:-$ProgramFiles}\"\n",
+        );
         script.push_str(&format!(
-            "export PATH=\"/c/Program Files/LLVM/bin:{}:$PATH\"\n",
+            "export PATH=\"$HOME/.mozbuild/sccache:/c/Program Files/LLVM/bin:{}:$PATH\"\n\
+             export NASM=\"{}/nasm.exe\"\n",
+            to_msys_path(Path::new(&nasm_dir)),
             to_msys_path(Path::new(&nasm_dir))
         ));
         let _ = fs::create_dir_all(&sccache);

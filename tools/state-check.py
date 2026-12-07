@@ -10,7 +10,7 @@ import re, sys
 
 path = "docs/astra/STATE.md"
 rows = []
-for line in open(path).read().splitlines():
+for line in open(path, encoding="utf-8").read().splitlines():
     m = re.match(r"\|\s*(P\d+-T\d+[a-z]?)\s*\|\s*(.*?)\s*\|\s*(todo|doing|blocked|done)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|\s*(.*?)\s*\|$", line)
     if m:
         rows.append(m.groups())
