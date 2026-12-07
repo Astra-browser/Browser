@@ -265,8 +265,7 @@ impl TempFile {
             // never briefly world-readable.
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             }
             match options.open(&path) {
                 Ok(file) => {

@@ -729,9 +729,8 @@ mod tests {
                 "#!/bin/sh\nif [ -n \"${PATH+x}\" ]; then echo path-present; fi\nif [ -n \"${USER+x}\" ]; then echo user-present; fi\n",
             )
             .expect("mock gh");
-            use std::os::unix::fs::PermissionsExt;
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
-            perms.set_mode(0o755);
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
         #[cfg(windows)]
@@ -801,9 +800,8 @@ mod tests {
                 "#!/bin/sh\nprintf 'mock-gh:'; printf ' %s' \"$@\"; printf '\\n'",
             )
             .expect("mock gh");
-            use std::os::unix::fs::PermissionsExt;
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
-            perms.set_mode(0o755);
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
         let tool = GhTool::new(LiveCliRunner::new(bin.to_string_lossy().to_string()));
@@ -848,9 +846,8 @@ mod tests {
         std::fs::write(&bin, if windows_mode { windows } else { unix }).expect("mock gh");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
-            perms.set_mode(0o755);
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
         bin
