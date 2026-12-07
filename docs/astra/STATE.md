@@ -3339,3 +3339,20 @@ hashes to the `crx_id` the signed header names in every one of them.
 | Task | State | Branch | Notes |
 |---|---|---|---|
 | SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |
+
+## Closed-bug promises: a locked regression test cannot be edited away (#118, 2026-12-07, `chore/promises-lock`)
+
+`tools/promises.mjs` reads `promises.lock` and fails the build when a locked
+regression test is deleted, renamed or changed. Each row is
+`issue / hash / file / test`; the hash covers the test call and the titles of its
+enclosing `describe` blocks, with whitespace, comments, trailing commas and quote
+style normalised away, so a reformat passes while a loosened assertion fails.
+The lock ships empty and is never retro-filled. A deliberate assertion change
+is repaired with `--update <issue>`; a rename or move changes the test's
+identity, so delete the stale row and `--add` the new name/path in the same PR,
+naming the reason. There is no suppression flag; deleting the check is an
+ADR-level decision.
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-118 | Locked promises for closed-bug regression tests | doing | orchestrator-lane | chore/promises-lock | Adds `tools/promises.mjs`, `promises.lock`, `tests/contract/promises.mjs`, the `promises` CI job and the `bun run check` entry. Contract suite proves delete, rename and loosened assertions fail and a reformat passes. |

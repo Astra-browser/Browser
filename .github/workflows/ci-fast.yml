@@ -53,6 +53,17 @@ jobs:
         with:
           node-version: "24"
       - run: node tools/corrections.mjs
+  promises:
+    # ADR-0002: a closed bug's regression test is a promise. Deleting, renaming
+    # or weakening a test locked in promises.lock fails the build; the lock is
+    # data, so this needs no install or engine build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node tools/promises.mjs
   setup-dry-run:
     # The public install path stays one command. A dry run checks the script's
     # plan, options and platform bridge without installing or building.

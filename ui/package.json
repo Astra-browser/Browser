@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "bun run --filter @astra/frame check && node ../tools/no-any.mjs && node ../tools/comment-rules.mjs",
+    "check": "bun run --filter @astra/frame check && node ../tools/no-any.mjs && node ../tools/comment-rules.mjs && node ../tools/promises.mjs",
     "typecheck": "bun run --filter @astra/frame typecheck && node ../tools/no-any.mjs && node ../tools/comment-rules.mjs",
     "build": "bun run --filter @astra/frame build",
     "test": "bun run --filter @astra/frame test"
