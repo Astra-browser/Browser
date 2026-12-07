@@ -24,7 +24,8 @@ import { frameConfig } from "./vite.frame.ts";
 
 // The bridge ships source (exports -> src/index.ts, no dist build), so the
 // shim alias points at source like every other alias in this repo.
-const shim = fileURLToPath(new URL("../packages/bridge/src/tauri-shim.ts", import.meta.url));
+const bridgeSource = new URL("../packages/bridge/src/", import.meta.url);
+const shim = fileURLToPath(new URL("tauri-shim.ts", bridgeSource));
 
 const base = frameConfig(["browser"]);
 const baseBuild = base.build ?? {};
@@ -49,6 +50,7 @@ export default defineConfig({
     ...base.resolve,
     alias: {
       ...alias,
+      "@astra/bridge": fileURLToPath(new URL("index.ts", bridgeSource)),
       "@tauri-apps/api/core": shim,
       "@tauri-apps/api/event": shim,
       "@tauri-apps/api/window": shim,
