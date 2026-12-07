@@ -39,7 +39,9 @@ subscription closes or the window tears down. A generation and request fence
 drops a read that completes after release or is superseded by a newer one, each
 surface releases only its own subscription handle, a subscription that stops
 being renewed expires after five intervals, and a sample older than three
-intervals stops feeding pressure. The timer keeps one process read in flight,
+intervals stops feeding pressure. The handle is a random capability, tab
+collection falls back to the top window's `gBrowser`, and a browser the module
+cannot classify is treated as private and redacted. The timer keeps one process read in flight,
 so a read slower than the cadence finishes instead of being superseded forever;
 the marker survives release, so a restart cannot open a second read.
 A private row's title and URL are redacted at the host boundary, and the
@@ -51,12 +53,13 @@ field and the `estimated_saved_kb` metric are deleted; `SLEEPING.md` describes
 the measured input instead. The Settings Performance page renders the rows
 (`PerformanceUsage.svelte`).
 
-**Verification.** `node tests/contract/performance_attribution.mjs` **49/49**
+**Verification.** `node tests/contract/performance_attribution.mjs` **52/52**
 (including a late completion after release, a superseded request, a slow read
 that must not be overlapped, a restart that keeps one read in flight, a stale
-sample, an orphaned lease, an unknown subscription, unequal frame weights and
-private-row redaction);
-full contracts **88 passed / 1 skipped / 0 failed** (5492 checks);
+sample, an orphaned lease, an unknown subscription, unequal frame weights,
+private-row redaction, the top-window `gBrowser` fallback and fail-closed
+privacy classification);
+full contracts **88 passed / 1 skipped / 0 failed** (5495 checks);
 `node tools/promises.mjs` clean; `cargo clippy -p astra-core --all-targets
 -- -D warnings` clean; `cargo fmt --all --check` clean; `node
 tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;

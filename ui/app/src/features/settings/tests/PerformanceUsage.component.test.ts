@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from "vitest";
+﻿import { beforeEach, expect, test, vi } from "vitest";
 import { render } from "vitest-browser-svelte";
 import PerformanceUsage from "../components/PerformanceUsage.svelte";
 
@@ -37,7 +37,7 @@ vi.mock("$shared/ipc/bindings", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  view.start.mockResolvedValue({ running: true, subscribers: 1, subscription: 7 });
+  view.start.mockResolvedValue({ running: true, subscribers: 1, subscription: "sub-7" });
   view.stop.mockResolvedValue({ running: false, subscribers: 0, released: true });
   view.nextUsage = null;
   view.usage.tabs = [];
@@ -76,7 +76,7 @@ test("shows measured rows and releases the sampler when it closes", async () => 
 
   await screen.unmount();
   expect(view.stop).toHaveBeenCalledTimes(1);
-  expect(view.stop).toHaveBeenCalledWith(7);
+  expect(view.stop).toHaveBeenCalledWith("sub-7");
 });
 
 test("states the empty case when no tab has a content process", async () => {
@@ -106,7 +106,7 @@ test("offers a retry after startup fails", async () => {
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Graphics process"));
   expect(view.start).toHaveBeenCalledTimes(2);
   await screen.unmount();
-  expect(view.stop).toHaveBeenCalledWith(7);
+  expect(view.stop).toHaveBeenCalledWith("sub-7");
 });
 
 test("reacquires a subscription the host expired", async () => {
@@ -132,7 +132,7 @@ test("reacquires a subscription the host expired", async () => {
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Video site"));
   expect(view.start).toHaveBeenCalledTimes(2);
   await screen.unmount();
-  expect(view.stop).toHaveBeenCalledWith(7);
+  expect(view.stop).toHaveBeenCalledWith("sub-7");
 });
 
 test("ignores a stale running:false response after re-acquiring", async () => {
@@ -146,8 +146,8 @@ test("ignores a stale running:false response after re-acquiring", async () => {
   view.nextUsage = (subscription) =>
     new Promise((resolve) => pending.push({ resolve, subscription }));
   view.start
-    .mockResolvedValueOnce({ running: true, subscribers: 1, subscription: 7 })
-    .mockResolvedValueOnce({ running: true, subscribers: 1, subscription: 8 });
+    .mockResolvedValueOnce({ running: true, subscribers: 1, subscription: "sub-7" })
+    .mockResolvedValueOnce({ running: true, subscribers: 1, subscription: "sub-8" });
   view.usage.tabs = [
     {
       astra_tab_id: "tab-video",
@@ -163,7 +163,7 @@ test("ignores a stale running:false response after re-acquiring", async () => {
   const screen = await render(PerformanceUsage);
   await vi.advanceTimersByTimeAsync(0);
   expect(pending).toHaveLength(1);
-  expect(readAt(0).subscription).toBe(7);
+  expect(readAt(0).subscription).toBe("sub-7");
 
   await vi.advanceTimersByTimeAsync(2000);
   expect(pending).toHaveLength(2);
@@ -171,7 +171,7 @@ test("ignores a stale running:false response after re-acquiring", async () => {
   await vi.advanceTimersByTimeAsync(0);
   await vi.advanceTimersByTimeAsync(0);
   expect(pending).toHaveLength(3);
-  expect(readAt(2).subscription).toBe(8);
+  expect(readAt(2).subscription).toBe("sub-8");
 
   readAt(2).resolve({ ...view.usage, running: true });
   await vi.advanceTimersByTimeAsync(0);
@@ -179,7 +179,7 @@ test("ignores a stale running:false response after re-acquiring", async () => {
   await vi.advanceTimersByTimeAsync(0);
 
   await vi.advanceTimersByTimeAsync(2000);
-  expect(pending[pending.length - 1]?.subscription).toBe(8);
+  expect(pending[pending.length - 1]?.subscription).toBe("sub-8");
   expect(screen.container.textContent).toContain("Video site");
 
   await screen.unmount();

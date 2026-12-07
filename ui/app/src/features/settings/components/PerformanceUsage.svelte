@@ -34,7 +34,7 @@
   onMount(() => {
     let live = true;
     let timer: ReturnType<typeof setInterval> | null = null;
-    let subscription: number | null = null;
+    let subscription: string | null = null;
     let recoveryTried = false;
 
     const stopPolling = () => {

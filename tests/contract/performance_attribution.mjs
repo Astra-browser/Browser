@@ -22,6 +22,7 @@ const {
   contentProcesses,
   gpuProcess,
   attributeProcesses,
+  collectBrowserTabs,
   measuredPressure,
   readPolicy,
   MAX_SAMPLE_HISTORY,
@@ -114,6 +115,61 @@ __setCpuCountForTests(4);
   check("a private row redacts its title", sample.tabs[0]?.title === "", sample.tabs[0]);
   check("a private row redacts its URL", sample.tabs[0]?.url === "", sample.tabs[0]);
   check("the private flag remains for the label", sample.tabs[0]?.private === true, sample.tabs[0]);
+}
+
+// === Browser resolution and fail-closed privacy classification ==========
+{
+  const fakeTab = (id) => ({
+    getAttribute: () => id,
+    label: "Tab",
+    linkedBrowser: {
+      contentTitle: "Tab",
+      currentURI: { spec: "https://tab.example/" },
+      browsingContext: { currentWindowGlobal: { osPid: 100 }, children: [] },
+    },
+  });
+  const originalWindow = globalThis.window;
+  const originalChromeUtils = globalThis.ChromeUtils;
+  try {
+    globalThis.ChromeUtils = {
+      importESModule() {
+        throw new Error("privacy utils unavailable");
+      },
+    };
+    globalThis.window = { gBrowser: { tabs: [fakeTab("tab-a")] } };
+    const unclassified = collectBrowserTabs();
+    check(
+      "a browser it cannot classify is treated as private",
+      unclassified[0]?.private === true,
+      unclassified[0],
+    );
+
+    globalThis.ChromeUtils = {
+      importESModule: () => ({
+        PrivateBrowsingUtils: { isBrowserPrivate: () => false },
+      }),
+    };
+    const publicTab = collectBrowserTabs();
+    check(
+      "a classified public tab stays public",
+      publicTab[0]?.private === false,
+      publicTab[0],
+    );
+
+    globalThis.window = {
+      gBrowser: null,
+      top: { gBrowser: { tabs: [fakeTab("tab-top")] } },
+    };
+    const topTabs = collectBrowserTabs();
+    check(
+      "the top window's gBrowser supplies the tab rows",
+      topTabs.length === 1 && topTabs[0]?.astra_tab_id === "tab-top",
+      topTabs,
+    );
+  } finally {
+    globalThis.window = originalWindow;
+    globalThis.ChromeUtils = originalChromeUtils;
+  }
 }
 
 // === Shared process weighting ===========================================
@@ -250,7 +306,7 @@ __setCpuCountForTests(4);
   check("stop releases the tab rows", Performance.usage().tabs.length === 0);
   check(
     "an unknown subscription releases nothing",
-    Performance.stopSampling({ subscription: 999 }).released === false,
+    Performance.stopSampling({ subscription: "missing-token" }).released === false,
   );
   check(
     "a duplicate stop does not consume another subscription",

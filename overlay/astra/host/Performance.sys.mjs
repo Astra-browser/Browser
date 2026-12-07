@@ -110,7 +110,6 @@ let cpuCountProvider = defaultCpuCount;
 const sampler = {
   timer: null,
   subscriptions: new Map(),
-  nextSubscription: 1,
   generation: 0,
   lastRequest: 0,
   inFlight: null,
@@ -263,9 +262,9 @@ export function attributeProcesses({
   };
 }
 
-function collectBrowserTabs() {
+export function collectBrowserTabs() {
   const win = globalThis.window;
-  const gb = win?.gBrowser;
+  const gb = win?.gBrowser ?? win?.top?.gBrowser;
   if (!gb || !gb.tabs) return [];
   let privateUtils = null;
   try {
@@ -279,11 +278,15 @@ function collectBrowserTabs() {
   for (const tab of gb.tabs) {
     const browser = tab.linkedBrowser;
     if (!browser) continue;
-    let isPrivate = false;
+    // Fail closed: if the build cannot classify the browser, treat it as
+    // private so its title and URL never cross the host boundary.
+    let isPrivate = true;
     try {
-      isPrivate = privateUtils?.isBrowserPrivate(browser) === true;
+      if (typeof privateUtils?.isBrowserPrivate === "function") {
+        isPrivate = privateUtils.isBrowserPrivate(browser) === true;
+      }
     } catch {
-      isPrivate = false;
+      isPrivate = true;
     }
     tabs.push({
       astra_tab_id: String(tab.getAttribute("astra-tab-id") ?? ""),
@@ -391,8 +394,7 @@ function releaseSampler() {
 
 function startSampling() {
   reclaimExpired();
-  const subscription = sampler.nextSubscription;
-  sampler.nextSubscription += 1;
+  const subscription = crypto.randomUUID();
   sampler.subscriptions.set(subscription, clock() + SAMPLE_LEASE_MS);
   if (sampler.timer === null) {
     sampler.timer = setInterval(() => {
@@ -410,7 +412,7 @@ function startSampling() {
 
 function stopSampling({ subscription } = {}) {
   reclaimExpired();
-  if (!Number.isInteger(subscription) || !sampler.subscriptions.delete(subscription)) {
+  if (typeof subscription !== "string" || !sampler.subscriptions.delete(subscription)) {
     return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: false };
   }
   if (sampler.subscriptions.size === 0) releaseSampler();
@@ -419,7 +421,7 @@ function stopSampling({ subscription } = {}) {
 
 function usageSnapshot({ subscription } = {}) {
   reclaimExpired();
-  if (Number.isInteger(subscription) && sampler.subscriptions.has(subscription)) {
+  if (typeof subscription === "string" && sampler.subscriptions.has(subscription)) {
     sampler.subscriptions.set(subscription, clock() + SAMPLE_LEASE_MS);
   }
   const latest = sampler.latest;
