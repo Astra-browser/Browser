@@ -35,10 +35,20 @@
 import { addEventListener } from "./Events.sys.mjs";
 import {
   Tabs,
+  UNLOAD_PICTURE_TOKEN,
   __applyExternalUpdate,
+  __cancelAutomaticUnloads,
   __sleepState,
+  __unloadAttempt,
 } from "./Tabs.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
+import {
+  capturePicture,
+  clearPictureCaptureError,
+  pictureCaptureError,
+  pictureStats,
+} from "./TabPictures.sys.mjs";
+import { settleState } from "./TabUnload.sys.mjs";
 import { __windowIdFor } from "./Windows.sys.mjs";
 import {
   exclusionReason,
@@ -621,8 +631,13 @@ let unsubscribe = null;
 let unloadBound = false;
 let autoRetry = null;
 let ticking = false;
+let tickToken = 0;
+let driverGeneration = 0;
 let lastTickAt = 0;
 let lastSlept = [];
+let captureFailures = 0;
+const captureInFlight = new Set();
+const CAPTURE_CONCURRENCY = 2;
 let started = false;
 let clock = () => Date.now();
 let resolveBrowserOverride = null;
@@ -734,9 +749,45 @@ export function enrich(tab, native) {
   };
 }
 
+/** Turn off the retired engine unloader only when its value is an inherited
+ *  default. An upgraded profile's explicit choice stays as a fallback for
+ *  windows this process-wide driver does not cover. */
+export function retireNativeUnloader(prefs = (globalThis.window?.Services ?? globalThis.Services)?.prefs) {
+  try {
+    if (!prefs?.getBoolPref) return;
+    if (prefs.prefHasUserValue?.("browser.tabs.unloadOnLowMemory") === true) return;
+    if (prefs.getBoolPref("browser.tabs.unloadOnLowMemory", false) === true) {
+      if (prefs.prefHasUserValue("astra.settings.performance.sleep") !== true) {
+        prefs.setStringPref("astra.settings.performance.sleep", "true");
+      }
+      prefs.setBoolPref("browser.tabs.unloadOnLowMemory", false);
+    }
+  } catch {
+    // A frozen or absent pref store keeps the engine's own default.
+  }
+}
+
+/** Wait for this attempt's asynchronous prepare step to settle. */
+async function settleNativeUnload(native, attempt) {
+  if (!native || attempt === undefined) return "settled";
+  const end = Date.now() + 1000;
+  while (true) {
+    let pending = null;
+    try {
+      pending = native.getAttribute("astra-unload-pending");
+    } catch {
+      return "settled";
+    }
+    const state = settleState(pending, attempt, Date.now() >= end);
+    if (state !== "wait") return state;
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+}
+
 function scheduled() {
   if (timer !== null) return;
   const policy = readPolicy();
+  retireNativeUnloader();
   if (!policy.enabled || !policy.background) return;
   timer = setInterval(() => {
     void Performance.tick();
@@ -755,8 +806,10 @@ function onHostEvent(event) {
   const key = String(event.data?.key ?? "");
   const value = String(event.data?.value ?? "");
   if (key === "performance.sleep") {
-    if (value === "false") unscheduled();
-    else if (value === "true") {
+    if (value === "false") {
+      __cancelAutomaticUnloads();
+      unscheduled();
+    } else if (value === "true") {
       scheduled();
       void Performance.tick();
     }
@@ -772,6 +825,7 @@ function onHostEvent(event) {
     return;
   }
   if (key === "performance.after" || key === "performance.exceptions") {
+    if (key === "performance.exceptions") __cancelAutomaticUnloads();
     void Performance.tick();
   }
 }
@@ -779,6 +833,8 @@ function onHostEvent(event) {
 /** One sleep pass. Returns `{ considered, slept, unavailable }`. */
 async function runTick(nowMs) {
   const policy = readPolicy();
+  const generation = driverGeneration;
+  retireNativeUnloader();
   if (!policy.enabled || !policy.background) {
     return { considered: 0, slept: [], unavailable: false };
   }
@@ -804,9 +860,90 @@ async function runTick(nowMs) {
   );
   const slept = [];
   for (const candidate of candidates) {
-    const before = await Tabs.discard({ astra_tab_id: candidate.id });
-    if (!before || before.accepted !== true) continue;
     const native = natives.get(candidate.id);
+    // Capture before the content browser is dropped: after the unload there is
+    // no page to draw, and the row and preview have only this picture.
+    const chromeWindow = native?.ownerDocument?.defaultView ?? globalThis.window;
+    const browser = native
+      ? (typeof gb.getBrowserForTab === "function" ? gb.getBrowserForTab(native) : native.linkedBrowser)
+      : null;
+    const alreadyCapturing = captureInFlight.has(candidate.id);
+    const canCapture =
+      !alreadyCapturing && captureInFlight.size < CAPTURE_CONCURRENCY;
+    if (canCapture) captureInFlight.add(candidate.id);
+    const documentId = browser?.browsingContext?.currentWindowGlobal?.innerWindowId ?? 0;
+    const picture = canCapture
+      ? await capturePicture(chromeWindow, browser, {
+          onSettled: () => captureInFlight.delete(candidate.id),
+          onTimeout: () => captureInFlight.delete(candidate.id),
+        })
+      : null;
+    if (picture === null) captureFailures += 1;
+    if (generation !== driverGeneration) {
+      return { considered: states.length, slept, unavailable: true };
+    }
+    const livePolicy = readPolicy();
+    if (!livePolicy.enabled || !livePolicy.background) continue;
+    // A thumbnail is not instant. Re-read the tab afterwards: a selection,
+    // a navigation or media starting in between must cancel the attempt.
+    const current = __sleepState().find((tab) => tab.id === candidate.id);
+    const fresh = current ? enrich(current, native) : null;
+    if (
+      !fresh ||
+      fresh.active === true ||
+      fresh.discarded === true ||
+      fresh.unsaved === true ||
+      fresh.last_active_ms !== candidate.last_active_ms ||
+      fresh.url !== candidate.url ||
+      (browser?.browsingContext?.currentWindowGlobal?.innerWindowId ?? 0) !== documentId ||
+      !shouldSleep(
+        tabState(fresh),
+        nowMs,
+        { idle_timeout_ms: livePolicy.idleMs, keep_warm_count: livePolicy.keep_warm_count },
+        livePolicy.pressure,
+      ).sleep
+    ) {
+      continue;
+    }
+    if (isExcepted(fresh.url, livePolicy.exceptions)) continue;
+    // Keep-warm membership can change during the capture: recompute the live
+    // candidate set and require this tab to still be outside the warm window.
+    const liveStates = __sleepState()
+      .filter((tab) => natives.has(tab.id))
+      .filter((tab) => !tab.private)
+      .filter((tab) => /^https?:/iu.test(tab.url ?? ""))
+      .filter((tab) => !isExcepted(tab.url, livePolicy.exceptions))
+      .map((tab) => enrich(tab, natives.get(tab.id)))
+      .filter((tab) => tab.unsaved !== true)
+      .map((tab) => tabState(tab));
+    const stillCandidate = selectForSleep(
+      liveStates,
+      nowMs,
+      { idle_timeout_ms: livePolicy.idleMs, keep_warm_count: livePolicy.keep_warm_count },
+      livePolicy.pressure,
+      Number.MAX_SAFE_INTEGER,
+    ).some((tab) => tab.id === candidate.id);
+    if (!stillCandidate) continue;
+    const before = await Tabs.unload({
+      astra_tab_id: candidate.id,
+      picture,
+      token: UNLOAD_PICTURE_TOKEN,
+      expected_url: candidate.url,
+      automatic: true,
+    });
+    if (!before || before.accepted !== true) continue;
+    const settled = await settleNativeUnload(native, before.attempt);
+    if (generation !== driverGeneration) {
+      return { considered: states.length, slept, unavailable: true };
+    }
+    // A wake, navigation or repeat request replaced this attempt; it owns the
+    // tab now and must not be reported as slept here.
+    if (__unloadAttempt(candidate.id) !== before.attempt) continue;
+    if (settled === "pending") {
+      // Content still owns the preparation: leave the sleeping state alone and
+      // let its terminal update decide.
+      continue;
+    }
     let applied = true;
     try {
       applied = !native || native.hasAttribute("discarded");
@@ -898,6 +1035,17 @@ async function unloadGroup({ space_id = null, window_id = "" } = {}) {
       result.kept.push({ id, reason: "engine_refused" });
       continue;
     }
+    if (before.pending === true) {
+      const settled = await settleNativeUnload(native, before.attempt);
+      if (settled === "pending") {
+        result.kept.push({ id, reason: "pending" });
+        continue;
+      }
+    }
+    if (__unloadAttempt(id) !== before.attempt) {
+      result.kept.push({ id, reason: "superseded" });
+      continue;
+    }
     const after = __sleepState().find((tab) => tab.id === id);
     if (!after) {
       result.kept.push({ id, reason: "closed" });
@@ -953,6 +1101,7 @@ export const Performance = {
       // A frozen Services object; the timer guard below still bounds us.
     }
     started = true;
+    driverGeneration += 1;
     unsubscribe = addEventListener(onHostEvent);
     if (tickMs !== null) {
       const cadence = Math.max(1000, Number(tickMs) || TICK_MS);
@@ -976,12 +1125,13 @@ export const Performance = {
   async tick(nowMs = clock()) {
     if (ticking) return { considered: 0, slept: [], unavailable: false, busy: true };
     ticking = true;
+    const token = ++tickToken;
     try {
       return await runTick(nowMs);
     } catch {
       return { considered: 0, slept: [], unavailable: true };
     } finally {
-      ticking = false;
+      if (tickToken === token) ticking = false;
     }
   },
 
@@ -1042,8 +1192,12 @@ export const Performance = {
     }
     started = false;
     ticking = false;
+    driverGeneration += 1;
+    tickToken += 1;
     lastTickAt = 0;
     lastSlept = [];
+    captureFailures = 0;
+    clearPictureCaptureError();
   },
 
   /** Diagnostics for the live probe: what the driver last did. */
@@ -1053,6 +1207,8 @@ export const Performance = {
       started,
       last_tick_at: lastTickAt || null,
       slept: [...lastSlept],
+      pictures: { ...pictureStats(), capture_failures: captureFailures },
+      picture_error: pictureCaptureError(),
       policy: readPolicy(),
       sampling: this.samplingStatus(),
     };

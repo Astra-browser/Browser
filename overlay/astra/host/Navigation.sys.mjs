@@ -17,7 +17,7 @@ import { HOST_API_VERSION, err, ok } from "./Envelope.sys.mjs";
 import { emit } from "./Events.sys.mjs";
 import { emitItemsChanged } from "./Tabs.sys.mjs";
 import { resolve as resolveInput } from "./Search.sys.mjs";
-import { __historyFor, __pushHistory, __tabsState } from "./Tabs.sys.mjs";
+import { __cancelUnload, __historyFor, __pushHistory, __tabsState } from "./Tabs.sys.mjs";
 
 export const MIN_ZOOM = 0.3;
 export const MAX_ZOOM = 3.0;
@@ -51,6 +51,7 @@ function pushOrReplaceHistory(id, url) {
 function commit(id, url, extra = {}) {
   const { tabs } = __tabsState();
   const tab = tabs.get(id);
+  __cancelUnload(id);
   tab.url = url;
   // Any real commit replaces the failed page standing in front of the tab.
   tab.failure = null;

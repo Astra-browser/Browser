@@ -8,6 +8,7 @@
 
 export function tabState({
   id = "",
+  url = "",
   space_id = null,
   window_id = "",
   last_active_ms = 0,
@@ -20,6 +21,7 @@ export function tabState({
 } = {}) {
   return {
     id,
+    url,
     space_id,
     window_id,
     last_active_ms,

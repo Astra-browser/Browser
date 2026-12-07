@@ -3494,6 +3494,11 @@ export type TabView = {
 	 */
 	availability?: TabAvailability | null,
 	/**
+	 *  A reduced data-URL picture of the page, present only while the tab is
+	 *  unloaded. The row and the preview draw it instead of a live page.
+	 */
+	picture?: string | null,
+	/**
 	 *  The last navigation the person asked for that did not load, until the
 	 *  next attempt or commit. Never carries native error text.
 	 */

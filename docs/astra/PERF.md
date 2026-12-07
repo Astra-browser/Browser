@@ -342,6 +342,47 @@ was reduced to one page read per origin (coalesced, cached, bounded at 256
 origins) in this run, which removes the duplicated page download on iconless
 sites; it is a network/CPU saving, not a measured RSS delta.
 
+## 9. Unload-plus-picture (T-119): method and pending numbers
+
+The §6 sleeping row is the discard-era figure. T-119 replaces it with unload
+plus a bounded picture, and the 50 MiB-per-tab estimate is deleted, so this
+section records the method that produces the replacement pair rather than a
+number carried over from a different implementation.
+
+Method, once a packaged dev build carries the overlay, in one open session:
+
+1. Open 50 same-origin `article.html?i=K` tabs and let them settle; record the
+   loaded summed RSS for the profile's process group and the BuildID. Before
+   any unload, record the baseline `Performance.status().pictures.capture_failures`
+   and `evicted` counters.
+2. Drive `Services.astraHost.Performance.tick(...)` until every intended
+   background tab is asleep. Read that from the `items-changed` projection
+   (`availability.state === "sleeping"`) or from `Tabs.list` model snapshots
+   (`discarded === true`); an empty `slept` list alone is not proof. A tick
+   that returns `busy` or `unavailable` is retried, not counted as completion.
+   The selected tab and the keep-warm window stay awake by design. Record the
+   sleeping count.
+3. Record `Performance.status().pictures`: `encoded` retained pictures,
+   `encoded_bytes` retained bytes, and the deltas of `capture_failures`
+   (failed or timed-out captures) and `evicted` (store evictions, including
+   byte-cap evictions) against the step 1 baseline. The store is process-wide,
+   so count retained pictures only among the measured tab IDs (rows with a
+   non-null `picture`) or start from a window with no other sleeping tabs. Do
+   not infer failures or evictions from `sleeping - retained`. A run with zero
+   retained pictures is not an unload-plus-picture result and is labelled
+   discard-only. `SleepMetrics.picture_bytes` is a cumulative unload counter
+   and is never reported as retained bytes.
+4. Re-measure summed VmRSS for the same process group in the same session.
+   Record the BuildID, the loaded and unloaded medians, the sleeping count,
+   the retained/evicted/failed-capture counts, the retained `encoded_bytes`,
+   and the observed process delta per tab. `bench_memory.py`'s discard-only
+   `sleeping_kb` arm is not this measurement and must not be substituted.
+
+Status on this branch: **UNVERIFIED**. The packaged dev build present here
+(BuildID `20261207052639`, engine 160.0.1) predates this overlay and still
+contains the discard path, so no honest loaded/unloaded pair can be taken from
+it. The numbers are not filled in from an estimate.
+
 ## 7. Speedometer 3.0 / 3.1 (2026-11-10)
 
 Speedometer is the WebKit responsiveness benchmark: it runs TodoMVC-style

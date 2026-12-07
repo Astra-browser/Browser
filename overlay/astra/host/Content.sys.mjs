@@ -31,9 +31,11 @@ import {
   __syncHistory,
   __restoreSelection,
   __itemsSnapshot,
+  __unloadAttempt,
   emitItemsChanged,
 } from "./Tabs.sys.mjs";
 import { Navigation, __commitExternal, __forgetReaderState } from "./Navigation.sys.mjs";
+import { unloadStep } from "./TabUnload.sys.mjs";
 import { setDriver as setTabHistoryDriver } from "./TabHistory.sys.mjs";
 import { Favicons, __setFaviconEventSink } from "./Favicons.sys.mjs";
 import { Media } from "./Media.sys.mjs";
@@ -1919,16 +1921,97 @@ export const Content = {
       }
       if (event.type === "tab.discarded" && id) {
         const tab = tabOf.get(id);
+        if (tab?.hasAttribute("discarded")) {
+          // The engine's own unloader may have won the race. Acknowledge the
+          // current attempt so the model does not stay pending forever.
+          __applyExternalUpdate(id, { discarded: true });
+          return;
+        }
         if (tab && !tab.hasAttribute("discarded")) {
-          let discarded = false;
-          try {
-            discarded = gb.discardBrowser(tab, true) === true;
-          } catch {
-            discarded = false;
-          }
-          if (!discarded) {
-            __applyExternalUpdate(id, { discarded: false });
-          }
+          const unload = async () => {
+            const attempt = __unloadAttempt(id);
+            const marker = String(attempt);
+            try {
+              tab.setAttribute("astra-unload-pending", marker);
+            } catch {
+              // A tab leaving with its window.
+            }
+            try {
+              const hasPrepare = typeof gb.prepareDiscardBrowser === "function";
+              let prepared = hasPrepare;
+              if (hasPrepare) {
+                prepared = await new Promise((resolve) => {
+                  let done = false;
+                  const timer = setTimeout(() => {
+                    if (done) return;
+                    done = true;
+                    resolve(false);
+                  }, 4000);
+                  Promise.resolve().then(() => gb.prepareDiscardBrowser(tab)).then(
+                    () => {
+                      if (done) return;
+                      done = true;
+                      clearTimeout(timer);
+                      resolve(true);
+                    },
+                    () => {
+                      if (done) return;
+                      done = true;
+                      clearTimeout(timer);
+                      resolve(false);
+                    },
+                  );
+                });
+              }
+              const live = __tabsState().tabs.get(id);
+              const step = unloadStep({
+                hasPrepare,
+                prepared,
+                attemptMatches: __unloadAttempt(id) === attempt,
+                sameTab: tabOf.get(id) === tab,
+                discarded: live?.discarded === true,
+              });
+              if (step === "refuse") {
+                if (__unloadAttempt(id) === attempt && tabOf.get(id) === tab) {
+                  // The retained native unloader may have won the race while
+                  // preparation was pending; never wake a tab Gecko discarded.
+                  __applyExternalUpdate(id, {
+                    discarded: tab.hasAttribute?.("discarded") === true,
+                  });
+                }
+                return;
+              }
+              if (step === "cancel") {
+                // A rebind (space move) leaves this attempt without a native
+                // owner; settle it if a newer attempt has not taken over.
+                if (__unloadAttempt(id) === attempt) {
+                  __applyExternalUpdate(id, { discarded: false });
+                }
+                return;
+              }
+              if (tab.hasAttribute?.("discarded")) {
+                // The engine's own unloader won the race during preparation.
+                __applyExternalUpdate(id, { discarded: true });
+                return;
+              }
+              let discarded = false;
+              try {
+                discarded = gb.discardBrowser(tab, true) === true;
+              } catch {
+                discarded = false;
+              }
+              __applyExternalUpdate(id, { discarded });
+            } finally {
+              try {
+                if (tab.getAttribute("astra-unload-pending") === marker) {
+                  tab.removeAttribute("astra-unload-pending");
+                }
+              } catch {
+                // Already gone.
+              }
+            }
+          };
+          void unload();
         }
         return;
       }

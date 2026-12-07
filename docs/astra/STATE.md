@@ -11,6 +11,18 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-119 | Unload sleeping tabs and keep a cheap tab picture (#119, GitHub #207) | doing | orchestrator-lane | feat/tab-picture-unload | |
+
+**Wire change recorded before use (T-119).** `TabView` gains an optional
+`picture?: string | null` data URL so an unloaded tab's row and hover preview
+render from its stored picture instead of an empty page. No command or event
+name changes; `Tabs.unload` is the module method behind the existing
+`tabs_discard` route and `Tabs.discard` stays as the no-picture alias the
+existing contract suites call. Reason: the picture has to reach the surface
+that draws the row and the preview, and there is no other channel for it.
+
 ## ASTRA_STRICT frame and blocking detector (T-120, 2026-12-07, branch `feat/astra-strict`)
 
 GitLab #120 / GitHub #208. A debug-only, environment-gated instrument for the

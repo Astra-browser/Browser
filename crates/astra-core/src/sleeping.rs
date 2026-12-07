@@ -15,9 +15,10 @@
 //! proves the discard → wakeup round-trip preserves URL/scroll via the
 //! session snapshot ([`TabSnapshot`][crate::session::TabSnapshot]).
 //!
-//! Benchmark hooks: [`SleepMetrics`] records wake-latency samples. Live
-//! discard/restore timing belongs in the Host contract suite; the stub measures
-//! the policy round-trip here.
+//! Benchmark hooks: [`SleepMetrics`] records wake-latency samples and the
+//! measured picture bytes plus the observed process delta of each unload.
+//! Live discard/restore timing belongs in the Host contract suite; the stub
+//! measures the policy round-trip here.
 
 use crate::session::{ScrollState, TabSnapshot};
 use std::collections::HashMap;
@@ -322,9 +323,19 @@ pub trait SleepHost {
     fn is_discarded(&self, tab_id: &str) -> Option<bool>;
 }
 
-/// Wake-latency benchmark hooks.
+/// Measured encoded picture size for one unload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureBytes(pub u64);
+
+/// Observed process-memory delta (KiB) for one unload; signed because a
+/// sample can move either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProcessDeltaKiB(pub i64);
+
+/// Wake-latency + memory-savings benchmark hooks.
 ///
-/// - `record_discard` bumps the discarded counter.
+/// - `record_unload` bumps the discarded counter and adds the measured picture
+///   bytes and the observed process delta (KiB) for that tab.
 /// - `record_wakeup` bumps the restored counter and pushes a latency sample.
 /// - [`SleepBench`] times a discard → wakeup round-trip with `Instant` for
 ///   live/contract harnesses; unit tests use the stub's simulated clock.
@@ -332,6 +343,8 @@ pub trait SleepHost {
 pub struct SleepMetrics {
     pub discarded_count: u64,
     pub restored_count: u64,
+    pub picture_bytes: u64,
+    pub process_delta_kb: i64,
     pub wake_latency_micros: Vec<u64>,
 }
 
@@ -341,8 +354,10 @@ impl SleepMetrics {
         Self::default()
     }
 
-    pub fn record_discard(&mut self) {
+    pub fn record_unload(&mut self, picture: PictureBytes, process_delta: ProcessDeltaKiB) {
         self.discarded_count += 1;
+        self.picture_bytes += picture.0;
+        self.process_delta_kb += process_delta.0;
     }
 
     pub fn record_wakeup(&mut self, latency_micros: u64) {
@@ -400,6 +415,8 @@ impl SleepBench {
 pub struct StubSleepHost {
     tabs: HashMap<String, TabSnapshot>,
     pub metrics: SleepMetrics,
+    picture_bytes: u64,
+    process_delta_kb: i64,
 }
 
 impl StubSleepHost {
@@ -408,7 +425,20 @@ impl StubSleepHost {
         Self {
             tabs: HashMap::new(),
             metrics: SleepMetrics::new(),
+            picture_bytes: 0,
+            process_delta_kb: 0,
         }
+    }
+
+    #[must_use]
+    pub fn with_measurement(
+        mut self,
+        picture: PictureBytes,
+        process_delta: ProcessDeltaKiB,
+    ) -> Self {
+        self.picture_bytes = picture.0;
+        self.process_delta_kb = process_delta.0;
+        self
     }
 
     /// Register a live tab (discarded = false) for the test.
@@ -447,7 +477,10 @@ impl SleepHost for StubSleepHost {
             Some(tab) if tab.discarded => Err(SleepError::AlreadyDiscarded(tab_id.to_owned())),
             Some(tab) => {
                 tab.discarded = true;
-                self.metrics.record_discard();
+                self.metrics.record_unload(
+                    PictureBytes(self.picture_bytes),
+                    ProcessDeltaKiB(self.process_delta_kb),
+                );
                 Ok(())
             }
         }
@@ -878,7 +911,8 @@ mod tests {
 
     #[test]
     fn stub_round_trip_preserves_url_and_scroll() {
-        let mut host = StubSleepHost::new();
+        let mut host =
+            StubSleepHost::new().with_measurement(PictureBytes(24_000), ProcessDeltaKiB(41_000));
         let scroll = ScrollState::new(0, 240);
         host.add_tab("tab-a", "https://a.example/", Some(scroll.clone()));
         let before = host.snapshot("tab-a").unwrap().clone();
@@ -890,6 +924,8 @@ mod tests {
         assert_eq!(sleeping.url, before.url);
         assert_eq!(sleeping.scroll, before.scroll);
         assert_eq!(host.metrics.discarded_count, 1);
+        assert_eq!(host.metrics.picture_bytes, 24_000);
+        assert_eq!(host.metrics.process_delta_kb, 41_000);
 
         host.wakeup("tab-a", NOW + 5_000).unwrap();
         let restored = host.snapshot("tab-a").unwrap();
@@ -961,12 +997,14 @@ mod tests {
     fn metrics_accumulate_across_tabs() {
         let mut metrics = SleepMetrics::new();
         assert_eq!(metrics.mean_wake_latency_micros(), None);
-        metrics.record_discard();
-        metrics.record_discard();
+        metrics.record_unload(PictureBytes(1024), ProcessDeltaKiB(20_000));
+        metrics.record_unload(PictureBytes(2048), ProcessDeltaKiB(21_000));
         metrics.record_wakeup(100);
         metrics.record_wakeup(300);
         assert_eq!(metrics.discarded_count, 2);
         assert_eq!(metrics.restored_count, 2);
+        assert_eq!(metrics.picture_bytes, 3072);
+        assert_eq!(metrics.process_delta_kb, 41_000);
         assert_eq!(metrics.mean_wake_latency_micros(), Some(200.0));
         assert_eq!(metrics.max_wake_latency_micros(), Some(300));
     }

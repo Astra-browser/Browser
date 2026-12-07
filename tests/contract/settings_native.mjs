@@ -17,6 +17,9 @@ import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
 const { Settings, __resetSettingsForTests, __setPrefsForTests, __setContentPrefsForTests } =
   await import(pathToFileURL(path.join(HOST, "Settings.sys.mjs")).href);
+const { retireNativeUnloader } = await import(
+  pathToFileURL(path.join(HOST, "Performance.sys.mjs")).href
+);
 const { addEventListener, __resetEventsForTests } = await import(pathToFileURL(path.join(HOST, "Events.sys.mjs")).href);
 
 const values = new Map();
@@ -110,7 +113,7 @@ const cases = [
   ["privacy.microphone", "Allow", "permissions.default.microphone", 1],
   ["privacy.location", "Block", "permissions.default.geo", 2],
   ["privacy.notifications", "Allow", "permissions.default.desktop-notification", 1],
-  ["performance.sleep", "true", "browser.tabs.unloadOnLowMemory", true],
+  ["performance.sleep", "true", "astra.settings.performance.sleep", "true"],
   ["performance.after", "30", "browser.tabs.min_inactive_duration_before_unload", 1800000],
   ["ui.density", "compact", "browser.uidensity", 1],
   ["ui.reduce-motion", "true", "ui.prefersReducedMotion", 1],
@@ -127,6 +130,85 @@ check(
   (await read("performance.sleep")) === "false",
   String(await read("performance.sleep")),
 );
+
+values.delete("astra.settings.performance.sleep");
+values.set("browser.tabs.unloadOnLowMemory", false);
+check(
+  "an upgraded explicit off choice migrates",
+  (await read("performance.sleep")) === "false",
+  String(await read("performance.sleep")),
+);
+check(
+  "migration stores the Astra key",
+  values.get("astra.settings.performance.sleep") === "false",
+  String(values.get("astra.settings.performance.sleep")),
+);
+
+values.delete("astra.settings.performance.sleep");
+values.set("browser.tabs.unloadOnLowMemory", true);
+check(
+  "an upgraded enabled profile stays enabled",
+  (await read("performance.sleep")) === "true",
+  String(await read("performance.sleep")),
+);
+check(
+  "migration stores the enabled Astra key",
+  values.get("astra.settings.performance.sleep") === "true",
+  String(values.get("astra.settings.performance.sleep")),
+);
+
+values.delete("astra.settings.performance.sleep");
+values.delete("browser.tabs.unloadOnLowMemory");
+check(
+  "a fresh profile keeps sleeping on",
+  (await read("performance.sleep")) === "true",
+  String(await read("performance.sleep")),
+);
+
+values.delete("astra.settings.performance.sleep");
+values.set("browser.tabs.unloadOnLowMemory", true);
+const inherited = {
+  ...prefs,
+  prefHasUserValue: (name) => name === "astra.settings.performance.sleep" ? values.has(name) : false,
+};
+__setPrefsForTests(inherited);
+retireNativeUnloader(inherited);
+check("an inherited native true is retired", values.get("browser.tabs.unloadOnLowMemory") === false);
+check("retirement stores the enabled Astra value",
+  values.get("astra.settings.performance.sleep") === "true");
+check("retirement leaves performance.sleep enabled",
+  (await read("performance.sleep")) === "true");
+
+values.set("browser.tabs.unloadOnLowMemory", true);
+const explicit = { ...inherited, prefHasUserValue: (name) => name === "browser.tabs.unloadOnLowMemory" };
+__setPrefsForTests(explicit);
+retireNativeUnloader(explicit);
+check("an explicit native true is left as a fallback",
+  values.get("browser.tabs.unloadOnLowMemory") === true);
+
+values.set("browser.tabs.unloadOnLowMemory", true);
+values.set("astra.settings.performance.native-choice", "true");
+await write("performance.sleep", "true");
+check("turning sleeping on keeps an explicit native choice in step",
+  values.get("browser.tabs.unloadOnLowMemory") === true);
+
+values.delete("astra.settings.performance.native-choice");
+values.set("browser.tabs.unloadOnLowMemory", false);
+await write("performance.sleep", "false");
+values.set("browser.tabs.unloadOnLowMemory", false);
+await write("performance.sleep", "true");
+check("a fresh Off-On does not enable the native fallback",
+  values.get("browser.tabs.unloadOnLowMemory") === false);
+
+values.set("astra.settings.performance.native-choice", "true");
+values.set("browser.tabs.unloadOnLowMemory", true);
+await write("performance.sleep", "false");
+check("turning sleeping off stops the native fallback",
+  values.get("browser.tabs.unloadOnLowMemory") === false);
+values.set("browser.tabs.unloadOnLowMemory", false);
+await write("performance.sleep", "true");
+check("turning sleeping on restores an explicit native false",
+  values.get("browser.tabs.unloadOnLowMemory") === true);
 await write("performance.sleep", "true");
 
 // --- multi-pref settings -------------------------------------------------
