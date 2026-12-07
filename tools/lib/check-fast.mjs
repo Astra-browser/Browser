@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, relative } from "node:path";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 
 /** A changed set that cannot be computed (detached HEAD, missing base ref). */
 export class ChangeSetError extends Error {}
@@ -143,14 +143,21 @@ export function rememberFailures(files, { max = MAX_REMEMBERED_FAILURES } = {}) 
 
 /** Read the checkpoint; `truncated` records that the store cap dropped retries. */
 export function readFailuresState(file) {
+  let text;
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    const missing = error?.code === "ENOENT";
+    return { failures: [], truncated: false, missing, error: !missing };
+  }
+  try {
+    const parsed = JSON.parse(text);
     const failures = Array.isArray(parsed?.failures)
       ? parsed.failures.filter((entry) => typeof entry === "string" && entry)
       : [];
-    return { failures, truncated: parsed?.truncated === true };
+    return { failures, truncated: parsed?.truncated === true, missing: false, error: false };
   } catch {
-    return { failures: [], truncated: false };
+    return { failures: [], truncated: false, missing: false, error: true };
   }
 }
 
@@ -191,8 +198,13 @@ export function resolveWithinRoot(root, target) {
     return null;
   }
   const inside = relative(realRoot, realTarget);
-  if (inside !== "" && (inside.startsWith("..") || isAbsolute(inside))) return null;
+  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return null;
   return realTarget;
+}
+
+/** Prefix a relative path so a tool reads it as a file operand, not an option. */
+export function fileOperand(file) {
+  return file.startsWith("./") ? file : `./${file}`;
 }
 
 /** The real path of `target` when it is a regular file inside `root`, else `null`. */

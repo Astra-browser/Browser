@@ -4,7 +4,7 @@
 // untouched, and the fast tier can never be the only gate.
 //
 // Usage: node tests/contract/check_fast.mjs
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdtempSync,
   readFileSync,
@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   ChangeSetError,
+  fileOperand,
   groupFiles,
   mergeFailures,
   nearestExisting,
@@ -168,6 +169,16 @@ checkEqual(
   "node ../../tools/check-fast.mjs",
 );
 
+const runnerPath = path.join(ROOT, "tools", "check-fast.mjs");
+const runnerSource = readFileSync(runnerPath, "utf8");
+check(
+  "the runner starts with the hashbang and no BOM",
+  runnerSource.startsWith("#!/usr/bin/env node"),
+  "a BOM before the hashbang breaks the executable entrypoint",
+);
+const parse = spawnSync(process.execPath, ["--check", runnerPath], { encoding: "utf8" });
+check("the runner parses without executing its checks", parse.status === 0, parse.stderr);
+
 const workflowDir = path.join(ROOT, ".github", "workflows");
 for (const name of readdirSync(workflowDir).filter((file) => /\.ya?ml$/.test(file))) {
   const commands = readFileSync(path.join(workflowDir, name), "utf8").replace(/^\s*#.*$/gm, "");
@@ -208,6 +219,18 @@ try {
     "a truncated checkpoint warns the next run",
     truncationWarning(read.truncated).includes("WARNING"),
   );
+  const brokenFile = path.join(stateDir, "broken.json");
+  writeFileSync(brokenFile, "{ not json");
+  const broken = readFailuresState(brokenFile);
+  check(
+    "a malformed checkpoint is an error, not a first run",
+    broken.error === true && broken.missing === false,
+  );
+  const absent = readFailuresState(path.join(stateDir, "absent.json"));
+  check(
+    "a missing checkpoint is distinguished from an unusable one",
+    absent.missing === true && absent.error === false,
+  );
   writeFailuresState(stateFile, ["src/failed.ts", "src/pending.ts"]);
   const next = readFailuresState(stateFile);
   check("an intermediate checkpoint keeps a pending retry", next.failures.includes("src/pending.ts"));
@@ -236,6 +259,13 @@ try {
     "a contained regular file is accepted",
     resolveContainedFile(guardRoot, inside) !== null,
   );
+  const dotdotName = path.join(guardRoot, "..probe.py");
+  writeFileSync(dotdotName, "pass\n");
+  check(
+    "a contained name starting with two dots is accepted",
+    resolveContainedFile(guardRoot, dotdotName) !== null,
+  );
+  checkEqual("a leading option marker is escaped as a file operand", fileOperand("--probe.ts"), "./--probe.ts");
   check(
     "a file outside the root is refused as a contained file",
     resolveContainedFile(guardRoot, outside) === null,

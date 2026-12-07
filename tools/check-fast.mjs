@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // `check:fast` â€” the dev-loop tier: the same rules as `bun run --filter
 // @astra/frame check`, applied only to the files changed since the merge base
 // with `origin/main` (or local `main` when there is no remote), plus the files
@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import {
   ChangeSetError,
   MAX_REMEMBERED_FAILURES,
+  fileOperand,
   groupFiles,
   mergeFailures,
   nearestExisting,
@@ -68,18 +69,33 @@ function checkpointGuard() {
   }
 }
 
+function checkpointFileGuard() {
+  if (existsSync(STATE) && !resolveContainedFile(ROOT, STATE)) {
+    console.error(`check-fast: refusing checkpoint file outside the checkout: ${STATE}`);
+    process.exit(1);
+  }
+}
+
 function readCheckpoint() {
   checkpointGuard();
-  return readFailuresState(STATE);
+  checkpointFileGuard();
+  const state = readFailuresState(STATE);
+  if (state.error) {
+    console.error(`check-fast: cannot read checkpoint ${STATE}; refusing to pass or replace it`);
+    process.exit(1);
+  }
+  return state;
 }
 
 function writeCheckpoint(files) {
   checkpointGuard();
+  checkpointFileGuard();
   return writeFailuresState(STATE, files);
 }
 
 function clearCheckpoint() {
   checkpointGuard();
+  checkpointFileGuard();
   rmSync(STATE, { force: true });
 }
 
@@ -97,7 +113,7 @@ function runNode(script, args, cwd) {
 }
 
 function appRelative(files) {
-  return files.map((file) => file.slice("ui/app/".length));
+  return files.map((file) => fileOperand(file.slice("ui/app/".length)));
 }
 
 function typecheckSubset(typecheckFiles) {
@@ -199,12 +215,13 @@ function main() {
     {
       name: "no-any",
       files: groups.noAny,
-      run: () => runNode(join(ROOT, "tools", "no-any.mjs"), groups.noAny, ROOT),
+      run: () => runNode(join(ROOT, "tools", "no-any.mjs"), groups.noAny.map(fileOperand), ROOT),
     },
     {
       name: "corrections",
       files: correctionsFiles,
-      run: () => runNode(join(ROOT, "tools", "corrections.mjs"), correctionsFiles, ROOT),
+      run: () =>
+        runNode(join(ROOT, "tools", "corrections.mjs"), correctionsFiles.map(fileOperand), ROOT),
     },
   ];
 
