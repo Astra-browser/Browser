@@ -434,9 +434,10 @@ With `ASTRA_STRICT` unset, nothing: the release build contains no branch, no
 chunk and no token. `node tests/contract/run-all.mjs --filter=strict_absence`,
 the release stage audit, and both release packaging paths
 (`tools/package-release.sh` and `tools/package-windows.ps1`, which run
-`tools/strict-absence.mjs` over the dist selected for the artifact) fail if the
-bundle carries one. A path the scanner cannot read fails the audit too; a clean
-verdict means every required byte was inspected.
+`tools/strict-absence.mjs` over the payload selected for the artifact) fail if
+the bundle carries one. The scanner reads every file under that tree, with no
+directory excluded, and a path it cannot read fails the audit. A clean verdict
+means every required byte was inspected.
 
 With the instrument armed it adds one `performance.now()` pair around each
 Host API call, one timer and one `requestAnimationFrame` callback per frame,

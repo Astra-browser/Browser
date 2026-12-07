@@ -38,14 +38,6 @@ if (-not (Test-Path (Join-Path $Dist 'astra-core.exe'))) {
     throw "package-windows: astra-core.exe is missing beside firefox.exe"
 }
 
-$node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) { throw 'package-windows: node is required for the release absence audit' }
-Write-Host "== release absence audit"
-& $node.Source (Join-Path $root 'tools\strict-absence.mjs') $Dist
-if ($LASTEXITCODE -ne 0) {
-    throw 'package-windows: release bundle carries a debug or Tauri runtime reference'
-}
-
 if (-not $Version) {
     $toml = Get-Content (Join-Path $root 'branding\astra.toml') -Raw
     $match = [regex]::Match($toml, '(?m)^\s*version\s*=\s*"([^"]+)"')
@@ -76,6 +68,14 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" 
 # any name and this keeps Windows' Applications\firefox.exe identity (shared
 # with a real Firefox install) untouched. firefox.exe stays for compatibility.
 Copy-Item (Join-Path $app 'firefox.exe') (Join-Path $app 'astra.exe') -Force
+
+$node = Get-Command node -ErrorAction SilentlyContinue
+if (-not $node) { throw 'package-windows: node is required for the release absence audit' }
+Write-Host "== release absence audit"
+& $node.Source (Join-Path $root 'tools\strict-absence.mjs') $app
+if ($LASTEXITCODE -ne 0) {
+    throw 'package-windows: staged release payload carries a debug or Tauri runtime reference'
+}
 
 $gitCommit = (git -C $root rev-parse --short HEAD 2>$null)
 $gitBranch = (git -C $root rev-parse --abbrev-ref HEAD 2>$null)

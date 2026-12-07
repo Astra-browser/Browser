@@ -79,14 +79,20 @@ check(
   "both release packaging paths run the absence audit",
   packagers.every((text) => text.replaceAll("\\", "/").includes("tools/strict-absence.mjs")),
 );
-for (const [label, text] of [
-  ["Linux", packagers[0]],
-  ["Windows", packagers[1]],
-]) {
-  const auditLine =
-    text.split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
-  check(`${label} packaging audits only the selected dist`, !auditLine.includes("overlay"));
-}
+const linuxAuditLine =
+  packagers[0].split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
+const windowsAuditLine =
+  packagers[1].split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
+check(
+  "Linux packaging audits the selected dist",
+  linuxAuditLine.includes("$DIST/bin") && !linuxAuditLine.includes("overlay"),
+);
+check(
+  "Windows packaging audits the staged payload",
+  windowsAuditLine.includes("$app") &&
+    !windowsAuditLine.includes("$Dist") &&
+    !windowsAuditLine.includes("overlay"),
+);
 
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));
 try {
@@ -125,6 +131,18 @@ try {
     "the absence CLI exits nonzero for a missing root",
     missingCli.status === 1 && (missingCli.stderr ?? "").includes("cannot inspect"),
     `status ${missingCli.status}`,
+  );
+
+  for (const dir of ["node_modules", "target", ".git"]) {
+    mkdirSync(path.join(fixture, dir), { recursive: true });
+    writeFileSync(path.join(fixture, dir, "dirty.js"), `const flag = "${STRICT_TOKEN}";\n`);
+  }
+  const skippedDirs = findForbidden(fixture).filter((hit) => hit.token === STRICT_TOKEN);
+  check(
+    "the absence scan inspects every directory",
+    ["node_modules", "target", ".git"].every((dir) =>
+      skippedDirs.some((hit) => hit.file.startsWith(`${dir}${path.sep}`)),
+    ),
   );
 } finally {
   rmSync(fixture, { recursive: true, force: true });

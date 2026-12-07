@@ -12,15 +12,13 @@
 // Exit 0 clean, 1 a forbidden token was found or a required path could not be
 // inspected, 2 usage. Symlinks are followed because the dist tree links the
 // overlay files into place and those links are exactly what `mach package`
-// packs. A missing or unreadable root, subtree or file fails the audit; a
-// clean verdict only means every required byte was read.
+// packs. Every file under each root is read; no directory is skipped, so a
+// clean verdict means every required byte was inspected.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const FORBIDDEN_TOKENS = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
-
-const SKIP_DIRS = new Set([".git", "node_modules", "target"]);
 
 function fail(pathname, error) {
   const reason = error instanceof Error ? error.message : String(error);
@@ -37,7 +35,7 @@ function walk(root, dir, files, seen) {
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) walk(root, full, files, seen);
+      walk(root, full, files, seen);
       continue;
     }
     if (entry.isFile()) {
