@@ -88,6 +88,11 @@ export const COMMAND_MANIFEST: readonly CommandEntry[] = [
   // are the explicit verbs for a surface or a live probe to use the same path.
   { name: "tabs_discard", module: "Tabs", method: "discard", args: "idToAstraTabId", state: "routed", reason: null },
   { name: "tabs_wakeup", module: "Tabs", method: "wakeup", args: "idToAstraTabId", state: "routed", reason: null },
+  // Per-tab usage readout: the Settings Performance page starts the bounded
+  // sampler, reads it, and releases it when the page goes away.
+  { name: "performance_sample_start", module: "Performance", method: "startSampling", args: "none", state: "routed", reason: null },
+  { name: "performance_sample_stop", module: "Performance", method: "stopSampling", args: "none", state: "routed", reason: null },
+  { name: "performance_usage", module: "Performance", method: "usage", args: "none", state: "routed", reason: null },
   // Native split view: the engine's gBrowser owns the panes and their
   // geometry; these routes only ask it to create/move/end the split.
   { name: "tabs_split", module: "SplitView", method: "open", args: "none", state: "routed", reason: null },

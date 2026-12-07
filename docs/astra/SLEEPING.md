@@ -45,9 +45,7 @@ half of the same guarantee.
 
 ## Benchmark hooks
 
-`SleepMetrics`: discarded/restored counters, estimated KiB saved
-(default 50 MiB per tab; P4-T10 replaces the estimate with measured
-baselines in `PERF.md`), and wake-latency samples
+`SleepMetrics`: discarded/restored counters and wake-latency samples
 (`mean_wake_latency_micros`, `max_wake_latency_micros`). `SleepBench`
 times a discard → wakeup round-trip with `Instant` for the live Host
 contract harness; unit tests use the stub's simulated clock.
@@ -77,6 +75,14 @@ model is put back
 to awake, so the projection never claims a sleeping page. A change to
 `performance.after` runs a tick immediately; the driver reads the settings
 rather than caching them.
+
+**Measured pressure.** `Performance.readPolicy` combines the
+`performance.memory` choice with the measured content-process footprint the
+per-tab surface samples: 2 GiB of content memory reads as `moderate` and 4 GiB
+as `critical`, and the stronger of the configured and measured levels wins.
+The sampler is bounded (2 s cadence, 30 samples) and releases its process map
+when the surface closes. No per-tab saving estimate is recorded; sleeping is
+decided from the live measurements.
 
 Teardown: one interval, one event subscription and one `unload` listener.
 `stop()` (and the test reset) releases all three; the sleeping tab row is

@@ -11,6 +11,59 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## T-123 — per-tab CPU and memory attribution (GitLab #123, 2026-12-07, branch `feat/tab-cpu-attribution`)
+
+**Status:** done (code and contract/unit gates; live probe written but not run on this host). **Agent:** orchestrator-lane.
+
+**Wire note (SCOPE rule 5).** Three additive commands carry the readout:
+`performance_sample_start` → `Performance.startSampling`,
+`performance_sample_stop` → `Performance.stopSampling`, and
+`performance_usage` → `Performance.usage`. They exist only because the Settings
+Performance page consumes all three: start and stop bound the sampler to that
+surface's lifetime, and usage returns the measured rows. `PerformanceUsageView`
+and `PerformanceTabUsage` are additive types beside the commands in
+`bindings.ts`; no command or event name changed. Reason: the existing sleeping
+driver had no per-tab readout and no way to bind sampling to a surface.
+
+**What changed.** `Performance.sys.mjs` now owns a bounded sampler
+(`SAMPLE_INTERVAL_MS` 2 s, `MAX_SAMPLE_HISTORY` 30) that reads
+`ChromeUtils.requestProcInfo()` and maps each content process to the current
+window's tabs through each tab's browsing-context `osPid`, weighted 2:1 for the
+top-level frame against subframes. Extension processes are excluded, the GPU
+process is reported beside the tab rows, and private tabs stay in memory. The
+pure `attributeProcesses` / `contentProcesses` / `gpuProcess` / `tabFrames`
+functions make the mapping testable without a browser. The sampler starts on
+the first surface subscription, recomputes on every sample so a moved tab
+follows its new process, and releases its map and history when the last
+subscription closes or the window tears down. `readPolicy` now takes the
+stronger of the configured and measured pressure (2 GiB moderate, 4 GiB
+critical). The Rust `DEFAULT_ESTIMATED_SAVED_KB_PER_TAB`, the
+`estimated_saved_kb_per_tab` config field and the `estimated_saved_kb` metric
+are deleted; `SLEEPING.md` describes the measured input instead. The Settings
+Performance page renders the rows (`PerformanceUsage.svelte`).
+
+**Verification.** `node tests/contract/performance_attribution.mjs` **28/28**;
+full contracts **84 passed / 1 skipped / 0 failed** (5316 checks);
+`node tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
+`wire_coverage` 67/67; `cargo test -p astra-core` 120 + 10 + 6 passed;
+`svelte-check` 0 errors / 0 warnings; `eslint` and `stylelint` clean on the
+touched files; Prettier clean on the two new UI files; component tests for the
+readout **3/3**; `no-any` clean; `state-check` clean (93 rows, 1 locked).
+`corrections.mjs` is red only on the base's 213 report-only comment-density
+files and one pre-existing marker; `comment-rules` is red only on pre-existing
+markers in `ci-fast.yml` and `corrections.mjs`; `knip` reports only the
+pre-existing `SpaceHistoryStatus` export; Prettier's tree-wide check reports
+only the pre-existing `browser-chrome.ts` and `surfaces.ts` (Windows CRLF
+checkout). No violation is in a file this change adds or edits.
+
+**Not verified live.** The worktree shares `engine/` and its
+`obj-astra-windows` dist with the main checkout, so staging the overlay and
+running `build --faster` would touch the main checkout's engine build (D-82).
+`tools/marionette-probe/performance-attribution-probe.py` is written for the
+packaged dev build but was not run; it is deliberately not registered in the
+full-suite launchers until a live run passes.
+
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a

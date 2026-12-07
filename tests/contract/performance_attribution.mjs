@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+// Per-tab CPU and memory attribution contract.
+//
+//   - content processes map to the tabs that own their frames, weighted by
+//     top-level and subframe count
+//   - extension processes are excluded and the GPU process is reported apart
+//   - a tab that moves keeps its id and follows its new process
+//   - the sampler history is bounded and start/stop releases every sample
+//   - measured content memory raises the sleeping policy's pressure input
+//
+// Usage: node tests/contract/performance_attribution.mjs
+// Exit 0 on PASS, 1 on FAIL. Stdlib only.
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+import { HOST, check, passed, failed } from "./lib/harness.mjs";
+
+const hostModule = (name) => import(pathToFileURL(path.join(HOST, name)).href);
+const Perf = await hostModule("Performance.sys.mjs");
+
+const {
+  Performance,
+  contentProcesses,
+  gpuProcess,
+  attributeProcesses,
+  measuredPressure,
+  readPolicy,
+  MAX_SAMPLE_HISTORY,
+  MODERATE_MEMORY_BYTES,
+  CRITICAL_MEMORY_BYTES,
+  __setProcInfoForTests,
+  __setTabsForTests,
+  __setCpuCountForTests,
+  __setSampleIntervalForTests,
+  __resetPerformanceForTests,
+} = Perf;
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+function tree({ videoCpu = 0, idleCpu = 0, videoMemory = 300 * MB, idleMemory = 100 * MB } = {}) {
+  return {
+    pid: 1,
+    type: "browser",
+    memory: 100 * MB,
+    cpuTime: 0,
+    children: [
+      { pid: 100, type: "web", origin: "https://video.example", memory: videoMemory, cpuTime: videoCpu, children: [] },
+      { pid: 101, type: "web", origin: "https://idle.example", memory: idleMemory, cpuTime: idleCpu, children: [] },
+      { pid: 102, type: "extension", origin: "moz-extension://abc", memory: 50 * MB, cpuTime: 0, children: [] },
+      { pid: 103, type: "gpu", origin: "", memory: 80 * MB, cpuTime: 0, children: [] },
+    ],
+  };
+}
+
+function tabs() {
+  return [
+    { astra_tab_id: "tab-video", title: "Video", url: "https://video.example/", private: false, frames: [{ pid: 100, weight: 2 }] },
+    { astra_tab_id: "tab-idle", title: "Idle", url: "https://idle.example/", private: false, frames: [{ pid: 101, weight: 2 }] },
+    { astra_tab_id: "tab-extension", title: "Extension page", url: "moz-extension://abc/page.html", private: false, frames: [{ pid: 102, weight: 2 }] },
+  ];
+}
+
+__resetPerformanceForTests();
+__setCpuCountForTests(4);
+
+// === Process selection ==================================================
+{
+  const info = tree();
+  const processes = contentProcesses(info);
+  check("only content processes are kept", processes.map((p) => p.pid).join(",") === "100,101");
+  check("the extension process is excluded", processes.some((p) => p.pid === 102) === false);
+  check("the GPU process is reported separately", gpuProcess(info)?.pid === 103);
+
+  const sample = attributeProcesses({
+    processes,
+    gpu: gpuProcess(info),
+    tabs: tabs(),
+    nowMs: 1000,
+    cpuCount: 4,
+  });
+  const video = sample.tabs.find((tab) => tab.astra_tab_id === "tab-video");
+  const idle = sample.tabs.find((tab) => tab.astra_tab_id === "tab-idle");
+  const extension = sample.tabs.find((tab) => tab.astra_tab_id === "tab-extension");
+  check("the video tab owns its process memory", video?.memory_bytes === 300 * MB && video.measured === true, video);
+  check("the idle tab owns its process memory", idle?.memory_bytes === 100 * MB && idle.measured === true, idle);
+  check("the extension tab is not attributed", extension?.measured === false && extension.memory_bytes === 0, extension);
+  check("the GPU row is not a tab", sample.gpu?.memory_bytes === 80 * MB && sample.gpu.cpu === 0, sample.gpu);
+  check(
+    "total content memory counts content processes only",
+    sample.total_content_bytes === 400 * MB,
+    sample.total_content_bytes,
+  );
+}
+
+// === Shared process weighting ===========================================
+{
+  const info = {
+    pid: 1,
+    type: "browser",
+    children: [
+      { pid: 200, type: "web", memory: 400 * MB, cpuTime: 0, children: [] },
+      { pid: 201, type: "web", memory: 50 * MB, cpuTime: 0, children: [] },
+    ],
+  };
+  const sample = attributeProcesses({
+    processes: contentProcesses(info),
+    tabs: [
+      { astra_tab_id: "a", title: "A", url: "", private: false, frames: [{ pid: 200, weight: 2 }] },
+      {
+        astra_tab_id: "b",
+        title: "B",
+        url: "",
+        private: false,
+        frames: [{ pid: 200, weight: 2 }, { pid: 201, weight: 1 }],
+      },
+    ],
+    nowMs: 1000,
+    cpuCount: 1,
+  });
+  const a = sample.tabs.find((tab) => tab.astra_tab_id === "a");
+  const b = sample.tabs.find((tab) => tab.astra_tab_id === "b");
+  check("a shared process is split by frame weight", a?.memory_bytes === 200 * MB, a);
+  check("a tab also counts its own subframe process", b?.memory_bytes === 250 * MB, b);
+}
+
+// === CPU follows the process, not the tab label =========================
+{
+  const first = attributeProcesses({
+    processes: contentProcesses(tree({ videoCpu: 0, idleCpu: 0 })),
+    tabs: tabs(),
+    nowMs: 1000,
+    cpuCount: 4,
+  });
+  const second = attributeProcesses({
+    processes: contentProcesses(tree({ videoCpu: 1_000_000_000, idleCpu: 100_000_000 })),
+    tabs: tabs(),
+    previous: { at: 1000, byPid: new Map([[100, { cpu_time: 0 }], [101, { cpu_time: 0 }]]) },
+    nowMs: 2000,
+    cpuCount: 4,
+  });
+  const videoFirst = first.tabs.find((tab) => tab.astra_tab_id === "tab-video");
+  const video = second.tabs.find((tab) => tab.astra_tab_id === "tab-video");
+  const idle = second.tabs.find((tab) => tab.astra_tab_id === "tab-idle");
+  check("the first sample has no CPU slope", videoFirst?.cpu === 0, videoFirst);
+  check("the busy tab consumes materially more CPU", video.cpu > idle.cpu * 3, { video: video.cpu, idle: idle.cpu });
+  check("CPU is a fraction of total capacity", video.cpu === 0.25 && idle.cpu === 0.025, { video: video.cpu, idle: idle.cpu });
+}
+
+// === A tab that moves keeps its id and follows its process ==============
+{
+  let moved = false;
+  __setTabsForTests(() => [
+    {
+      astra_tab_id: "tab-video",
+      title: "Video",
+      url: "https://video.example/",
+      private: false,
+      frames: [{ pid: moved ? 300 : 100, weight: 2 }],
+    },
+  ]);
+  __setProcInfoForTests(() => ({
+    pid: 1,
+    type: "browser",
+    children: [
+      { pid: 100, type: "web", memory: 100 * MB, cpuTime: 0, children: [] },
+      { pid: 300, type: "web", memory: 500 * MB, cpuTime: 0, children: [] },
+    ],
+  }));
+
+  const before = await Perf.sampleOnce(1000);
+  moved = true;
+  const after = await Perf.sampleOnce(2000);
+  check("the moved tab keeps its id", after.tabs[0]?.astra_tab_id === "tab-video", after.tabs);
+  check(
+    "the moved tab is measured against its new process",
+    after.tabs[0]?.memory_bytes === 500 * MB && before.tabs[0]?.memory_bytes === 100 * MB,
+    { before: before.tabs[0], after: after.tabs[0] },
+  );
+}
+
+// === Bounded history ====================================================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  __setProcInfoForTests(() => tree());
+  for (let i = 0; i < MAX_SAMPLE_HISTORY + 10; i += 1) {
+    await Perf.sampleOnce(1000 + i * 1000);
+  }
+  check(
+    `history stops at ${MAX_SAMPLE_HISTORY} samples`,
+    Performance.samplingStatus().history_length === MAX_SAMPLE_HISTORY,
+    Performance.samplingStatus(),
+  );
+}
+
+// === Start/stop releases every sample ===================================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => tabs());
+  __setProcInfoForTests(() => tree());
+  __setSampleIntervalForTests(100);
+  const started = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  check("start reports the subscription", started.running === true && Performance.samplingStatus().subscribers === 1);
+  check("a sample exists while the surface is open", Performance.usage().tabs.length === 3);
+  const stopped = Performance.stopSampling();
+  check("stop clears the sampler", stopped.running === false && Performance.samplingStatus().history_length === 0);
+  check("stop releases the tab rows", Performance.usage().tabs.length === 0);
+}
+
+// === Measured pressure feeds the sleeping policy ========================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  const read = (_key, fallback) => fallback;
+
+  __setProcInfoForTests(() => tree({ videoMemory: 300 * MB, idleMemory: 100 * MB }));
+  await Perf.sampleOnce(1000);
+  check("small content memory keeps pressure at none", readPolicy(read).pressure === "none");
+  check("the measured level is reported", readPolicy(read).measured_pressure === "none");
+
+  __setProcInfoForTests(() => tree({ videoMemory: MODERATE_MEMORY_BYTES, idleMemory: 100 * MB }));
+  await Perf.sampleOnce(2000);
+  check("measured memory reaches moderate pressure", readPolicy(read).pressure === "moderate");
+  check("the measured level names moderate", measuredPressure() === "moderate");
+
+  __setProcInfoForTests(() => tree({ videoMemory: CRITICAL_MEMORY_BYTES, idleMemory: 100 * MB }));
+  await Perf.sampleOnce(3000);
+  check("measured memory reaches critical pressure", readPolicy(read).pressure === "critical");
+  check("the measured level names critical", measuredPressure() === "critical");
+}
+
+// === Window teardown releases the sampler ==============================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => tabs());
+  __setProcInfoForTests(() => tree());
+  __setSampleIntervalForTests(100);
+  Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  Performance.stop();
+  check("window teardown stops the sampler", Performance.samplingStatus().running === false);
+  check("window teardown drops the rows", Performance.usage().tabs.length === 0);
+}
+
+__resetPerformanceForTests();
+
+console.log(`\nperformance attribution: ${failed === 0 ? "PASS" : "FAIL"} (${passed} checks, ${failed} failed)`);
+process.exit(failed === 0 ? 0 : 1);

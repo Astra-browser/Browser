@@ -293,6 +293,12 @@ export const commands = {
 	diagnosticsShowLogs: () => __TAURI_INVOKE<boolean>("diagnostics_show_logs"),
 	/**  The text for a bug report: version, system and the redacted recent log. */
 	diagnosticsReport: () => __TAURI_INVOKE<string | null>("diagnostics_report"),
+	/**  Starts the bounded per-tab usage sampler for one surface. */
+	performanceSampleStart: () => __TAURI_INVOKE<{ running: boolean; subscribers: number }>("performance_sample_start"),
+	/**  Releases one surface's sampler subscription; the last one frees state. */
+	performanceSampleStop: () => __TAURI_INVOKE<{ running: boolean; subscribers: number }>("performance_sample_stop"),
+	/**  The latest measured per-tab CPU and memory for the current window. */
+	performanceUsage: () => __TAURI_INVOKE<PerformanceUsageView>("performance_usage"),
 	tabsBack: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_back", { id }),
 	tabsForward: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_forward", { id }),
 	/**
@@ -766,6 +772,31 @@ export type AboutInfo = {
 	/**  Product name and version, such as "macOS 26.1.0". */
 	os: string,
 	arch: string,
+};
+
+/**  One tab's share of the content processes that serve it. */
+export type PerformanceTabUsage = {
+	astra_tab_id: string,
+	title: string,
+	url: string,
+	private: boolean,
+	memory_bytes: number,
+	/**  Fraction of total CPU capacity; one full core is 1 / cpu_count. */
+	cpu: number,
+	/**  False when the tab has no content process (discarded, extension page). */
+	measured: boolean,
+};
+
+/**  The current window's measured usage. */
+export type PerformanceUsageView = {
+	running: boolean,
+	sampled_at: number | null,
+	cpu_count: number,
+	total_content_bytes: number,
+	pressure: "none" | "moderate" | "critical",
+	tabs: PerformanceTabUsage[],
+	gpu: { memory_bytes: number; cpu: number } | null,
+	history_length: number,
 };
 
 /**  The square the person framed, in the preview's pixels. */

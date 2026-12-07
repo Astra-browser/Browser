@@ -62,6 +62,301 @@ export const MEMORY_PRESSURE = Object.freeze({
   "keep-ready": "keep-ready",
 });
 
+/** How often the usage sampler reads the process tree while a surface is open. */
+export const SAMPLE_INTERVAL_MS = 2_000;
+
+/** Samples kept in memory; older ones are dropped so the readout stays bounded. */
+export const MAX_SAMPLE_HISTORY = 30;
+
+/** Measured content memory that raises sleep pressure, in bytes. */
+export const MODERATE_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
+export const CRITICAL_MEMORY_BYTES = 4 * 1024 * 1024 * 1024;
+
+const TOP_LEVEL_FRAME_WEIGHT = 2;
+const SUBFRAME_WEIGHT = 1;
+
+/** Process types a tab can own. Extension, GPU, utility and the browser
+ *  process are deliberately absent: they are not a tab's content. */
+const CONTENT_PROCESS_TYPES = new Set([
+  "web",
+  "webIsolated",
+  "webServiceWorker",
+  "file",
+  "privilegedabout",
+  "privilegedmozilla",
+  "withCoopCoep",
+]);
+
+let sampleIntervalMs = SAMPLE_INTERVAL_MS;
+let procInfoProvider = defaultProcInfo;
+let tabsProvider = collectBrowserTabs;
+let cpuCountProvider = defaultCpuCount;
+const sampler = {
+  timer: null,
+  subscribers: 0,
+  latest: null,
+  previous: null,
+  history: [],
+};
+
+function defaultProcInfo() {
+  return ChromeUtils.requestProcInfo();
+}
+
+function defaultCpuCount() {
+  try {
+    return Math.max(1, Number(globalThis.window?.navigator?.hardwareConcurrency) || 1);
+  } catch {
+    return 1;
+  }
+}
+
+/** Flatten a `ProcInfo` tree into the content processes a tab can own. */
+export function contentProcesses(procInfo) {
+  const out = [];
+  const walk = (node) => {
+    if (!node) return;
+    const type = String(node.type ?? "");
+    if (CONTENT_PROCESS_TYPES.has(type)) {
+      out.push({
+        pid: Number(node.pid),
+        type,
+        origin: String(node.origin ?? ""),
+        memory: Math.max(0, Number(node.memory) || 0),
+        cpu_time: Math.max(0, Number(node.cpuTime) || 0),
+      });
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(procInfo);
+  return out;
+}
+
+/** The GPU process, reported beside the per-tab rows rather than attributed. */
+export function gpuProcess(procInfo) {
+  let found = null;
+  const walk = (node) => {
+    if (!node) return;
+    if (String(node.type ?? "") === "gpu") {
+      found = {
+        pid: Number(node.pid),
+        memory: Math.max(0, Number(node.memory) || 0),
+        cpu_time: Math.max(0, Number(node.cpuTime) || 0),
+      };
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(procInfo);
+  return found;
+}
+
+/** Map each tab's browsing-context frames onto the process ids they use. */
+export function tabFrames(rootBrowsingContext) {
+  const frames = [];
+  const walk = (context) => {
+    if (!context) return;
+    const pid = Number(context.currentWindowGlobal?.osPid);
+    if (Number.isFinite(pid) && pid > 0) {
+      frames.push({ pid, weight: context === rootBrowsingContext ? TOP_LEVEL_FRAME_WEIGHT : SUBFRAME_WEIGHT });
+    }
+    for (const child of context.children ?? []) walk(child);
+  };
+  walk(rootBrowsingContext);
+  return frames;
+}
+
+function processCpu(process, previous, elapsed, cpuCount) {
+  const prev = previous?.byPid?.get(process.pid);
+  if (!prev || elapsed <= 0) return 0;
+  const deltaNs = Math.max(0, process.cpu_time - prev.cpu_time);
+  return deltaNs / 1e6 / (elapsed * cpuCount);
+}
+
+/** Attribute each content process's memory and CPU to the tabs sharing it,
+ *  weighted by top-level and subframe count. Pure: the test feeds the tree. */
+export function attributeProcesses({
+  processes = [],
+  gpu = null,
+  tabs = [],
+  previous = null,
+  nowMs = 0,
+  cpuCount = 1,
+} = {}) {
+  const cores = Math.max(1, Number(cpuCount) || 1);
+  const elapsed = previous ? Math.max(0, nowMs - previous.at) : 0;
+  const byPid = new Map();
+  for (const process of processes) {
+    byPid.set(process.pid, {
+      memory: process.memory,
+      cpu: processCpu(process, previous, elapsed, cores),
+    });
+  }
+
+  const weightByPid = new Map();
+  for (const tab of tabs) {
+    for (const frame of tab.frames ?? []) {
+      weightByPid.set(frame.pid, (weightByPid.get(frame.pid) ?? 0) + frame.weight);
+    }
+  }
+
+  const rows = tabs.map((tab) => {
+    let memory = 0;
+    let cpu = 0;
+    let measured = false;
+    for (const frame of tab.frames ?? []) {
+      const total = weightByPid.get(frame.pid);
+      const process = byPid.get(frame.pid);
+      if (!total || !process) continue;
+      measured = true;
+      const share = frame.weight / total;
+      memory += process.memory * share;
+      cpu += process.cpu * share;
+    }
+    return {
+      astra_tab_id: tab.astra_tab_id,
+      title: tab.title,
+      url: tab.url,
+      private: tab.private === true,
+      memory_bytes: Math.round(memory),
+      cpu,
+      measured,
+    };
+  });
+
+  let gpuRow = null;
+  if (gpu) {
+    const prev = previous?.gpu;
+    const gpuCpu =
+      prev && elapsed > 0
+        ? Math.max(0, gpu.cpu_time - prev.cpu_time) / 1e6 / (elapsed * cores)
+        : 0;
+    gpuRow = { memory_bytes: Math.round(gpu.memory), cpu: gpuCpu };
+  }
+
+  return {
+    sampled_at: nowMs,
+    cpu_count: cores,
+    total_content_bytes: processes.reduce((sum, process) => sum + process.memory, 0),
+    tabs: rows,
+    gpu: gpuRow,
+  };
+}
+
+function collectBrowserTabs() {
+  const win = globalThis.window;
+  const gb = win?.gBrowser;
+  if (!gb || !gb.tabs) return [];
+  let privateUtils = null;
+  try {
+    privateUtils = ChromeUtils.importESModule(
+      "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    ).PrivateBrowsingUtils;
+  } catch {
+    privateUtils = null;
+  }
+  const tabs = [];
+  for (const tab of gb.tabs) {
+    const browser = tab.linkedBrowser;
+    if (!browser) continue;
+    let isPrivate = false;
+    try {
+      isPrivate = privateUtils?.isBrowserPrivate(browser) === true;
+    } catch {
+      isPrivate = false;
+    }
+    tabs.push({
+      astra_tab_id: String(tab.getAttribute("astra-tab-id") ?? ""),
+      title: String(tab.label || browser.contentTitle || ""),
+      url: String(browser.currentURI?.spec ?? ""),
+      private: isPrivate,
+      frames: tabFrames(browser.browsingContext),
+    });
+  }
+  return tabs;
+}
+
+/** Read one process snapshot and attribute it to the current window's tabs. */
+export async function sampleOnce(nowMs = clock()) {
+  const info = await procInfoProvider();
+  const processes = contentProcesses(info);
+  const gpu = gpuProcess(info);
+  const sample = attributeProcesses({
+    processes,
+    gpu,
+    tabs: tabsProvider(),
+    previous: sampler.previous,
+    nowMs,
+    cpuCount: cpuCountProvider(),
+  });
+  sampler.previous = {
+    at: nowMs,
+    byPid: new Map(processes.map((process) => [process.pid, { cpu_time: process.cpu_time }])),
+    gpu: gpu ? { cpu_time: gpu.cpu_time } : null,
+  };
+  sampler.latest = sample;
+  sampler.history.push(sample);
+  if (sampler.history.length > MAX_SAMPLE_HISTORY) {
+    sampler.history.splice(0, sampler.history.length - MAX_SAMPLE_HISTORY);
+  }
+  return sample;
+}
+
+const PRESSURE_RANK = Object.freeze({ none: 0, moderate: 1, critical: 2 });
+
+/** Sleep pressure the latest measured content memory implies. */
+export function measuredPressure(sample = sampler.latest) {
+  if (!sample) return "none";
+  if (sample.total_content_bytes >= CRITICAL_MEMORY_BYTES) return "critical";
+  if (sample.total_content_bytes >= MODERATE_MEMORY_BYTES) return "moderate";
+  return "none";
+}
+
+function strongerPressure(a, b) {
+  return (PRESSURE_RANK[a] ?? 0) >= (PRESSURE_RANK[b] ?? 0) ? a : b;
+}
+
+function releaseSampler() {
+  if (sampler.timer !== null) {
+    clearInterval(sampler.timer);
+    sampler.timer = null;
+  }
+  sampler.subscribers = 0;
+  sampler.latest = null;
+  sampler.previous = null;
+  sampler.history = [];
+}
+
+function startSampling() {
+  sampler.subscribers += 1;
+  if (sampler.timer === null) {
+    sampler.timer = setInterval(() => {
+      void sampleOnce().catch(() => {});
+    }, Math.max(100, sampleIntervalMs));
+    void sampleOnce().catch(() => {});
+  }
+  return { running: true, subscribers: sampler.subscribers };
+}
+
+function stopSampling() {
+  sampler.subscribers = Math.max(0, sampler.subscribers - 1);
+  if (sampler.subscribers === 0) releaseSampler();
+  return { running: sampler.timer !== null, subscribers: sampler.subscribers };
+}
+
+function usageSnapshot() {
+  const latest = sampler.latest;
+  return {
+    running: sampler.timer !== null,
+    sampled_at: latest?.sampled_at ?? null,
+    cpu_count: latest?.cpu_count ?? 1,
+    total_content_bytes: latest?.total_content_bytes ?? 0,
+    pressure: measuredPressure(latest),
+    tabs: latest?.tabs ?? [],
+    gpu: latest?.gpu ?? null,
+    history_length: sampler.history.length,
+  };
+}
+
 /** State of one tab the policy reasons over (`TabState`). */
 export function tabState({
   id = "",
@@ -187,11 +482,16 @@ export function readPolicy(setting = (key, fallback) => Settings.current(key) ??
   const memory = String(setting("performance.memory", "balanced"));
   const pressure = MEMORY_PRESSURE[memory] ?? "none";
   const exceptions = parseExceptions(setting("performance.exceptions", ""));
+  const configured = pressure === "keep-ready" ? "none" : pressure;
+  const measured = measuredPressure();
   return {
     enabled,
     idleMs: AFTER_MINUTES[after] ?? DEFAULT_IDLE_TIMEOUT_MS,
     keep_warm_count: DEFAULT_KEEP_WARM_COUNT,
-    pressure: pressure === "keep-ready" ? "none" : pressure,
+    // The measured content footprint and the person's resource preference
+    // both raise pressure; the stronger one wins.
+    pressure: strongerPressure(configured, measured),
+    measured_pressure: measured,
     // "keep-ready" means do not unload in the background at all.
     background: pressure !== "keep-ready",
     exceptions,
@@ -460,9 +760,36 @@ export const Performance = {
     }
   },
 
+  /** Begin sampling for one surface. Safe to call twice; one interval serves
+   *  every subscriber and stops when the last one releases it. */
+  startSampling() {
+    return startSampling();
+  },
+
+  /** Release one surface's subscription; the last one frees all sampler state. */
+  stopSampling() {
+    return stopSampling();
+  },
+
+  /** The latest measured per-tab usage, or an empty view before the first sample. */
+  usage() {
+    return usageSnapshot();
+  },
+
+  /** Sampler lifetime and bounded-history size, for the probe and diagnostics. */
+  samplingStatus() {
+    return {
+      running: sampler.timer !== null,
+      subscribers: sampler.subscribers,
+      history_length: sampler.history.length,
+      sampled_at: sampler.latest?.sampled_at ?? null,
+    };
+  },
+
   /** Release the interval, the listener and the process-wide guard. */
   stop() {
     unscheduled();
+    releaseSampler();
     if (autoRetry !== null) {
       clearInterval(autoRetry);
       autoRetry = null;
@@ -493,6 +820,7 @@ export const Performance = {
       last_tick_at: lastTickAt || null,
       slept: [...lastSlept],
       policy: readPolicy(),
+      sampling: this.samplingStatus(),
     };
   },
 };
@@ -541,9 +869,34 @@ export function __setClockForTests(fn) {
   clock = typeof fn === "function" ? fn : () => Date.now();
 }
 
+/** Test seam: the process tree the sampler reads. */
+export function __setProcInfoForTests(fn) {
+  procInfoProvider = typeof fn === "function" ? fn : defaultProcInfo;
+}
+
+/** Test seam: the window's tabs, already reduced to ids and frame pids. */
+export function __setTabsForTests(fn) {
+  tabsProvider = typeof fn === "function" ? fn : collectBrowserTabs;
+}
+
+/** Test seam: the CPU core count used to normalise the CPU fraction. */
+export function __setCpuCountForTests(value) {
+  cpuCountProvider = () => Math.max(1, Number(value) || 1);
+}
+
+/** Test seam: the sampler cadence. */
+export function __setSampleIntervalForTests(ms) {
+  sampleIntervalMs = Math.max(100, Number(ms) || SAMPLE_INTERVAL_MS);
+}
+
 /** Test-only teardown. */
 export function __resetPerformanceForTests() {
   Performance.stop();
+  releaseSampler();
   resolveBrowserOverride = null;
   clock = () => Date.now();
+  sampleIntervalMs = SAMPLE_INTERVAL_MS;
+  procInfoProvider = defaultProcInfo;
+  tabsProvider = collectBrowserTabs;
+  cpuCountProvider = defaultCpuCount;
 }
