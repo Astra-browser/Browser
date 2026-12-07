@@ -54,6 +54,7 @@ import {
 } from "./SplitAdapter.sys.mjs";
 import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
+import { bindOcclusion } from "./Occlusion.sys.mjs";
 import { userContextForSpace } from "./Containers.sys.mjs";
 import {
   ContentHide,
@@ -1802,6 +1803,27 @@ export const Content = {
     win.addEventListener("activate", reassertSelected);
     win.document.addEventListener("visibilitychange", reassertSelected);
 
+    // A covered window keeps no frame work, sampling or page input. State
+    // lives only in this binding, so a private window records nothing.
+    const setWindowInert = (_target, inert) => {
+      try {
+        if (inert) applyTabActivation(browsers, new Set());
+        for (const entry of browsers.values()) {
+          const browser = entry?.browser ?? entry;
+          if (!browser) continue;
+          if (inert) browser.setAttribute?.("inert", "true");
+          else browser.removeAttribute?.("inert");
+        }
+        const root = win.document?.documentElement;
+        if (inert) root?.setAttribute("data-astra-occluded", "true");
+        else root?.removeAttribute("data-astra-occluded");
+        if (!inert) reassertSelected();
+      } catch {
+        // A window torn down while it was covered.
+      }
+    };
+    const releaseOcclusion = bindOcclusion(win, { apply: setWindowInert });
+
     const off = addEventListener((event) => {
       const id = event.data?.astra_tab_id;
       if (event.data?.window_id && window_id && event.data.window_id !== window_id) {
@@ -2186,6 +2208,7 @@ export const Content = {
         try { gb.tabContainer.removeEventListener("TabAttrModified", onAttr); } catch {}
         try { win.removeEventListener("activate", reassertSelected); } catch {}
         try { win.document.removeEventListener("visibilitychange", reassertSelected); } catch {}
+        try { releaseOcclusion(); } catch {}
         for (const type of groupEvents) {
           try { win.removeEventListener(type, projectGroups); } catch {}
         }
