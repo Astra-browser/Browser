@@ -50,6 +50,9 @@ is in `docs/astra/DECISIONS.md`, as numbered `D-nn` entries.
 - One logical change per commit, conventional-commit prefixes.
 - Never run the engine build without `--jobs 2` (OOM risk).
 - Brand lint, state check and the contract suites must stay green.
+- **Closed-bug promises.** `node tools/promises.mjs` fails when a test locked in
+  `promises.lock` is deleted, renamed, moved or weakened; add one closed bug at
+  a time with `--add`, repair a deliberate move with `--update` in that PR.
 - **Worktrees are incremental, never rebuilt from the bottom up (D-82).** Create
   one with `node tools/worktree.mjs create <path> <branch> --base <ref>`: it
   links `engine`, `node_modules` and the dependency trees with a junction
