@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-//! DeepSeek provider: OpenAI-compatible chat completions at
+//! `DeepSeek` provider: OpenAI-compatible chat completions at
 //! `api.deepseek.com`, reusing the shared parser in [`super::openai`].
 
 use super::openai::{chat_request_body, parse_chat_response, stream_chat, KEYCHAIN_ACCOUNT};
@@ -14,10 +14,10 @@ use super::{
 use std::fmt;
 use std::time::Duration;
 
-/// Default endpoint for the hosted DeepSeek API.
+/// Default endpoint for the hosted `DeepSeek` API.
 pub const DEEPSEEK_ENDPOINT: &str = "https://api.deepseek.com/chat/completions";
 
-/// DeepSeek provider (hosted OpenAI-compatible API).
+/// `DeepSeek` provider (hosted OpenAI-compatible API).
 pub struct DeepSeekProvider {
     model_id: String,
     endpoint: String,
@@ -53,17 +53,18 @@ impl DeepSeekProvider {
     }
 
     /// Override the retry policy.
+    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
     }
 
-    fn http_request(&self, req: &ChatRequest, stream: bool) -> Result<HttpRequest, ProviderError> {
-        Ok(HttpRequest::post_json(
+    fn http_request(&self, req: &ChatRequest, stream: bool) -> HttpRequest {
+        HttpRequest::post_json(
             self.endpoint.clone(),
             chat_request_body(&req.model, req, stream),
         )
-        .header("Authorization", format!("Bearer {}", self.api_key.expose())))
+        .header("Authorization", format!("Bearer {}", self.api_key.expose()))
     }
 }
 
@@ -92,9 +93,9 @@ impl ModelProvider for DeepSeekProvider {
         req: &ChatRequest,
         transport: &dyn HttpTransport,
     ) -> Result<ChatResponse, ProviderError> {
-        let http = self.http_request(req, false)?;
+        let http = self.http_request(req, false);
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay)
+            std::thread::sleep(delay);
         })?;
         response.error_for_status()?;
         parse_chat_response(&response.body)
@@ -106,6 +107,6 @@ impl ModelProvider for DeepSeekProvider {
         transport: &dyn HttpTransport,
         on_chunk: &mut dyn FnMut(ProviderChunk),
     ) -> Result<ChatResponse, ProviderError> {
-        stream_chat(transport, &self.http_request(req, true)?, on_chunk)
+        stream_chat(transport, &self.http_request(req, true), on_chunk)
     }
 }

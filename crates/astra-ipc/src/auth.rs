@@ -13,33 +13,33 @@ pub const AUTH_HANDSHAKE_NAME: &str = "astra:transport/auth";
 
 /// Generate a fresh 256-bit hex token from OS randomness.
 pub fn generate_token() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut bytes = [0u8; 32];
     if getrandom::fill(&mut bytes).is_ok() {
         return hex_encode(&bytes);
     }
     // Fallback only (should not happen on supported targets): mix
     // time, process id, and a counter so two launches never share a token.
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_nanos());
     let mut mixed = [0u8; 32];
-    let mut x: u128 = t ^ ((std::process::id() as u128) << 64) ^ (n as u128);
+    let mut x: u128 = t ^ (u128::from(std::process::id()) << 64) ^ u128::from(n);
     // xorshift128 mixing.
     for chunk in mixed.chunks_mut(8) {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        chunk.copy_from_slice(&(x as u64).to_le_bytes());
+        chunk.copy_from_slice(&x.to_le_bytes()[..8]);
     }
     hex_encode(&mixed)
 }
 
 /// Build the handshake envelope carrying `token`.
+#[must_use]
 pub fn handshake_envelope(id: &str, token: &str) -> Envelope {
     Envelope {
         v: PROTOCOL_VERSION,

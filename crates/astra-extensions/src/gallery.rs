@@ -136,6 +136,7 @@ pub fn validate(doc: &GalleryDoc) -> Result<(), GalleryError> {
 }
 
 /// Is this entry installable on Firefox (equivalent or alternative)?
+#[must_use]
 pub fn installable(entry: &GalleryEntry) -> bool {
     matches!(
         entry.firefox.status,

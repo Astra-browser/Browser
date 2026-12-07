@@ -15,6 +15,7 @@ pub const MAX_TITLE_CHARS: usize = 200;
 /// Only the first heading is read, so a large note costs one parse pass
 /// that stops early. Inline markup (emphasis, code, links) contributes its
 /// literal text; the shape of the markup is dropped.
+#[must_use]
 pub fn extract_title(markdown: &str, fallback: &str) -> String {
     let mut in_heading = false;
     let mut started = false;

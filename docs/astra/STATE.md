@@ -49,8 +49,10 @@ the measured input instead. The Settings Performance page renders the rows
 **Verification.** `node tests/contract/performance_attribution.mjs` **42/42**
 (including a late completion after release, a superseded request, a stale
 sample, an orphaned lease, an unknown subscription and unequal frame weights);
-full contracts **84 passed / 1 skipped / 0 failed** (5330 checks);
-`node tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
+full contracts **86 passed / 1 skipped / 0 failed** (5416 checks);
+`node tools/promises.mjs` clean; `cargo clippy -p astra-core --all-targets
+-- -D warnings` clean; `cargo fmt --all --check` clean; `node
+tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
 `wire_coverage` 67/67; `cargo test -p astra-core` 120 + 10 + 6 passed;
 `svelte-check` 0 errors / 0 warnings; `eslint` and `stylelint` clean on the
 touched files; Prettier clean on the two new UI files; component tests for the
@@ -3398,3 +3400,56 @@ hashes to the `crx_id` the signed header names in every one of them.
 | Task | State | Branch | Notes |
 |---|---|---|---|
 | SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |
+
+## Closed-bug promises: a locked regression test cannot be edited away (#118, 2026-12-07, `chore/promises-lock`)
+
+`tools/promises.mjs` reads `promises.lock` and fails the build when a locked
+regression test is deleted, renamed or changed. Each row is
+`issue / hash / file / test`; the hash covers the test call and the titles of its
+enclosing `describe` blocks, with whitespace, comments, trailing commas and quote
+style normalised away, so a reformat passes while a loosened assertion fails.
+The lock ships empty and is never retro-filled. A deliberate assertion change
+is repaired with `--update <issue>`; a rename or move changes the test's
+identity, so delete the stale row and `--add` the new name/path in the same PR,
+naming the reason. There is no suppression flag; deleting the check is an
+ADR-level decision.
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-118 | Locked promises for closed-bug regression tests | doing | orchestrator-lane | chore/promises-lock | Adds `tools/promises.mjs`, `promises.lock`, `tests/contract/promises.mjs`, the `promises` CI job and the `bun run check` entry. Contract suite proves delete, rename and loosened assertions fail and a reformat passes. |
+
+## Workspace lint gate: the twelve Rust crates are checked, not reviewed (#122)
+
+Rust carried the same asymmetry ADR-0002 warns about: `tools/no-any.mjs` failed
+the build on a TypeScript `any`, while the root `Cargo.toml` had no
+`[workspace.lints]` and no job ran clippy. Issue #122 puts Rust behind the
+same bar.
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| P0-T122 | Workspace lint set + clippy/fmt CI gate (GitLab #122, GitHub #210) | doing | orchestrator-lane | chore/workspace-lints | `[workspace.lints]` in the root `Cargo.toml` (`unsafe_code` deny, `unused`, `rust_2018_idioms`, `missing_debug_implementations`, `clippy::all` + `clippy::pedantic`), `[lints] workspace = true` in all twelve crates, CI job `rust-lints` with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, pinned by `tests/contract/rust_lints.mjs`. Two pedantic rules are allowed with a recorded reason (`missing_errors_doc`, `too_many_lines`); every other warning is fixed in code. |
+
+**Verification (2026-12-07, `chore/workspace-lints`):** `cargo clippy
+--workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
+clean; `cargo test --workspace` green (every crate, 0 failed); contracts 86
+suites: 85 passed, 1 skipped (`sidecar_spike`), 5 374 checks, 0 failed;
+`node tests/contract/rust_lints.mjs` 36/36; `no-any`, `state-check` (94 rows)
+and `brand-lint` clean. Negative fixture: an unused variable added to
+`astra-time` made `cargo clippy -p astra-time -- -D warnings` exit 101, then
+was removed. `comment-rules` is red only on four pre-existing lines
+(`.github/workflows/ci-fast.yml` 43-44, `tools/corrections.mjs` 6-9) that this
+change does not touch; both ADR-0002 tools report the same 215 and 5 hits on
+this branch as on the PR base (zero new files or lines).
+
+**Review round:** CI runs clippy 1.100 (this host has 1.99.1), so its
+`map_unwrap_or` findings on `map(..).unwrap_or_default()` are fixed with
+`map_or_default`; the directory scan matches extensions by suffix so a script
+named `.js` is scanned; `save` returns the conflict copy it wrote instead of a
+lexicographic guess; the blocker shrinkage boundary has 3→1 / 3→2 / 2→1 checks;
+`Cargo.toml` sits at 17.1% comment density and the contract suite pins each
+lint's effective level and the `rust-lints` job's own steps. Second round:
+`encode_frame` returns a `ProtoError` (serialize failure or a body over
+`MAX_FRAME_BYTES`) instead of panicking, so an oversize local envelope cannot
+kill the write pump; the `unsafe_code` exception is attached to the two Win32
+FFI functions instead of the whole module and is pinned by the contract, with a
+new `rust-lints-windows` job so Windows-only code is compiled by CI.

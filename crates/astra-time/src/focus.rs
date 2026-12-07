@@ -35,6 +35,7 @@ pub enum FocusVerdict {
 
 impl FocusVerdict {
     /// Whether the request must be cancelled.
+    #[must_use]
     pub fn is_block(&self) -> bool {
         matches!(self, FocusVerdict::Block { .. })
     }
@@ -66,6 +67,7 @@ impl FocusSession {
     /// Starts a session blocking `hosts` (canonicalized) for
     /// `duration_secs` from UTC `now_secs`. Non-positive durations yield an
     /// immediately-expired session.
+    #[must_use]
     pub fn start(hosts: &[&str], duration_secs: i64, now_secs: i64) -> Self {
         let blocked = hosts
             .iter()
@@ -85,21 +87,25 @@ impl FocusSession {
     }
 
     /// Whether blocking is in force at UTC `now_secs`.
+    #[must_use]
     pub fn is_blocking(&self, now_secs: i64) -> bool {
         !self.on_break && now_secs < self.ends_at_secs
     }
 
     /// UTC seconds when the timer ends (blocking lifts even without a break).
+    #[must_use]
     pub fn ends_at_secs(&self) -> i64 {
         self.ends_at_secs
     }
 
     /// Whether a break has been taken.
+    #[must_use]
     pub fn on_break(&self) -> bool {
         self.on_break
     }
 
     /// Canonical blocked hosts, sorted for stable output.
+    #[must_use]
     pub fn blocked_hosts(&self) -> Vec<String> {
         let mut out: Vec<String> = self.blocked.iter().cloned().collect();
         out.sort();
@@ -107,6 +113,7 @@ impl FocusSession {
     }
 
     /// Verdict for one URL at UTC `now_secs`.
+    #[must_use]
     pub fn verdict(&self, url: &str, now_secs: i64) -> FocusVerdict {
         if !self.is_blocking(now_secs) {
             return FocusVerdict::Allow;

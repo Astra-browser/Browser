@@ -46,6 +46,7 @@ impl OllamaProvider {
     }
 
     /// Override the retry policy.
+    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
@@ -83,7 +84,7 @@ impl ModelProvider for OllamaProvider {
     ) -> Result<ChatResponse, ProviderError> {
         let http = self.http_request(req, false);
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay)
+            std::thread::sleep(delay);
         })?;
         response.error_for_status()?;
         parse_response(&response.body)
@@ -116,7 +117,7 @@ impl ModelProvider for OllamaProvider {
                         }
                         for call in line_calls {
                             on_chunk(ProviderChunk::ToolCallDelta {
-                                index: calls.len() as u32,
+                                index: u32::try_from(calls.len()).unwrap_or(u32::MAX),
                                 name: Some(call.name.clone()),
                                 arguments_fragment: call.arguments.to_string(),
                             });

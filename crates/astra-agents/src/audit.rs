@@ -150,6 +150,7 @@ pub struct AuditLog {
 
 impl AuditLog {
     /// Empty log.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             records: Vec::new(),
@@ -165,8 +166,7 @@ impl AuditLog {
         let prev_hash = self
             .records
             .last()
-            .map(|r| r.hash.clone())
-            .unwrap_or_else(|| GENESIS_PREV_HASH.to_owned());
+            .map_or_else(|| GENESIS_PREV_HASH.to_owned(), |r| r.hash.clone());
         let hash = record_hash(seq, &prev_hash, &event_json);
         let record = AuditRecord {
             version: AUDIT_VERSION,
@@ -180,16 +180,19 @@ impl AuditLog {
     }
 
     /// All records in sequence order.
+    #[must_use]
     pub fn records(&self) -> &[AuditRecord] {
         &self.records
     }
 
     /// Number of records appended.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.records.len()
     }
 
     /// True when nothing has been appended.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.records.is_empty()
     }
@@ -206,6 +209,7 @@ impl AuditLog {
 
     /// Commitment to this log's complete history. Store it outside every
     /// copy of the artifact; it is what makes truncation detectable.
+    #[must_use]
     pub fn checkpoint(&self) -> AuditCheckpoint {
         AuditCheckpoint {
             count: self.records.len() as u64,
@@ -305,7 +309,7 @@ fn verify_records(records: &[AuditRecord]) -> Result<(), AuditError> {
                 reason: "hash does not match recomputed chain hash".to_owned(),
             });
         }
-        prev_hash = record.hash.clone();
+        prev_hash.clone_from(&record.hash);
     }
     Ok(())
 }
@@ -313,8 +317,7 @@ fn verify_records(records: &[AuditRecord]) -> Result<(), AuditError> {
 fn terminal_hash(records: &[AuditRecord]) -> &str {
     records
         .last()
-        .map(|record| record.hash.as_str())
-        .unwrap_or(GENESIS_PREV_HASH)
+        .map_or(GENESIS_PREV_HASH, |record| record.hash.as_str())
 }
 
 fn verify_commitment(

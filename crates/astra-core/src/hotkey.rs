@@ -167,6 +167,9 @@ pub fn parse(accelerator: &str) -> Result<Shortcut, HotkeyError> {
     })
 }
 
+// Win32 hotkey registration is FFI; `RegisterHotKey`, `GetMessageW` and
+// `PostThreadMessageW` have no safe wrapper in `windows-sys`. The exception is
+// scoped to the two functions that make those calls, not the module.
 #[cfg(windows)]
 mod platform {
     use super::{HotkeyError, Shortcut};
@@ -183,6 +186,7 @@ mod platform {
     const HOTKEY_ID: i32 = 0x4153; // "AS"
     const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(2);
 
+    #[derive(Debug)]
     struct Live {
         thread_id: u32,
         join: JoinHandle<()>,
@@ -190,12 +194,13 @@ mod platform {
 
     /// Owns at most one registration. Setting a new shortcut stops the thread
     /// that held the old one first, so two lifetimes never overlap.
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     pub struct HotkeyService {
         live: Option<Live>,
     }
 
     impl HotkeyService {
+        #[must_use]
         pub fn new() -> Self {
             Self::default()
         }
@@ -204,6 +209,8 @@ mod platform {
         ///
         /// `on_press` runs on the hotkey thread; it must not block on the
         /// caller's lock or the next press waits behind it.
+        // `RegisterHotKey`/`GetMessageW` are Win32 FFI with no safe wrapper.
+        #[allow(unsafe_code)]
         pub fn set<F>(&mut self, shortcut: Shortcut, on_press: F) -> Result<(), HotkeyError>
         where
             F: Fn() + Send + 'static,
@@ -223,30 +230,27 @@ mod platform {
                     return;
                 }
                 let mut message: MSG = std::mem::zeroed();
-                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    if message.message == WM_HOTKEY && message.wParam as i32 == HOTKEY_ID {
+                while GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                    if message.message == WM_HOTKEY
+                        && i32::try_from(message.wParam) == Ok(HOTKEY_ID)
+                    {
                         on_press();
                     }
                 }
                 UnregisterHotKey(std::ptr::null_mut(), HOTKEY_ID);
             });
-            match registered.recv_timeout(REGISTRATION_TIMEOUT) {
-                Ok((thread_id, true)) => {
-                    self.live = Some(Live { thread_id, join });
-                    Ok(())
-                }
-                Ok((_, false)) => {
-                    let _ = join.join();
-                    Err(HotkeyError::Unavailable)
-                }
-                Err(_) => {
-                    let _ = join.join();
-                    Err(HotkeyError::Unavailable)
-                }
+            if let Ok((thread_id, true)) = registered.recv_timeout(REGISTRATION_TIMEOUT) {
+                self.live = Some(Live { thread_id, join });
+                Ok(())
+            } else {
+                let _ = join.join();
+                Err(HotkeyError::Unavailable)
             }
         }
 
         /// Stops the thread that holds the shortcut, if any.
+        // `PostThreadMessageW` is Win32 FFI with no safe wrapper.
+        #[allow(unsafe_code)]
         pub fn clear(&mut self) {
             let Some(live) = self.live.take() else {
                 return;
@@ -269,10 +273,11 @@ mod platform {
 mod platform {
     use super::{HotkeyError, Shortcut};
 
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     pub struct HotkeyService;
 
     impl HotkeyService {
+        #[must_use]
         pub fn new() -> Self {
             Self
         }

@@ -110,10 +110,9 @@ const PR_STATUS_OPTS: &[(&str, Opt)] = &[("--conflict-status", Opt::Bool), ("-c"
 fn action_opts(group: &str, action: &str) -> Option<&'static [(&'static str, Opt)]> {
     match (group, action) {
         ("issue", "list") => Some(ISSUE_LIST_OPTS),
-        ("issue", "view") => Some(VIEW_OPTS),
+        ("issue" | "pr", "view") => Some(VIEW_OPTS),
         ("issue", "status") => Some(ISSUE_STATUS_OPTS),
         ("pr", "list") => Some(PR_LIST_OPTS),
-        ("pr", "view") => Some(VIEW_OPTS),
         ("pr", "status") => Some(PR_STATUS_OPTS),
         _ => None,
     }
@@ -359,7 +358,9 @@ impl CliRunner for LiveCliRunner {
             }
             if start.elapsed() >= self.timeout {
                 terminate(&mut child, [&stdout_pump, &stderr_pump]);
-                return Err(ToolError::Timeout(self.timeout.as_millis() as u64));
+                return Err(ToolError::Timeout(
+                    u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX),
+                ));
             }
             std::thread::sleep(Duration::from_millis(5));
         };
@@ -395,16 +396,25 @@ pub struct FakeCli {
 
 impl FakeCli {
     /// Empty fake (every run fails closed until scripted).
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Queue one result for the next run.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fake's internal mutex is poisoned.
     pub fn push(&self, result: Result<String, ToolError>) {
         self.outputs.lock().expect("fake lock").push_back(result);
     }
 
     /// Argv vectors observed so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fake's internal mutex is poisoned.
     pub fn seen(&self) -> Vec<Vec<String>> {
         self.seen.lock().expect("fake lock").clone()
     }
@@ -445,6 +455,7 @@ impl<R: CliRunner> GhTool<R> {
     /// option must be named in [`COMMON_OPTS`] or the action's table, so a
     /// caller-written evaluator (`--jq`/`-q`, `--template`/`-t`), a browser
     /// launcher (`--web`), or any future `gh` option is refused before spawn.
+    #[must_use]
     pub fn allows(args: &[String]) -> bool {
         let Some((group, rest)) = args.split_first() else {
             return false;
@@ -479,7 +490,7 @@ impl<R: CliRunner> GhTool<R> {
                     }
                 }
                 Opt::Bool => {
-                    if !matches!(inline, None | Some("true") | Some("false")) {
+                    if !matches!(inline, None | Some("true" | "false")) {
                         return false;
                     }
                 }
@@ -490,11 +501,11 @@ impl<R: CliRunner> GhTool<R> {
 }
 
 impl<R: CliRunner> AgentTool for GhTool<R> {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "gh"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Read-only gh wrapper: `gh issue/pr list|view|status` only; jq/template options are refused."
     }
 
@@ -718,9 +729,8 @@ mod tests {
                 "#!/bin/sh\nif [ -n \"${PATH+x}\" ]; then echo path-present; fi\nif [ -n \"${USER+x}\" ]; then echo user-present; fi\n",
             )
             .expect("mock gh");
-            use std::os::unix::fs::PermissionsExt;
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
-            perms.set_mode(0o755);
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
         #[cfg(windows)]
@@ -751,8 +761,7 @@ mod tests {
         let env = child_env_from(|name| match name {
             "GH_TOKEN" => Some(std::ffi::OsString::from("token")),
             "GH_CONFIG_DIR" => Some(std::ffi::OsString::from("config")),
-            "REPRO_MARKER" => Some(std::ffi::OsString::from("leak")),
-            "AWS_SECRET_ACCESS_KEY" => Some(std::ffi::OsString::from("leak")),
+            "REPRO_MARKER" | "AWS_SECRET_ACCESS_KEY" => Some(std::ffi::OsString::from("leak")),
             _ => None,
         });
         assert_eq!(
@@ -791,9 +800,8 @@ mod tests {
                 "#!/bin/sh\nprintf 'mock-gh:'; printf ' %s' \"$@\"; printf '\\n'",
             )
             .expect("mock gh");
-            use std::os::unix::fs::PermissionsExt;
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
-            perms.set_mode(0o755);
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
         let tool = GhTool::new(LiveCliRunner::new(bin.to_string_lossy().to_string()));
@@ -838,9 +846,8 @@ mod tests {
         std::fs::write(&bin, if windows_mode { windows } else { unix }).expect("mock gh");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
-            perms.set_mode(0o755);
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
             std::fs::set_permissions(&bin, perms).expect("chmod");
         }
         bin

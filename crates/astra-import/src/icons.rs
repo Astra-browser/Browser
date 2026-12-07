@@ -30,6 +30,7 @@ pub struct SourceIcon {
 }
 
 /// The HTTPS origin of a page address, the only kind the favicon store serves.
+#[must_use]
 pub fn https_origin(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
     if parsed.scheme() != "https" {
