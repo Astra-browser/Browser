@@ -680,6 +680,7 @@ const surfaceRoutes = {
   tab_group_list: "TabGroups",
   tab_group_collapse: "TabGroups",
   tab_group_ungroup: "TabGroups",
+  tabs_unload_scope: "Performance",
 };
 for (const [name, module] of Object.entries(surfaceRoutes)) {
   check(`${name} routes to ${module}`, routeModule.get(name) === module);
@@ -715,6 +716,7 @@ for (const name of [
   "tab_group_create",
   "tab_group_collapse",
   "tab_group_ungroup",
+  "tabs_unload_scope",
 ]) {
   check(`${name} has a typed UI caller`, commandText.includes(`"${name}"`));
 }

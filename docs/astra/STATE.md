@@ -23,6 +23,81 @@ token, variant or chunk; the stage audit and `strict_absence` prove it.
 |---|---|---|---|---|---|
 | T-120 | Debug-only chrome frame and blocking detector (`ASTRA_STRICT`) | doing | orchestrator-lane | feat/astra-strict | `VITE_ASTRA_STRICT=1` build plus `ASTRA_STRICT=1` env arms it; release staging refuses the token (`stage-chrome.mjs`); `tests/contract/strict_absence.mjs` scans the committed bundle and fails on an introduced reference; `PERF.md` section 9 records what it measures, its cost and how to read a report. No wire shape, no network, private windows write nothing. |
 
+## Task lock: inert occluded windows, group unload, bounded store growth (#124 / #212)
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-124 | Inert occluded windows, group unload, bounded store growth | doing | orchestrator-lane | perf/occlusion-group-growth | Parts A/B/C implemented and verified by unit/contract tests; occlusion live probe unverified without a packaged dev build |
+
+**Part A (occlusion).** `overlay/astra/host/Occlusion.sys.mjs` owns the pure
+`nextOcclusion` settle step and one binding per window: `sizemodechange`,
+`occlusionstatechange`, `visibilitychange`, `activate`, `deactivate` and one
+timer, all released together on teardown or `unload`. `Content.mount` binds it
+and parks every page browser (`applyTabActivation` with no active ids), marks
+each browser and the document root `inert`/`data-astra-occluded`, and restores
+through the existing `reassertSelected` on reveal. The document root is made
+`inert` while covered, activation paths (`selectTab`, `TabSelect`,
+`reassertSelected`) skip the active write while inert, a browser admitted during
+the covered period is parked and marked on bind, and a closing Picture-in-Picture
+player no longer reactivates its source in a covered window. Detach forces the
+selected page back even when the window is still hidden. The chrome element that
+held focus when the window was covered is restored on reveal if it is still
+connected. Occlusion never enables Firefox's occluded auto-PiP (the pref stays
+at its shipping false; the contract pins it), so parking cannot start a player.
+State is in memory only, so a private window records nothing.
+
+**Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
+exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
+`unsaved`) for both the sleeping driver and `selectForUnload`, which is pure and
+reports each kept tab with its reason. `Performance.unloadGroup` supplies native
+facts, resolves the owning window from the browser's own tabs (an explicit
+`window_id` must match it and an unknown owner is refused), and applies the
+decision through
+`Tabs.discard`; every id is re-read against the Space, the owning window and the
+exclusions before its turn, and the post-operation model/native state (not the
+batch-start element) decides success, so a replaced browser is still checked.
+An engine refusal reverts the model and names the tab. The tab menu offers "Unload This Space" and shows the result line,
+naming refused tabs.
+
+**Folder scope deferred.** The sidebar projection emits only tab nodes and no
+tab carries a `folder_id`, so a folder-scoped unload cannot succeed in this
+build. The folder branch and `folder_id` scope are not shipped; folder group
+unload waits for a real folder model in the projection (the existing store
+`folders`/`tabs_org.folder_id` rows are not projected). This is the explicit
+choice the review asked for, not a silent gap.
+
+**Wire record (SCOPE rule 5).** New command `tabs_unload_scope` routes to
+`Performance.unloadGroup` (manifest row, no arg map) with a typed caller in
+`ui/app/src/shared/ipc/surfaces.ts` (`unloadGroup`, `GroupUnloadResult`); no
+event, schema or generated binding changed. Manifest denominators move on
+purpose: 318 commands, 183 routed, 135 unrouted (`wire_manifest`).
+
+**Part C (bounded growth).** `crates/astra-store/tests/growth.rs` runs N
+simulated sessions (open/close tabs, history writes, notes, memories, session
+snapshot, bookmark, setting) on a file database and asserts every table's row
+count against a recorded per-session bound plus a recorded 2 MiB compacted file
+bound. The report names the first table that exceeded its bound; a deliberate
+extra tab per session is proven to fail the check naming `tabs_org`.
+
+**Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
+skipped, 0 failed (5357 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 34 checks, `unload_group` 33 checks. `sleep_model`
+114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
+`spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
+pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit
+**1427 passed / 2 skipped**; `TabMenu.component` 7/7 (refused-tab title and id
+fallback). `no-any` clean,
+`state-check` clean.
+
+`corrections` and `comment-rules` are red on `origin/main` itself. Compared
+against a clean `origin/main` worktree, this branch adds no hit: `corrections`
+is **origin 215 violations / branch 214** (one fewer because `Content.sys.mjs`
+dropped under the density cap) and `comment-rules --base origin/main` is **5 on
+both**, with the same five `file:line` entries. The only branch-side density
+entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
+`origin/main`. Live occlusion probe unverified: no packaged dev build in this
+worktree and the ticket forbids an engine build.
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
@@ -3351,3 +3426,56 @@ hashes to the `crx_id` the signed header names in every one of them.
 | Task | State | Branch | Notes |
 |---|---|---|---|
 | SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |
+
+## Closed-bug promises: a locked regression test cannot be edited away (#118, 2026-12-07, `chore/promises-lock`)
+
+`tools/promises.mjs` reads `promises.lock` and fails the build when a locked
+regression test is deleted, renamed or changed. Each row is
+`issue / hash / file / test`; the hash covers the test call and the titles of its
+enclosing `describe` blocks, with whitespace, comments, trailing commas and quote
+style normalised away, so a reformat passes while a loosened assertion fails.
+The lock ships empty and is never retro-filled. A deliberate assertion change
+is repaired with `--update <issue>`; a rename or move changes the test's
+identity, so delete the stale row and `--add` the new name/path in the same PR,
+naming the reason. There is no suppression flag; deleting the check is an
+ADR-level decision.
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-118 | Locked promises for closed-bug regression tests | doing | orchestrator-lane | chore/promises-lock | Adds `tools/promises.mjs`, `promises.lock`, `tests/contract/promises.mjs`, the `promises` CI job and the `bun run check` entry. Contract suite proves delete, rename and loosened assertions fail and a reformat passes. |
+
+## Workspace lint gate: the twelve Rust crates are checked, not reviewed (#122)
+
+Rust carried the same asymmetry ADR-0002 warns about: `tools/no-any.mjs` failed
+the build on a TypeScript `any`, while the root `Cargo.toml` had no
+`[workspace.lints]` and no job ran clippy. Issue #122 puts Rust behind the
+same bar.
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| P0-T122 | Workspace lint set + clippy/fmt CI gate (GitLab #122, GitHub #210) | doing | orchestrator-lane | chore/workspace-lints | `[workspace.lints]` in the root `Cargo.toml` (`unsafe_code` deny, `unused`, `rust_2018_idioms`, `missing_debug_implementations`, `clippy::all` + `clippy::pedantic`), `[lints] workspace = true` in all twelve crates, CI job `rust-lints` with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, pinned by `tests/contract/rust_lints.mjs`. Two pedantic rules are allowed with a recorded reason (`missing_errors_doc`, `too_many_lines`); every other warning is fixed in code. |
+
+**Verification (2026-12-07, `chore/workspace-lints`):** `cargo clippy
+--workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
+clean; `cargo test --workspace` green (every crate, 0 failed); contracts 86
+suites: 85 passed, 1 skipped (`sidecar_spike`), 5 374 checks, 0 failed;
+`node tests/contract/rust_lints.mjs` 36/36; `no-any`, `state-check` (94 rows)
+and `brand-lint` clean. Negative fixture: an unused variable added to
+`astra-time` made `cargo clippy -p astra-time -- -D warnings` exit 101, then
+was removed. `comment-rules` is red only on four pre-existing lines
+(`.github/workflows/ci-fast.yml` 43-44, `tools/corrections.mjs` 6-9) that this
+change does not touch; both ADR-0002 tools report the same 215 and 5 hits on
+this branch as on the PR base (zero new files or lines).
+
+**Review round:** CI runs clippy 1.100 (this host has 1.99.1), so its
+`map_unwrap_or` findings on `map(..).unwrap_or_default()` are fixed with
+`map_or_default`; the directory scan matches extensions by suffix so a script
+named `.js` is scanned; `save` returns the conflict copy it wrote instead of a
+lexicographic guess; the blocker shrinkage boundary has 3→1 / 3→2 / 2→1 checks;
+`Cargo.toml` sits at 17.1% comment density and the contract suite pins each
+lint's effective level and the `rust-lints` job's own steps. Second round:
+`encode_frame` returns a `ProtoError` (serialize failure or a body over
+`MAX_FRAME_BYTES`) instead of panicking, so an oversize local envelope cannot
+kill the write pump; the `unsafe_code` exception is attached to the two Win32
+FFI functions instead of the whole module and is pinned by the contract, with a
+new `rust-lints-windows` job so Windows-only code is compiled by CI.

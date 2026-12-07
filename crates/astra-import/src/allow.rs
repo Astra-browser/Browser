@@ -29,9 +29,7 @@ pub fn is_allowed(url: &Url) -> bool {
 
 /// String gate used when bounding imported trees.
 pub fn is_allowed_str(url: &str) -> bool {
-    Url::parse(url)
-        .map(|parsed| is_allowed(&parsed))
-        .unwrap_or(false)
+    Url::parse(url).is_ok_and(|parsed| is_allowed(&parsed))
 }
 
 #[cfg(test)]

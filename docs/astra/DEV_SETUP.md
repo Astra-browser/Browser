@@ -53,6 +53,23 @@ portable zip and the per-user `setup.exe`.
 2. `forge fetch` → `forge config` → first full Linux build; record
    time/disk/RAM in `docs/astra/BUILD_TIMES.md`.
 
+## Rust lint gate (#122)
+
+The twelve crates under `crates/` meet the root `[workspace.lints]` set, and CI
+job `rust-lints` promotes every warning to an error. Before you push:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+`tests/contract/rust_lints.mjs` pins the set, each crate's `[lints] workspace =
+true` opt-in, the function-scoped `unsafe_code` exception and both CI jobs
+(`rust-lints` on Linux, `rust-lints-windows` for the Windows-only FFI module),
+so a crate that opts out, a module that swallows the exception or a job that
+stops passing `-D warnings` fails the contract run. This gate never needs an
+engine build: it covers the first-party workspace only.
+
 ## Run the dev build (2026-11-03)
 
 ```sh

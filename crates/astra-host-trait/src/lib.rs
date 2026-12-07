@@ -7,7 +7,7 @@
 //! UI and `astra-core` never touch browser-engine or shell-runtime APIs
 //! directly — only this trait (enforced by lint). Implementors:
 //! [`MockHost`](mock::MockHost) (tests/dev) and the Gecko host (over the
-//! Host API + BiDi), which is the only implementor allowed to speak the
+//! Host API + `BiDi`), which is the only implementor allowed to speak the
 //! Host API wire format.
 //!
 //! Method groups derive from the IPC surface inventory

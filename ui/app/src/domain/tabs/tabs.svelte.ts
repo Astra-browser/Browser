@@ -211,6 +211,10 @@ export const isKept = (id: string) =>
     (node) => node.section === "favorites" && node.kind.type === "tab" && node.kind.tab_id === id,
   );
 
+type WindowedState = ItemsState & { window_id?: string };
+/** The window whose projection this document received. */
+export const windowId = () => (state as WindowedState).window_id ?? "";
+
 /** What can be done about one tab; the menu is drawn by the interface. */
 export const reloadTab = (id: string) => fire(commands.tabsReload(id));
 export const setKept = (id: string, kept: boolean) =>

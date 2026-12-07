@@ -38,6 +38,7 @@ pub struct CommandOutput {
 
 impl CommandOutput {
     /// Cap combined output, marking truncation.
+    #[must_use]
     pub fn capped(status: i32, stdout: String, stderr: String) -> Self {
         let mut combined = stdout.len() + stderr.len();
         let mut truncated = false;
@@ -77,6 +78,7 @@ pub struct CommandPolicy {
 
 impl CommandPolicy {
     /// New policy with the default timeout.
+    #[must_use]
     pub fn new(allowlist: Vec<String>) -> Self {
         Self {
             allowlist,
@@ -85,6 +87,7 @@ impl CommandPolicy {
     }
 
     /// Whether `program` is exactly allow-listed.
+    #[must_use]
     pub fn allows(&self, program: &str) -> bool {
         self.allowlist.iter().any(|allowed| allowed == program)
     }
@@ -108,6 +111,7 @@ pub struct LiveExecutor;
 
 impl LiveExecutor {
     /// New live executor.
+    #[must_use]
     pub fn new() -> Self {
         Self
     }
@@ -128,29 +132,27 @@ impl CommandExecutor for LiveExecutor {
             .map_err(|e| ToolError::Failed(format!("cannot start {program}: {e}")))?;
         let start = Instant::now();
         loop {
-            match child
+            if let Some(status) = child
                 .try_wait()
                 .map_err(|e| ToolError::Failed(e.to_string()))?
             {
-                Some(status) => {
-                    let output = child
-                        .wait_with_output()
-                        .map_err(|e| ToolError::Failed(e.to_string()))?;
-                    return Ok(CommandOutput::capped(
-                        status.code().unwrap_or(-1),
-                        String::from_utf8_lossy(&output.stdout).into_owned(),
-                        String::from_utf8_lossy(&output.stderr).into_owned(),
-                    ));
-                }
-                None => {
-                    if start.elapsed() >= timeout {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(ToolError::Timeout(timeout.as_millis() as u64));
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
+                let output = child
+                    .wait_with_output()
+                    .map_err(|e| ToolError::Failed(e.to_string()))?;
+                return Ok(CommandOutput::capped(
+                    status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&output.stdout).into_owned(),
+                    String::from_utf8_lossy(&output.stderr).into_owned(),
+                ));
             }
+            if start.elapsed() >= timeout {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ToolError::Timeout(
+                    u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }
@@ -165,16 +167,25 @@ pub struct FakeRunner {
 
 impl FakeRunner {
     /// Empty fake (every run fails closed until scripted).
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Queue one result for the next run.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fake's internal mutex is poisoned.
     pub fn push(&self, output: Result<CommandOutput, ToolError>) {
         self.outputs.lock().expect("fake lock").push_back(output);
     }
 
     /// Invocations observed so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fake's internal mutex is poisoned.
     pub fn seen(&self) -> Vec<(String, Vec<String>)> {
         self.seen.lock().expect("fake lock").clone()
     }
@@ -225,11 +236,11 @@ impl<E: CommandExecutor> CommandRunTool<E> {
 }
 
 impl<E: CommandExecutor> AgentTool for CommandRunTool<E> {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "command_run"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Run an allow-listed program (no shell) with a timeout and output caps."
     }
 

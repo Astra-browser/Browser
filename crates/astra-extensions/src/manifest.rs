@@ -1,4 +1,4 @@
-﻿/* This Source Code Form is subject to the terms of the Mozilla Public
+/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -93,6 +93,7 @@ pub enum ManifestKind {
 }
 
 impl ManifestKind {
+    #[must_use]
     pub fn is_chrome(self) -> bool {
         !matches!(self, ManifestKind::Firefox)
     }
@@ -147,10 +148,13 @@ pub fn parse(bytes: &[u8], source: Source) -> Result<ParsedManifest, ManifestErr
     let value: Value =
         serde_json::from_slice(bytes).map_err(|e| ManifestError::Json(e.to_string()))?;
     let object = value.as_object().ok_or(ManifestError::NotObject)?;
-    let manifest_version = object
-        .get("manifest_version")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
+    let manifest_version = u32::try_from(
+        object
+            .get("manifest_version")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    )
+    .map_err(|_| ManifestError::UnsupportedVersion(u32::MAX))?;
     if manifest_version != 2 && manifest_version != 3 {
         return Err(ManifestError::UnsupportedVersion(manifest_version));
     }
@@ -203,16 +207,13 @@ pub fn parse(bytes: &[u8], source: Source) -> Result<ParsedManifest, ManifestErr
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    value.and_then(Value::as_array).map_or_default(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    })
 }
 
 fn summarize(
@@ -251,8 +252,7 @@ fn summarize(
     let commands = object
         .get("commands")
         .and_then(Value::as_object)
-        .map(|map| map.keys().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|map| map.keys().cloned().collect());
 
     ManifestSummary {
         manifest_version,
@@ -345,17 +345,15 @@ pub fn adapt(
     // MV2 Chrome `action` is not a manifest key the engine knows; MV2 uses
     // `browser_action`.
     if parsed.kind == ManifestKind::ChromeMv2 && object.contains_key("action") {
-        if !object.contains_key("browser_action") {
-            if let Some(action) = object.remove("action") {
-                object.insert("browser_action".into(), action);
-                adaptations.push(Adaptation {
-                    kind: "action".into(),
-                    detail: "MV2 `action` mapped to `browser_action`".into(),
-                    limitation: false,
-                });
-            }
-        } else {
+        if object.contains_key("browser_action") {
             object.remove("action");
+        } else if let Some(action) = object.remove("action") {
+            object.insert("browser_action".into(), action);
+            adaptations.push(Adaptation {
+                kind: "action".into(),
+                detail: "MV2 `action` mapped to `browser_action`".into(),
+                limitation: false,
+            });
         }
     }
 
@@ -424,8 +422,7 @@ pub fn adapt(
             list.retain(|item| {
                 let keep = item
                     .as_str()
-                    .map(|name| !UNSUPPORTED_PERMISSIONS.contains(&name))
-                    .unwrap_or(true);
+                    .is_none_or(|name| !UNSUPPORTED_PERMISSIONS.contains(&name));
                 if !keep {
                     if let Some(name) = item.as_str() {
                         removed_permissions.push(name.to_string());
@@ -528,7 +525,7 @@ fn normalize_action(object: &mut Map<String, Value>, key: &str) {
 }
 
 /// Chrome lets a WAR entry expose resources to another extension with
-/// `matches: ["chrome-extension://<id>/*"]`. Gecko's MatchPattern has no
+/// `matches: ["chrome-extension://<id>/*"]`. Gecko's `MatchPattern` has no
 /// `chrome-extension` scheme and rejects the manifest; the equivalent Gecko
 /// shape is `extension_ids: ["<id>"]`.
 fn adapt_war_matches(map: &mut Map<String, Value>) {
@@ -875,6 +872,6 @@ mod tests {
             adapted["browser_specific_settings"]["gecko"]["id"],
             "ff@example.com"
         );
-        assert!(notes.is_empty());
+        assert_eq!(notes, Vec::new());
     }
 }

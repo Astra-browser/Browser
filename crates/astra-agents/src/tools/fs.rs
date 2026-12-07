@@ -44,7 +44,7 @@ pub struct ScopedFs {
 impl ScopedFs {
     /// New jail rooted at `root`. The root must exist: it is canonicalized
     /// once so later `starts_with` checks compare exact paths.
-    pub fn new(root: PathBuf) -> Result<Self, ToolError> {
+    pub fn new(root: &Path) -> Result<Self, ToolError> {
         let canonical = root
             .canonicalize()
             .map_err(|e| ToolError::Invalid(format!("scoped-fs root is not a directory: {e}")))?;
@@ -57,6 +57,7 @@ impl ScopedFs {
     }
 
     /// Jail root (canonicalized).
+    #[must_use]
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }
@@ -129,7 +130,8 @@ impl ScopedFs {
             .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
         if !canonical.starts_with(&self.root) {
             return Err(ToolError::Denied(format!(
-                "path escapes the workspace root: {path:?}"
+                "path escapes the workspace root: {}",
+                path.display()
             )));
         }
         Ok(canonical)
@@ -152,7 +154,8 @@ impl ScopedFs {
         // the read is refused instead of trusting the name.
         if self.canonical_inside_root(path)? != path {
             return Err(ToolError::Denied(format!(
-                "refusing {path:?}: the path changed while it was being opened"
+                "refusing {}: the path changed while it was being opened",
+                path.display()
             )));
         }
         Ok(file)
@@ -184,7 +187,8 @@ impl ScopedFs {
             .ok_or_else(|| ToolError::Invalid("fs path names no file".to_owned()))?;
         if self.canonical_inside_root(parent)? != parent {
             return Err(ToolError::Denied(format!(
-                "refusing {path:?}: the directory changed while the file was being written"
+                "refusing {}: the directory changed while the file was being written",
+                path.display()
             )));
         }
         let mut permissions = None;
@@ -208,13 +212,15 @@ impl ScopedFs {
         let mut temp = TempFile::create(parent)?;
         if self.canonical_inside_root(&temp.path)? != temp.path {
             return Err(ToolError::Denied(format!(
-                "refusing {path:?}: the temporary file left the workspace root"
+                "refusing {}: the temporary file left the workspace root",
+                path.display()
             )));
         }
         temp.write_and_close(content.as_bytes(), permissions)?;
         if self.canonical_inside_root(&temp.path)? != temp.path {
             return Err(ToolError::Denied(format!(
-                "refusing {path:?}: the temporary file left the workspace root"
+                "refusing {}: the temporary file left the workspace root",
+                path.display()
             )));
         }
         fs::rename(&temp.path, path).map_err(|e| ToolError::Failed(e.to_string()))?;
@@ -223,7 +229,8 @@ impl ScopedFs {
         // reporting a write that landed somewhere else.
         if self.canonical_inside_root(path)? != path {
             return Err(ToolError::Denied(format!(
-                "refusing {path:?}: the file left the workspace root"
+                "refusing {}: the file left the workspace root",
+                path.display()
             )));
         }
         Ok(())
@@ -244,8 +251,7 @@ impl TempFile {
         for _ in 0..16 {
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or_default();
+                .map_or_default(|d| d.as_nanos());
             let name = format!(
                 ".astra-write-{}-{}-{nanos}",
                 std::process::id(),
@@ -259,8 +265,7 @@ impl TempFile {
             // never briefly world-readable.
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             }
             match options.open(&path) {
                 Ok(file) => {
@@ -269,16 +274,18 @@ impl TempFile {
                         file: Some(file),
                     })
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => {
                     return Err(ToolError::Failed(format!(
-                        "cannot create a temporary file in {parent:?}: {e}"
+                        "cannot create a temporary file in {}: {e}",
+                        parent.display()
                     )))
                 }
             }
         }
         Err(ToolError::Failed(format!(
-            "cannot create a temporary file in {parent:?}"
+            "cannot create a temporary file in {}",
+            parent.display()
         )))
     }
 
@@ -318,17 +325,18 @@ pub struct FsReadTool {
 
 impl FsReadTool {
     /// New tool over `fs`.
+    #[must_use]
     pub fn new(fs: ScopedFs) -> Self {
         Self { fs }
     }
 }
 
 impl AgentTool for FsReadTool {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "fs_read"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Read a UTF-8 text file inside the workspace root (output-capped)."
     }
 
@@ -371,17 +379,18 @@ pub struct FsWriteTool {
 
 impl FsWriteTool {
     /// New tool over `fs`.
+    #[must_use]
     pub fn new(fs: ScopedFs) -> Self {
         Self { fs }
     }
 }
 
 impl AgentTool for FsWriteTool {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "fs_write"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "Write a UTF-8 text file inside the workspace root (size-capped)."
     }
 
@@ -421,17 +430,18 @@ pub struct FsListTool {
 
 impl FsListTool {
     /// New tool over `fs`.
+    #[must_use]
     pub fn new(fs: ScopedFs) -> Self {
         Self { fs }
     }
 }
 
 impl AgentTool for FsListTool {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "fs_list"
     }
 
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "List a directory inside the workspace root (entry-capped, sorted)."
     }
 
@@ -466,7 +476,8 @@ impl AgentTool for FsListTool {
             .map_err(|e| ToolError::Failed(format!("cannot resolve path: {e}")))?;
         if landed != path {
             return Err(ToolError::Denied(format!(
-                "refusing {path:?}: the directory changed while it was being listed"
+                "refusing {}: the directory changed while it was being listed",
+                path.display()
             )));
         }
         entries.sort();
@@ -497,7 +508,7 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("test jail");
         let guard = tempfile_guard::Guard(dir.clone());
-        let scoped = ScopedFs::new(dir).expect("jail");
+        let scoped = ScopedFs::new(&dir).expect("jail");
         (guard, scoped)
     }
 

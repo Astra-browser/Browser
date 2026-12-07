@@ -7,6 +7,7 @@ import { tabs } from "$domain/tabs";
 import { ContextMenu } from "$features/menus";
 import { installTabMenuPresenter } from "../tab-menu";
 import * as splitPicker from "$session/split-picker.svelte";
+import { notice } from "$session/notice.svelte";
 
 const native = vi.hoisted(() => ({
   close: vi.fn(),
@@ -16,6 +17,12 @@ const native = vi.hoisted(() => ({
   keep: vi.fn(),
   mute: vi.fn(),
   settle: vi.fn(),
+  unload: vi.fn(),
+}));
+
+vi.mock("$shared/ipc/surfaces", async (original) => ({
+  ...(await original<typeof import("$shared/ipc/surfaces")>()),
+  unloadGroup: native.unload,
 }));
 
 vi.mock("$shared/ipc/bindings", async () => {
@@ -91,6 +98,7 @@ test("a tab's right-click is Astra's menu, with rows the projection supports", a
       "Copy Link",
       "Duplicate Tab",
       "Add to Essentials",
+      "Unload This Space",
       "Open in Split View",
       "Group with This Tab",
       "Mute Tab",
@@ -120,6 +128,50 @@ test("the menu's rows act on the tab that was right-clicked, not the active one"
   )!;
   keep.click();
   await expect.poll(() => native.keep.mock.calls).toEqual([["b", true, null]]);
+});
+
+async function unloadSpace() {
+  tabs.openTabMenu("b", 40, 40);
+  await expect.poll(() => document.querySelectorAll(".shell-menu-item").length).toBeGreaterThan(0);
+  const row = [...document.querySelectorAll<HTMLButtonElement>(".shell-menu-item")].find((item) =>
+    item.textContent?.includes("Unload This Space"),
+  )!;
+  row.click();
+}
+
+test("Unload This Space names the tab the engine refused", async () => {
+  native.unload.mockResolvedValue({
+    scope: { space_id: "space", window_id: "" },
+    considered: 2,
+    unloaded: ["a"],
+    kept: [{ id: "b", reason: "engine_refused" }],
+    unavailable: false,
+  });
+  emitNativeEvent(
+    "itemsChanged",
+    snapshot([
+      tabFixture({ id: "a" }),
+      tabFixture({ id: "b", title: "Refused Page" }),
+    ]),
+  );
+  await unloadSpace();
+  await expect.poll(() => native.unload.mock.calls).toEqual([
+    [{ spaceId: "space", windowId: "" }],
+  ]);
+  await expect.poll(() => notice()?.text ?? "").toContain("Refused Page refused");
+});
+
+test("Unload This Space falls back to the refused tab's id", async () => {
+  native.unload.mockResolvedValue({
+    scope: { space_id: "space", window_id: "" },
+    considered: 1,
+    unloaded: [],
+    kept: [{ id: "b", reason: "engine_refused" }],
+    unavailable: false,
+  });
+  emitNativeEvent("itemsChanged", snapshot([tabFixture({ id: "b", title: "" })]));
+  await unloadSpace();
+  await expect.poll(() => notice()?.text ?? "").toContain("b refused");
 });
 
 test("Open in Split View asks which tab to pair instead of splitting blindly", async () => {

@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-//! OpenAI chat-completions provider plus the shared OpenAI-compatible
-//! wire format (reused by DeepSeek, OpenRouter, and LM Studio).
+//! `OpenAI` chat-completions provider plus the shared OpenAI-compatible
+//! wire format (reused by `DeepSeek`, `OpenRouter`, and LM Studio).
 //!
 //! Request: `POST {endpoint}` with `{model, messages, tools?, stream?}`.
 //! Reply: `choices[0].message = {content, tool_calls?}`, `usage =
@@ -20,13 +20,13 @@ use super::{
 use std::fmt;
 use std::time::Duration;
 
-/// Default endpoint for the hosted OpenAI API.
+/// Default endpoint for the hosted `OpenAI` API.
 pub const OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/chat/completions";
 
 /// Keychain account name for stored API keys.
 pub const KEYCHAIN_ACCOUNT: &str = "default";
 
-/// OpenAI provider (hosted chat-completions API).
+/// `OpenAI` provider (hosted chat-completions API).
 pub struct OpenAiProvider {
     model_id: String,
     endpoint: String,
@@ -77,6 +77,7 @@ impl OpenAiProvider {
     }
 
     /// Override the retry policy.
+    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
@@ -130,7 +131,7 @@ impl ModelProvider for OpenAiProvider {
     ) -> Result<ChatResponse, ProviderError> {
         let http = self.http_request(req, false)?;
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay)
+            std::thread::sleep(delay);
         })?;
         response.error_for_status()?;
         parse_chat_response(&response.body)
@@ -298,9 +299,8 @@ impl ChatStreamState {
         if let Some(usage_value) = value.get("usage") {
             self.usage = parse_chat_usage(&serde_json::json!({"usage": usage_value}));
         }
-        let delta = match value.pointer("/choices/0/delta") {
-            Some(delta) => delta,
-            None => return Ok(false),
+        let Some(delta) = value.pointer("/choices/0/delta") else {
+            return Ok(false);
         };
         if let Some(content) = delta.get("content").and_then(serde_json::Value::as_str) {
             if !content.is_empty() {
@@ -316,7 +316,7 @@ impl ChatStreamState {
                 let index = call
                     .get("index")
                     .and_then(serde_json::Value::as_u64)
-                    .unwrap_or(0) as u32;
+                    .map_or(0, |i| u32::try_from(i).unwrap_or(u32::MAX));
                 let id = call.get("id").and_then(serde_json::Value::as_str);
                 let function = call
                     .get("function")
@@ -382,9 +382,9 @@ pub(crate) fn stream_chat(
     if let Some(err) = feed_error {
         return Err(err);
     }
-    let assembled = state.finish()?;
+    let response = state.finish()?;
     on_chunk(ProviderChunk::Finished {
-        usage: assembled.usage,
+        usage: response.usage,
     });
-    Ok(assembled)
+    Ok(response)
 }

@@ -5,15 +5,15 @@
 //! Provider layer (P6-T02): model backends with streaming, tool-call
 //! parsing, retries, and local-only usage accounting.
 //!
-//! A provider is one model backend: a hosted API (Anthropic, OpenAI,
-//! Gemini, DeepSeek, OpenRouter) or a local endpoint (Ollama, LM Studio,
+//! A provider is one model backend: a hosted API (Anthropic, `OpenAI`,
+//! Gemini, `DeepSeek`, `OpenRouter`) or a local endpoint (Ollama, LM Studio,
 //! any OpenAI-compatible server). This module owns the shared interface —
 //! [`ProviderKind`], chat shapes, the [`ModelProvider`] trait, the
 //! [`KeyStore`] keychain seam, the [`HttpTransport`] seam, retry/backoff,
 //! SSE assembly, and the local-only [`UsageLedger`] — while each backend's
 //! wire format lives in its submodule (`src/providers/`).
 //!
-//! Trust rules (AGENTS_DESIGN.md §9): API keys live in the OS keychain via
+//! Trust rules (`AGENTS_DESIGN.md` §9): API keys live in the OS keychain via
 //! [`OsKeychainStore`] (the [`KeyStore`] trait; [`MemoryKeyStore`] is for
 //! tests only), never in logs, SQLite, evals, or step details. Every
 //! provider config redacts its key in `Debug`. Local endpoints
@@ -51,6 +51,7 @@ pub enum ProviderKind {
 
 impl ProviderKind {
     /// Short stable id used in config and accounting.
+    #[must_use]
     pub fn id(&self) -> String {
         match self {
             Self::Anthropic => "anthropic".to_owned(),
@@ -65,11 +66,13 @@ impl ProviderKind {
 
     /// Local endpoints never leave the machine: no usage may be reported
     /// off-device, and no API key is required.
+    #[must_use]
     pub fn is_local(&self) -> bool {
         matches!(self, Self::Local)
     }
 
     /// Advisory default model id (catalogue hint, not a pin).
+    #[must_use]
     pub fn default_model(&self) -> &'static str {
         match self {
             Self::Anthropic => "claude-sonnet-4-5",
@@ -83,6 +86,7 @@ impl ProviderKind {
     }
 
     /// Default HTTPS/API endpoint (local kinds point at localhost).
+    #[must_use]
     pub fn default_endpoint(&self) -> &'static str {
         match self {
             Self::Anthropic => "https://api.anthropic.com/v1/messages",
@@ -97,6 +101,7 @@ impl ProviderKind {
 
     /// OS keychain service name for this backend's API key.
     /// Local kinds have none: they need no key.
+    #[must_use]
     pub fn keychain_service(&self) -> Option<&'static str> {
         match self {
             Self::Anthropic => Some("astra/provider/anthropic"),
@@ -119,6 +124,7 @@ pub struct CatalogEntry {
 
 /// Advisory model catalogue (BYO providers bring their own keys;
 /// see INVENTORY agent-model-catalog). Ids are hints, not pins.
+#[must_use]
 pub fn catalog() -> Vec<CatalogEntry> {
     vec![
         CatalogEntry {
@@ -165,11 +171,13 @@ pub struct Usage {
 
 impl Usage {
     /// Zero usage.
+    #[must_use]
     pub fn zero() -> Self {
         Self::default()
     }
 
     /// Whether nothing was accounted.
+    #[must_use]
     pub fn is_zero(&self) -> bool {
         self.input_tokens == 0 && self.output_tokens == 0 && self.cached_input_tokens == 0
     }
@@ -184,6 +192,7 @@ impl Usage {
     }
 
     /// Total billable-adjacent tokens (input + output).
+    #[must_use]
     pub fn total(&self) -> u64 {
         self.input_tokens.saturating_add(self.output_tokens)
     }
@@ -198,6 +207,7 @@ pub struct UsageLedger {
 
 impl UsageLedger {
     /// Empty ledger.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -211,11 +221,13 @@ impl UsageLedger {
     }
 
     /// Total for one provider id, if any.
+    #[must_use]
     pub fn get(&self, provider_id: &str) -> Option<Usage> {
         self.totals.get(provider_id).copied()
     }
 
     /// Sum over all providers.
+    #[must_use]
     pub fn total(&self) -> Usage {
         let mut sum = Usage::zero();
         for usage in self.totals.values() {
@@ -303,6 +315,7 @@ pub struct ChatRequest {
 
 impl ChatRequest {
     /// Single user turn, no tools.
+    #[must_use]
     pub fn user(prompt: &str, model: &str) -> Self {
         Self {
             model: model.to_owned(),
@@ -358,6 +371,7 @@ pub enum ProviderError {
 impl ProviderError {
     /// Whether a failed request is worth retrying (transport faults,
     /// 429, and 5xx; never 4xx like auth or bad-request).
+    #[must_use]
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) | Self::RateLimited => true,
@@ -388,6 +402,7 @@ impl Default for RetryPolicy {
 impl RetryPolicy {
     /// Delay before retry number `attempt` (1-based): base * 2^(n-1),
     /// capped at `max_delay_ms`, saturating instead of overflowing.
+    #[must_use]
     pub fn delay_for_attempt(&self, attempt: u32) -> Duration {
         let shift = attempt.saturating_sub(1).min(16);
         let delay = self
@@ -449,6 +464,7 @@ impl ApiKey {
 
     /// Borrow the secret to build exactly one request's auth header.
     /// Callers must not persist, log, or return it.
+    #[must_use]
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -480,6 +496,7 @@ pub struct MemoryKeyStore {
 
 impl MemoryKeyStore {
     /// Empty store.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -526,36 +543,38 @@ pub struct OsKeychainStore;
 
 impl OsKeychainStore {
     /// New handle (stateless; the OS owns the data).
+    #[must_use]
     pub fn new() -> Self {
         Self
     }
 }
 
-fn keyring_error(err: keyring::Error) -> ProviderError {
+fn keyring_error(err: &keyring::Error) -> ProviderError {
     ProviderError::Keychain(err.to_string())
 }
 
 impl KeyStore for OsKeychainStore {
     fn get(&self, service: &str, account: &str) -> Result<Option<ApiKey>, ProviderError> {
-        let entry = keyring::Entry::new(service, account).map_err(keyring_error)?;
+        let entry = keyring::Entry::new(service, account).map_err(|err| keyring_error(&err))?;
         match entry.get_password() {
             Ok(secret) => Ok(Some(ApiKey::new(secret))),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(keyring_error(err)),
+            Err(err) => Err(keyring_error(&err)),
         }
     }
 
     fn set(&self, service: &str, account: &str, key: &ApiKey) -> Result<(), ProviderError> {
-        let entry = keyring::Entry::new(service, account).map_err(keyring_error)?;
-        entry.set_password(key.expose()).map_err(keyring_error)
+        let entry = keyring::Entry::new(service, account).map_err(|err| keyring_error(&err))?;
+        entry
+            .set_password(key.expose())
+            .map_err(|err| keyring_error(&err))
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<(), ProviderError> {
-        let entry = keyring::Entry::new(service, account).map_err(keyring_error)?;
+        let entry = keyring::Entry::new(service, account).map_err(|err| keyring_error(&err))?;
         match entry.delete_credential() {
-            Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
-            Err(err) => Err(keyring_error(err)),
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(keyring_error(&err)),
         }
     }
 }
@@ -579,12 +598,14 @@ impl HttpRequest {
     }
 
     /// Add a header.
+    #[must_use]
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
         self
     }
 
     /// Read one header value (first match, case-insensitive name).
+    #[must_use]
     pub fn header_value(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -612,6 +633,7 @@ impl HttpResponse {
     }
 
     /// Read one response header value (first match, case-insensitive).
+    #[must_use]
     pub fn header_value(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -676,6 +698,7 @@ pub struct UreqTransport;
 
 impl UreqTransport {
     /// New live transport.
+    #[must_use]
     pub fn new() -> Self {
         Self
     }
@@ -739,11 +762,13 @@ pub struct SseEvent {
 
 impl SseEvent {
     /// Joined `data:` payload.
+    #[must_use]
     pub fn payload(&self) -> String {
         self.data.join("\n")
     }
 
     /// Whether this is the stream terminator (`data: [DONE]`).
+    #[must_use]
     pub fn is_done(&self) -> bool {
         self.data.iter().any(|line| line.trim() == "[DONE]")
     }
@@ -758,6 +783,7 @@ pub struct SseAssembler {
 
 impl SseAssembler {
     /// Empty assembler.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -833,7 +859,7 @@ fn parse_sse_block(raw: &str) -> Option<SseEvent> {
         };
         seen = true;
         match field {
-            "event" => event.name = value.to_owned(),
+            "event" => value.clone_into(&mut event.name),
             "data" => event.data.push(value.to_owned()),
             _ => {}
         }
@@ -846,6 +872,7 @@ fn parse_sse_block(raw: &str) -> Option<SseEvent> {
 }
 
 /// Parse a complete SSE body into events (convenience over [`SseAssembler`]).
+#[must_use]
 pub fn parse_sse_text(body: &str) -> Vec<SseEvent> {
     let mut assembler = SseAssembler::new();
     let mut events = assembler.push(body);
@@ -887,6 +914,7 @@ pub struct ToolCallAssembler {
 
 impl ToolCallAssembler {
     /// Empty assembler.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -904,7 +932,7 @@ impl ToolCallAssembler {
                     .entry(index)
                     .and_modify(|current| {
                         if current.is_empty() {
-                            *current = name.to_owned();
+                            name.clone_into(current);
                         }
                     })
                     .or_insert_with(|| name.to_owned());
@@ -914,6 +942,7 @@ impl ToolCallAssembler {
     }
 
     /// Whether any delta arrived.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.arguments.is_empty() && self.names.is_empty()
     }
@@ -1043,8 +1072,7 @@ impl ModelProvider for EchoProvider {
         let text = req
             .messages
             .last()
-            .map(|message| format!("echo: {}", message.content))
-            .unwrap_or_default();
+            .map_or_default(|message| format!("echo: {}", message.content));
         Ok(ChatResponse {
             text,
             tool_calls: Vec::new(),
@@ -1134,7 +1162,7 @@ mod tests {
     fn sse_assembler_frames_events_across_pieces() {
         let mut assembler = SseAssembler::new();
         let mut events = assembler.push("event: message\ndata: {\"a\":");
-        assert!(events.is_empty());
+        assert_eq!(events, Vec::new());
         events.extend(assembler.push("1}\n\n: keep-alive\n\ndata: [DONE]\n\n"));
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].payload(), "{\"a\":1}");
@@ -1146,7 +1174,7 @@ mod tests {
 /// faults, record every request for header/body assertions. Backs the
 /// recorded conformance suite in `tests/providers_conformance.rs`.
 pub mod recording {
-    use super::*;
+    use super::{HttpRequest, HttpResponse, HttpTransport, ProviderError};
     use std::cell::RefCell;
 
     /// Scripted responses plus the requests seen so far.
@@ -1169,6 +1197,7 @@ pub mod recording {
 
         /// Serve results in order: `Err` entries inject transport faults.
         /// Extra requests repeat the last entry.
+        #[must_use]
         pub fn scripted_results(script: Vec<Result<HttpResponse, ProviderError>>) -> Self {
             Self {
                 script: RefCell::new(script),
