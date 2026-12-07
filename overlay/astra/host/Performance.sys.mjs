@@ -396,23 +396,37 @@ async function runTick(nowMs) {
 async function unloadGroup({ space_id = null, window_id = "" } = {}) {
   window_id = window_id ?? "";
   const gb = nativeBrowser();
-  const ambient = __windowIdFor(nativeWindow());
   const result = {
-    scope: { space_id, window_id: window_id || ambient || "" },
+    scope: { space_id, window_id: "" },
     considered: 0,
     unloaded: [],
     kept: [],
     unavailable: false,
   };
-  if (!gb || (window_id !== "" && ambient !== "" && window_id !== ambient)) {
+  if (!gb) {
     result.unavailable = true;
     return result;
   }
-  const owner = window_id || ambient || "";
   const natives = nativeTabs(gb);
-  const states = __sleepState()
+  const model = __sleepState();
+  const modelWindows = new Set();
+  for (const id of natives.keys()) {
+    const tab = model.find((candidate) => candidate.id === id);
+    if (tab?.window_id) modelWindows.add(tab.window_id);
+  }
+  // Ownership is the resolved browser's window, not the caller's claim. Only
+  // when the browser's own tabs name one window is that the owner.
+  const ambient =
+    __windowIdFor(nativeWindow()) || (modelWindows.size === 1 ? [...modelWindows][0] : "");
+  result.scope.window_id = ambient;
+  if (ambient === "" || (window_id !== "" && window_id !== ambient)) {
+    result.unavailable = true;
+    return result;
+  }
+  const owner = ambient;
+  const states = model
     .filter((tab) => natives.has(tab.id))
-    .filter((tab) => owner === "" || tab.window_id === owner)
+    .filter((tab) => tab.window_id === owner)
     .map((tab) => enrich(tab, natives.get(tab.id)))
     .map((tab) => tabState(tab));
   result.considered = states.filter(
@@ -425,7 +439,7 @@ async function unloadGroup({ space_id = null, window_id = "" } = {}) {
     // exclusion before its turn. Re-read the policy for every id instead of
     // treating the batch-start snapshot as permission.
     const current = __sleepState().find((tab) => tab.id === id);
-    const native = current ? natives.get(id) : null;
+    const native = current ? nativeTabs(gb).get(id) : null;
     if (
       !current ||
       !native ||

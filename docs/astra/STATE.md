@@ -38,8 +38,9 @@ State is in memory only, so a private window records nothing.
 exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
 `unsaved`) for both the sleeping driver and `selectForUnload`, which is pure and
 reports each kept tab with its reason. `Performance.unloadGroup` supplies native
-facts, limits the decision to the window that owns the browser (an explicit
-`window_id` must match the ambient window), and applies the decision through
+facts, resolves the owning window from the browser's own tabs (an explicit
+`window_id` must match it and an unknown owner is refused), and applies the
+decision through
 `Tabs.discard`; every id is re-read against the Space, the owning window and the
 exclusions before its turn, and the post-operation model/native state (not the
 batch-start element) decides success, so a replaced browser is still checked.
