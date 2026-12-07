@@ -20,6 +20,11 @@ mk_add_options MOZ_OBJDIR=@ASTRA_OBJDIR@
 ac_add_options --enable-project=browser
 ac_add_options --with-branding=@ASTRA_BRANDING_DIR@
 
+# MozillaBuild's MSYS2 shell reports x86_64-pc-mingw64 to config.guess, and
+# the pinned tree rejects that triplet. Pin the supported Windows ABI.
+ac_add_options --host=x86_64-pc-windows-msvc
+ac_add_options --target=x86_64-pc-windows-msvc
+
 # Telemetry / data reporting off (mirrored from linux; verify option name on Windows).
 export MOZ_TELEMETRY_REPORTING=
 
