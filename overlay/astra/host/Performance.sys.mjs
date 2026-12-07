@@ -224,11 +224,12 @@ export function attributeProcesses({
       memory += process.memory * share;
       cpu += process.cpu * share;
     }
+    const isPrivate = tab.private === true;
     return {
       astra_tab_id: tab.astra_tab_id,
-      title: tab.title,
-      url: tab.url,
-      private: tab.private === true,
+      title: isPrivate ? "" : tab.title,
+      url: isPrivate ? "" : tab.url,
+      private: isPrivate,
       memory_bytes: Math.round(memory),
       cpu,
       measured,

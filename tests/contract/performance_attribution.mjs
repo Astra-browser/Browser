@@ -95,6 +95,27 @@ __setCpuCountForTests(4);
   );
 }
 
+// === Private rows carry no title or URL across the wire =================
+{
+  const sample = attributeProcesses({
+    processes: contentProcesses(tree()),
+    tabs: [
+      {
+        astra_tab_id: "tab-private",
+        title: "Secret title",
+        url: "https://secret.example/private",
+        private: true,
+        frames: [{ pid: 100, weight: 2 }],
+      },
+    ],
+    nowMs: 1000,
+    cpuCount: 4,
+  });
+  check("a private row redacts its title", sample.tabs[0]?.title === "", sample.tabs[0]);
+  check("a private row redacts its URL", sample.tabs[0]?.url === "", sample.tabs[0]);
+  check("the private flag remains for the label", sample.tabs[0]?.private === true, sample.tabs[0]);
+}
+
 // === Shared process weighting ===========================================
 {
   const info = {

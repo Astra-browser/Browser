@@ -23,14 +23,15 @@ const view = vi.hoisted(() => ({
   },
   start: vi.fn(),
   stop: vi.fn(),
-  nextUsage: null as null | (() => Promise<unknown>),
+  nextUsage: null as null | ((subscription: number) => Promise<unknown>),
 }));
 
 vi.mock("$shared/ipc/bindings", () => ({
   commands: {
     performanceSampleStart: view.start,
     performanceSampleStop: view.stop,
-    performanceUsage: () => (view.nextUsage ? view.nextUsage() : Promise.resolve(view.usage)),
+    performanceUsage: (subscription: number) =>
+      view.nextUsage ? view.nextUsage(subscription) : Promise.resolve(view.usage),
   },
 }));
 
@@ -132,4 +133,55 @@ test("reacquires a subscription the host expired", async () => {
   expect(view.start).toHaveBeenCalledTimes(2);
   await screen.unmount();
   expect(view.stop).toHaveBeenCalledWith(7);
+});
+
+test("ignores a stale running:false response after re-acquiring", async () => {
+  vi.useFakeTimers();
+  const pending: { resolve: (value: unknown) => void; subscription: number }[] = [];
+  const readAt = (index: number) => {
+    const item = pending[index];
+    if (!item) throw new Error(`missing pending read ${index}`);
+    return item;
+  };
+  view.nextUsage = (subscription) =>
+    new Promise((resolve) => pending.push({ resolve, subscription }));
+  view.start
+    .mockResolvedValueOnce({ running: true, subscribers: 1, subscription: 7 })
+    .mockResolvedValueOnce({ running: true, subscribers: 1, subscription: 8 });
+  view.usage.tabs = [
+    {
+      astra_tab_id: "tab-video",
+      title: "Video site",
+      url: "https://video.example/",
+      private: false,
+      memory_bytes: 300 * 1024 * 1024,
+      cpu: 0.25,
+      measured: true,
+    },
+  ];
+
+  const screen = await render(PerformanceUsage);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(pending).toHaveLength(1);
+  expect(readAt(0).subscription).toBe(7);
+
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(pending).toHaveLength(2);
+  readAt(1).resolve({ ...view.usage, running: false, tabs: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(pending).toHaveLength(3);
+  expect(readAt(2).subscription).toBe(8);
+
+  readAt(2).resolve({ ...view.usage, running: true });
+  await vi.advanceTimersByTimeAsync(0);
+  readAt(0).resolve({ ...view.usage, running: false, tabs: [] });
+  await vi.advanceTimersByTimeAsync(0);
+
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(pending[pending.length - 1]?.subscription).toBe(8);
+  expect(screen.container.textContent).toContain("Video site");
+
+  await screen.unmount();
+  vi.useRealTimers();
 });

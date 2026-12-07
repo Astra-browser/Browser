@@ -45,11 +45,12 @@
     };
 
     const read = () => {
-      if (subscription === null) return;
+      const asked = subscription;
+      if (asked === null) return;
       void commands
-        .performanceUsage(subscription)
+        .performanceUsage(asked)
         .then((next) => {
-          if (!live) return;
+          if (!live || asked !== subscription) return;
           if (!next.running) {
             subscription = null;
             usage = null;
@@ -67,7 +68,7 @@
           unavailable = false;
         })
         .catch(() => {
-          if (live) unavailable = true;
+          if (live && asked === subscription) unavailable = true;
         });
     };
 
