@@ -17,7 +17,15 @@
 //   node tools/promises.mjs --update <issue>
 //   node tools/promises.mjs --root <dir>        (contract fixtures only)
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -510,7 +518,26 @@ function sortRows(rows) {
 function writeLock(root, rows) {
   const sorted = sortRows(rows);
   const body = sorted.map((row) => `${row.issue}\t${row.hash}\t${row.file}\t${row.test}`);
-  writeFileSync(lockFile(root), `${[HEADER, ...body].join("\n")}\n`);
+  const target = lockFile(root);
+  const temp = `${target}.tmp`;
+  writeFileSync(temp, `${[HEADER, ...body].join("\n")}\n`);
+  renameSync(temp, target);
+}
+
+function exclusiveWrite(root, action) {
+  const guard = `${lockFile(root)}.guard`;
+  let handle;
+  try {
+    handle = openSync(guard, "wx");
+  } catch {
+    fail(`${LOCK_NAME} is being written by another process; delete ${guard} if it is stale`);
+  }
+  try {
+    return action();
+  } finally {
+    closeSync(handle);
+    unlinkSync(guard);
+  }
 }
 
 function computeHash(root, file, test) {
@@ -593,32 +620,38 @@ function run() {
     if (!/^\d+$/.test(issue ?? "") || !file || !test) {
       fail("usage: --add <issue> <file> <test>");
     }
-    const rows = existsSync(lockFile(root)) ? readLock(root) : [];
-    const relative = repoFile(root, file);
-    safeField(relative, "file");
-    safeField(test, "test name");
-    const digest = computeHash(root, relative, test);
-    const conflict = rows.find((row) => row.file === relative && row.test === test);
-    if (conflict && conflict.issue !== issue) {
-      fail(`"${test}" in ${relative} is already locked to #${conflict.issue}`);
-    }
-    const next = rows.filter((row) => !(row.issue === issue && row.file === relative && row.test === test));
-    next.push({ issue, hash: digest, file: relative, test });
-    writeLock(root, next);
-    console.log(`promises: locked #${issue} ${relative} :: ${test}`);
+    exclusiveWrite(root, () => {
+      const rows = existsSync(lockFile(root)) ? readLock(root) : [];
+      const relative = repoFile(root, file);
+      safeField(relative, "file");
+      safeField(test, "test name");
+      const digest = computeHash(root, relative, test);
+      const conflict = rows.find((row) => row.file === relative && row.test === test);
+      if (conflict && conflict.issue !== issue) {
+        fail(`"${test}" in ${relative} is already locked to #${conflict.issue}`);
+      }
+      const next = rows.filter(
+        (row) => !(row.issue === issue && row.file === relative && row.test === test),
+      );
+      next.push({ issue, hash: digest, file: relative, test });
+      writeLock(root, next);
+      console.log(`promises: locked #${issue} ${relative} :: ${test}`);
+    });
     return;
   }
 
   if (update !== undefined) {
     if (!/^\d+$/.test(update ?? "")) fail("usage: --update <issue>");
-    const rows = readLock(root);
-    const matching = rows.filter((row) => row.issue === update);
-    if (matching.length === 0) fail(`no promises are locked to #${update}`);
-    for (const row of matching) {
-      row.hash = computeHash(root, row.file, row.test);
-    }
-    writeLock(root, rows);
-    console.log(`promises: updated ${matching.length} promise${matching.length === 1 ? "" : "s"} for #${update}`);
+    exclusiveWrite(root, () => {
+      const rows = readLock(root);
+      const matching = rows.filter((row) => row.issue === update);
+      if (matching.length === 0) fail(`no promises are locked to #${update}`);
+      for (const row of matching) {
+        row.hash = computeHash(root, row.file, row.test);
+      }
+      writeLock(root, rows);
+      console.log(`promises: updated ${matching.length} promise${matching.length === 1 ? "" : "s"} for #${update}`);
+    });
     return;
   }
 

@@ -98,6 +98,24 @@ check(
 const clean = run(first.root);
 check("one recorded promise verifies", clean.status === 0, output(clean));
 check("the clean run counts the promise", /1 locked test/.test(clean.stdout), output(clean.stdout));
+check(
+  "a successful write leaves no guard or temp file",
+  !existsSync(join(first.root, "promises.lock.guard")) &&
+    !existsSync(join(first.root, "promises.lock.tmp")),
+);
+
+const guarded = locked();
+writeFileSync(join(guarded.root, "promises.lock.guard"), "");
+const guardedBefore = readFileSync(join(guarded.root, "promises.lock"), "utf8");
+const guardedRun = run(guarded.root, ["--add", "118", "tests/a.mjs", "renames a bookmark"]);
+check("a held write guard refuses --add", guardedRun.status === 1, output(guardedRun));
+check(
+  "a refused guarded --add leaves the lock unchanged",
+  readFileSync(join(guarded.root, "promises.lock"), "utf8") === guardedBefore,
+);
+rmSync(join(guarded.root, "promises.lock.guard"));
+const guardedRetry = run(guarded.root, ["--add", "118", "tests/a.mjs", "renames a bookmark"]);
+check("the same enrollment succeeds after the guard is gone", guardedRetry.status === 0, output(guardedRetry));
 
 const reformat = locked();
 writeFileSync(join(reformat.root, "tests/a.mjs"), REFORMATTED);
