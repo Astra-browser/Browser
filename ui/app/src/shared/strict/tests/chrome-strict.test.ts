@@ -37,13 +37,18 @@ function fakeWindow(
     removeEventListener: () => undefined,
   };
   win.parent = win;
+  const frameSpy = vi.fn(() => 1);
+  const observerSpy = vi.fn();
   vi.stubGlobal("window", win);
-  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("requestAnimationFrame", frameSpy);
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
   vi.stubGlobal(
     "PerformanceObserver",
     class {
-      static supportedEntryTypes: string[] = [];
+      static supportedEntryTypes: string[] = ["longtask"];
+      constructor() {
+        observerSpy();
+      }
       observe(): void {}
       disconnect(): void {}
     },
@@ -52,7 +57,7 @@ function fakeWindow(
     importESModule: () =>
       privateBrowsingUtils ? { PrivateBrowsingUtils: { isWindowPrivate: privateBrowsingUtils } } : {},
   });
-  return io;
+  return { io, frameSpy, observerSpy };
 }
 
 afterEach(() => {
@@ -63,18 +68,28 @@ afterEach(() => {
 describe("strict private-window detection", () => {
   it("does not arm and writes no file when PrivateBrowsingUtils reports private", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow(null, (win) => win !== null);
-    const handle = startChromeStrict(new Bridge({ mode: "mock" }));
+    const { io, frameSpy, observerSpy } = fakeWindow(null, (win) => win !== null);
+    const bridge = new Bridge({ mode: "mock" });
+    const originalInvoke = bridge.invoke;
+    const handle = startChromeStrict(bridge);
     expect(handle).toBeNull();
+    expect(bridge.invoke).toBe(originalInvoke);
+    expect(frameSpy).not.toHaveBeenCalled();
+    expect(observerSpy).not.toHaveBeenCalled();
     expect(io.writeUTF8).not.toHaveBeenCalled();
     expect(io.write).not.toHaveBeenCalled();
   });
 
   it("writes the report for a non-private window", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow(null, () => false);
-    const handle = startChromeStrict(new Bridge({ mode: "mock" }));
+    const { io, frameSpy, observerSpy } = fakeWindow(null, () => false);
+    const bridge = new Bridge({ mode: "mock" });
+    const originalInvoke = bridge.invoke;
+    const handle = startChromeStrict(bridge);
     expect(handle).not.toBeNull();
+    expect(bridge.invoke).not.toBe(originalInvoke);
+    expect(frameSpy).toHaveBeenCalled();
+    expect(observerSpy).toHaveBeenCalledTimes(1);
 
     const report = await handle?.report();
     expect(report?.privateWindow).toBe(false);
@@ -84,11 +99,12 @@ describe("strict private-window detection", () => {
     expect(path).toMatch(/astra-strict-.*\.json$/);
     expect(JSON.parse(text).privateWindow).toBe(false);
     handle?.stop();
+    expect(bridge.invoke).toBe(originalInvoke);
   });
 
   it("keeps the marker check as the first private signal", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow("temporary", () => false);
+    const { io } = fakeWindow("temporary", () => false);
     const handle = startChromeStrict(new Bridge({ mode: "mock" }));
     expect(handle).toBeNull();
     expect(io.writeUTF8).not.toHaveBeenCalled();
@@ -96,15 +112,20 @@ describe("strict private-window detection", () => {
 
   it("does not arm when privacy cannot be determined", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow(null, null);
-    const handle = startChromeStrict(new Bridge({ mode: "mock" }));
+    const { io, frameSpy, observerSpy } = fakeWindow(null, null);
+    const bridge = new Bridge({ mode: "mock" });
+    const originalInvoke = bridge.invoke;
+    const handle = startChromeStrict(bridge);
     expect(handle).toBeNull();
+    expect(bridge.invoke).toBe(originalInvoke);
+    expect(frameSpy).not.toHaveBeenCalled();
+    expect(observerSpy).not.toHaveBeenCalled();
     expect(io.writeUTF8).not.toHaveBeenCalled();
   });
 
   it("does not arm when the privacy lookup throws", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow(null, () => {
+    const { io } = fakeWindow(null, () => {
       throw new Error("privacy lookup failed");
     });
     const handle = startChromeStrict(new Bridge({ mode: "mock" }));
@@ -114,7 +135,7 @@ describe("strict private-window detection", () => {
 
   it("returns the snapshot written before a delayed write completes", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow(null, () => false);
+    const { io } = fakeWindow(null, () => false);
     const control: { release: (() => void) | null } = { release: null };
     io.writeUTF8.mockImplementation(
       () =>
@@ -140,7 +161,7 @@ describe("strict private-window detection", () => {
 
   it("returns the same snapshot with no dump path when the write fails", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const io = fakeWindow(null, () => false);
+    const { io } = fakeWindow(null, () => false);
     io.writeUTF8.mockRejectedValue(new Error("disk full"));
     const handle = startChromeStrict(new Bridge({ mode: "mock" }));
     expect(handle).not.toBeNull();
