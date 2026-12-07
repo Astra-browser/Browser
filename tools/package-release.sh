@@ -37,6 +37,14 @@ MOZCONFIG="$ROOT/out/mozconfig.linux"
 RELEASE="$ROOT/out/release"
 BRAND="$ROOT/overlay/astra/branding"
 
+command -v flock >/dev/null 2>&1 || {
+  echo "package-release.sh: flock (util-linux) is required to serialize stage replacement" >&2
+  exit 1
+}
+mkdir -p "$RELEASE"
+exec 9>"$RELEASE/.stage.lock"
+flock -x 9
+
 # Astra's own build version, from the single source of truth. This is what
 # testers see; the engine pin (`VERSION` below) stays the Firefox version.
 ASTRA_VERSION="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"?([^"#]+)"?[[:space:]]*$/\1/p' "$ROOT/branding/astra.toml" | head -n1 | tr -d '[:space:]')"

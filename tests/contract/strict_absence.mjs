@@ -104,6 +104,22 @@ check(
   "portable packaging invalidates the previous stage before its audit",
   packagers[0].includes('rm -rf "$RELEASE/stage"'),
 );
+check(
+  "portable packaging holds an exclusive stage lock",
+  packagers[0].includes("flock -x 9"),
+);
+check(
+  "distro packaging holds a shared stage lock",
+  packagers[2].includes("flock -s 9"),
+);
+check(
+  "Windows packaging invalidates the previous manifest",
+  packagers[1].includes("windows-package.json") && packagers[1].includes("Remove-Item"),
+);
+check(
+  "Windows packaging removes a rejected stage",
+  packagers[1].includes("Remove-Item $stageRoot"),
+);
 
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));
 try {

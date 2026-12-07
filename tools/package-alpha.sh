@@ -36,6 +36,15 @@ PAYLOAD="$ROOT/out/distro-payload"
 RELEASE="$ROOT/release"
 CONF="$ROOT/tools/distro-packages"
 
+command -v flock >/dev/null 2>&1 || {
+  echo "package-alpha.sh: flock (util-linux) is required to serialize stage access" >&2
+  exit 1
+}
+STAGE_ROOT="$ROOT/out/release"
+mkdir -p "$STAGE_ROOT"
+exec 9>"$STAGE_ROOT/.stage.lock"
+flock -s 9
+
 die() { echo "package-alpha.sh: $*" >&2; exit 1; }
 
 # --- distro selection (same families as setup.sh) ------------------------------

@@ -51,6 +51,7 @@ $stageRoot = Join-Path $Out 'stage-windows'
 $app = Join-Path $stageRoot 'Astra'
 if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $app | Out-Null
+Remove-Item (Join-Path $Out 'windows-package.json') -Force -ErrorAction SilentlyContinue
 
 Write-Host "== staging $Dist -> $app"
 # /MIR gives a fresh tree; /NFL /NDL keep the console readable, /NJH /NJS
@@ -74,6 +75,7 @@ if (-not $node) { throw 'package-windows: node is required for the release absen
 Write-Host "== release absence audit"
 & $node.Source (Join-Path $root 'tools\strict-absence.mjs') $app
 if ($LASTEXITCODE -ne 0) {
+    Remove-Item $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
     throw 'package-windows: staged release payload carries a debug or Tauri runtime reference'
 }
 
