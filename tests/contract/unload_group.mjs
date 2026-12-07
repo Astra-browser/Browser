@@ -100,7 +100,10 @@ function browser(tabs) {
 const stopContent = Events.addEventListener((event) => {
   const native = natives.get(event.data?.astra_tab_id);
   if (!native) return;
-  if (event.type === "tab.discarded" && !refused.has(native.id)) native.discarded = true;
+  if (event.type === "tab.discarded") {
+    if (refused.has(native.id)) TabsMod.__applyExternalUpdate(native.id, { discarded: false });
+    else native.discarded = true;
+  }
   if (event.type === "tab.restored") native.discarded = false;
 });
 
@@ -256,6 +259,29 @@ async function addTab(url, { selected = false } = {}) {
     result.kept.some((entry) => entry.id === moved && entry.reason === "moved_out_of_scope"),
   );
   check("both late exclusions are left awake", state.get(lateProtected).discarded === false && state.get(moved).discarded === false);
+}
+
+{
+  TabsMod.__resetTabsForTests();
+  __resetPerformanceForTests();
+  natives.clear();
+  refused.clear();
+  const active = await addTab("https://front.example/", { selected: true });
+  const idle = await addTab("https://idle.example/");
+  TabsMod.__tabsState().tabs.get(idle).space_id = "space-a";
+  // The element that performed the discard need not be the batch-start one:
+  // the model's post-operation state is the native outcome Content reported.
+  const replaced = {
+    id: idle,
+    getAttribute: (name) => (name === "astra-tab-id" ? idle : null),
+    hasAttribute: () => false,
+    linkedBrowser: {},
+  };
+  __setBrowserForTests(() => browser([active, replaced].map((entry) =>
+    typeof entry === "string" ? nativeFor(entry) : entry,
+  )));
+  const result = await Performance.unloadGroup({ space_id: "space-a", window_id: "win-1" });
+  check("a native replacement that Content discarded is not a refusal", result.unloaded.includes(idle));
 }
 
 {

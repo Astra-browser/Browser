@@ -41,8 +41,9 @@ reports each kept tab with its reason. `Performance.unloadGroup` supplies native
 facts, limits the decision to the window that owns the browser (an explicit
 `window_id` must match the ambient window), and applies the decision through
 `Tabs.discard`; every id is re-read against the Space, the owning window and the
-exclusions before its turn, and an engine refusal reverts the model and names
-the tab. The tab menu offers "Unload This Space" and shows the result line,
+exclusions before its turn, and the post-operation model/native state (not the
+batch-start element) decides success, so a replaced browser is still checked.
+An engine refusal reverts the model and names the tab. The tab menu offers "Unload This Space" and shows the result line,
 naming refused tabs.
 
 **Folder scope deferred.** The sidebar projection emits only tab nodes and no
@@ -66,8 +67,8 @@ bound. The report names the first table that exceeded its bound; a deliberate
 extra tab per session is proven to fail the check naming `tabs_org`.
 
 **Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
-skipped, 0 failed (5352 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
-New: `occlusion_model` 31 checks, `unload_group` 31 checks. `sleep_model`
+skipped, 0 failed (5356 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 34 checks, `unload_group` 32 checks. `sleep_model`
 114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
 `spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
 pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit

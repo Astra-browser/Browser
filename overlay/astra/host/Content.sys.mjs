@@ -54,7 +54,7 @@ import {
 } from "./SplitAdapter.sys.mjs";
 import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
-import { bindOcclusion } from "./Occlusion.sys.mjs";
+import { bindOcclusion, restoreFocus } from "./Occlusion.sys.mjs";
 import { userContextForSpace } from "./Containers.sys.mjs";
 import {
   ContentHide,
@@ -1831,7 +1831,7 @@ export const Content = {
         if (!inert) {
           const target = focusBeforeInert;
           focusBeforeInert = null;
-          if (target?.isConnected && typeof target.focus === "function") target.focus();
+          restoreFocus(target);
           reassertSelected(true);
         }
       } catch {

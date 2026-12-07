@@ -31,6 +31,19 @@ export function nextOcclusion(
   return { inert: false, since: started, pending: true };
 }
 
+/** Give focus back to an element that is still in the document. */
+export function restoreFocus(target) {
+  try {
+    if (target?.isConnected && typeof target.focus === "function") {
+      target.focus();
+      return true;
+    }
+  } catch {
+    // A detached or frozen element keeps focus where the engine left it.
+  }
+  return false;
+}
+
 /** True while the window is not on screen. Platform gaps read as visible. */
 export function windowCovered(win) {
   try {

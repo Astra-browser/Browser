@@ -17,6 +17,7 @@ const {
   OCCLUSION_SETTLE_MS,
   bindOcclusion,
   nextOcclusion,
+  restoreFocus,
   windowCovered,
 } = mod;
 
@@ -73,6 +74,30 @@ const {
     "occlusion never enables Firefox's occluded auto-PiP",
     !/enable-when-occluded\.enabled/u.test(cfg),
   );
+}
+
+// --- focus restoration ------------------------------------------------
+{
+  const connected = {
+    isConnected: true,
+    focused: 0,
+    focus() {
+      this.focused += 1;
+    },
+  };
+  const disconnected = {
+    isConnected: false,
+    focused: 0,
+    focus() {
+      this.focused += 1;
+    },
+  };
+  check("a connected element takes focus back", restoreFocus(connected) === true && connected.focused === 1);
+  check(
+    "a disconnected element is not focused",
+    restoreFocus(disconnected) === false && disconnected.focused === 0,
+  );
+  check("no element leaves focus alone", restoreFocus(null) === false);
 }
 
 // --- binding: one listener set, one timer ---------------------------------

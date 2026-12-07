@@ -445,12 +445,22 @@ async function unloadGroup({ space_id = null, window_id = "" } = {}) {
       result.kept.push({ id, reason: "engine_refused" });
       continue;
     }
-    const appliedNative = natives.get(id);
-    let applied = true;
-    try {
-      applied = !appliedNative || appliedNative.hasAttribute("discarded");
-    } catch {
-      applied = false;
+    const after = __sleepState().find((tab) => tab.id === id);
+    if (!after) {
+      result.kept.push({ id, reason: "closed" });
+      continue;
+    }
+    // Content's own listener is the native outcome: it clears the model flag
+    // when the engine refuses. The native marker is read from the live element
+    // now, not the batch-start one, so a replaced browser is still checked.
+    let applied = after.discarded === true;
+    if (!applied) {
+      const liveNative = nativeTabs(gb).get(id);
+      try {
+        applied = liveNative?.hasAttribute("discarded") === true;
+      } catch {
+        applied = false;
+      }
     }
     if (!applied) {
       __applyExternalUpdate(id, { discarded: false });
