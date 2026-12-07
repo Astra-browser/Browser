@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+// The release/staged bundle may not carry the debug instrument (#120) or a
+// Tauri runtime. This is the one scanner the stage audit, the contract suite
+// and the release packaging paths all use.
+//
+//   node tools/strict-absence.mjs <dir> [<dir> ...]
+//
+// Exit 0 clean, 1 a forbidden token was found, 2 usage. Symlinks are followed
+// because the dist tree links the overlay files into place and those links are
+// exactly what `mach package` packs.
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const FORBIDDEN_TOKENS = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
+
+const SKIP_DIRS = new Set([".git", "node_modules", "target"]);
+
+function walk(root, dir, files, seen) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) walk(root, full, files, seen);
+      continue;
+    }
+    if (entry.isFile()) {
+      files.push(full);
+      continue;
+    }
+    if (!entry.isSymbolicLink()) continue;
+    let real;
+    try {
+      real = statSync(full);
+    } catch {
+      continue;
+    }
+    if (real.isDirectory()) {
+      let canonical;
+      try {
+        canonical = realpathSync(full);
+      } catch {
+        continue;
+      }
+      if (!seen.has(canonical)) {
+        seen.add(canonical);
+        walk(root, full, files, seen);
+      }
+    } else if (real.isFile()) {
+      files.push(full);
+    }
+  }
+}
+
+export function findForbidden(root, tokens = FORBIDDEN_TOKENS) {
+  const files = [];
+  walk(root, root, files, new Set());
+  const hits = [];
+  for (const file of files) {
+    let data;
+    try {
+      data = readFileSync(file);
+    } catch {
+      continue;
+    }
+    for (const token of tokens) {
+      if (data.includes(token)) {
+        hits.push({ file: path.relative(root, file), token });
+      }
+    }
+  }
+  return hits;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const roots = process.argv.slice(2);
+  if (roots.length === 0) {
+    console.error("strict-absence: usage: node tools/strict-absence.mjs <dir> [<dir> ...]");
+    process.exit(2);
+  }
+  let failed = false;
+  for (const root of roots) {
+    const hits = findForbidden(root);
+    if (hits.length === 0) {
+      console.log(`strict-absence: clean (${root})`);
+      continue;
+    }
+    failed = true;
+    for (const hit of hits.slice(0, 20)) {
+      console.error(`strict-absence: ${path.join(root, hit.file)}: ${hit.token}`);
+    }
+    if (hits.length > 20) console.error(`strict-absence: ... ${hits.length - 20} more`);
+  }
+  process.exit(failed ? 1 : 0);
+}

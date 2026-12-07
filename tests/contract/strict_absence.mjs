@@ -14,6 +14,7 @@
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { findForbidden } from "../../tools/strict-absence.mjs";
 import { check, finish } from "./lib/harness.mjs";
 
 const BUNDLE = path.join("overlay", "astra", "chrome");
@@ -31,14 +32,6 @@ function filesUnder(root) {
   return found;
 }
 
-function findToken(root, token) {
-  const hits = [];
-  for (const file of filesUnder(root)) {
-    if (readFileSync(file).includes(token)) hits.push(path.relative(root, file));
-  }
-  return hits;
-}
-
 check("the staged chrome tree exists", existsSync(BUNDLE), BUNDLE);
 const bundleFiles = filesUnder(BUNDLE);
 check("the staged chrome tree is not empty", bundleFiles.length > 0, `${bundleFiles.length} files`);
@@ -50,18 +43,18 @@ console.warn(
     : "strict_absence: no generated app bundle in this checkout; the stage audit covers it",
 );
 
-const strictHits = findToken(BUNDLE, STRICT_TOKEN);
+const strictHits = findForbidden(BUNDLE).filter((hit) => hit.token === STRICT_TOKEN);
 check(
   "the staged bundle contains no debug-instrument token",
   strictHits.length === 0,
-  strictHits.slice(0, 5).join(", "),
+  strictHits.slice(0, 5).map((hit) => hit.file).join(", "),
 );
 
-const tauriHits = findToken(BUNDLE, TAURI_TOKEN);
+const tauriHits = findForbidden(BUNDLE).filter((hit) => hit.token === TAURI_TOKEN);
 check(
   "the staged bundle contains no Tauri runtime reference",
   tauriHits.length === 0,
-  tauriHits.slice(0, 5).join(", "),
+  tauriHits.slice(0, 5).map((hit) => hit.file).join(", "),
 );
 
 const strictChunks = bundleFiles.filter((file) => path.basename(file).includes("chrome-strict"));
@@ -77,16 +70,25 @@ check(
   stageWriter.includes("VITE_ASTRA_STRICT") && stageWriter.includes(STRICT_TOKEN),
 );
 
+const packagers = [
+  readFileSync(path.join("tools", "package-release.sh"), "utf8"),
+  readFileSync(path.join("tools", "package-windows.ps1"), "utf8"),
+];
+check(
+  "both release packaging paths run the absence audit",
+  packagers.every((text) => text.replaceAll("\\", "/").includes("tools/strict-absence.mjs")),
+);
+
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));
 try {
   mkdirSync(path.join(fixture, "assets"));
   writeFileSync(path.join(fixture, "assets", "clean.js"), "export const value = 1;\n");
   writeFileSync(path.join(fixture, "assets", "dirty.js"), `const flag = "${STRICT_TOKEN}";\n`);
-  const fixtureHits = findToken(fixture, STRICT_TOKEN);
+  const fixtureHits = findForbidden(fixture).filter((hit) => hit.token === STRICT_TOKEN);
   check(
     "the absence scan fails on an introduced reference",
-    fixtureHits.length === 1 && fixtureHits[0] === path.join("assets", "dirty.js"),
-    fixtureHits.join(", "),
+    fixtureHits.length === 1 && fixtureHits[0].file === path.join("assets", "dirty.js"),
+    fixtureHits.map((hit) => hit.file).join(", "),
   );
 } finally {
   rmSync(fixture, { recursive: true, force: true });

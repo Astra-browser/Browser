@@ -61,9 +61,16 @@ if [ "$with_build" = 1 ]; then
 fi
 
 [ -x "$DIST/bin/firefox" ] || {
-  echo "no build at $DIST/bin — run: tools/package-release.sh --with-build" >&2
+  echo "no build at $DIST/bin - run: tools/package-release.sh --with-build" >&2
   exit 1
 }
+
+command -v node >/dev/null 2>&1 || {
+  echo "package-release.sh: node is required for the release absence audit" >&2
+  exit 1
+}
+echo "== release absence audit"
+node "$ROOT/tools/strict-absence.mjs" "$ROOT/overlay/astra" "$DIST/bin"
 
 echo "== packaging manifest fixes"
 "$PYTHON" - "$ROOT" <<'PY'

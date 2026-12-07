@@ -26,6 +26,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { htmlAssetRefs, jsImportRefs, resolveRelative } from "./bundle-closure.mjs";
+import { FORBIDDEN_TOKENS } from "../../../tools/strict-absence.mjs";
 
 const appRoot = new URL(".", import.meta.url);
 const appDir = fileURLToPath(new URL("../../../overlay/astra/chrome/app", appRoot));
@@ -108,11 +109,10 @@ if (failures.length) {
 // A debug bundle sets VITE_ASTRA_STRICT=1 and intentionally carries the
 // instrument. Every other build is the release/staged bundle and may not.
 if (process.env.VITE_ASTRA_STRICT !== "1") {
-  const forbidden = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
   const found = [];
   for (const rel of files) {
     const text = await readFile(join(appDir, rel), "utf8");
-    for (const token of forbidden) {
+    for (const token of FORBIDDEN_TOKENS) {
       if (text.includes(token)) found.push(`${rel}: ${token}`);
     }
   }
