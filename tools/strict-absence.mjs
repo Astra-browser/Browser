@@ -17,9 +17,59 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 
 export const FORBIDDEN_TOKENS = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
 export const FORBIDDEN_NAME = "chrome-strict";
+
+const ARCHIVE_EXTENSIONS = new Set([".ja", ".zip", ".jar", ".xpi"]);
+
+function archiveEntries(buffer) {
+  if (buffer.length < 22) return null;
+  let eocd = -1;
+  const floor = Math.max(0, buffer.length - 65557);
+  for (let i = buffer.length - 22; i >= floor; i -= 1) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return null;
+  const count = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) return null;
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressed = buffer.readUInt32LE(offset + 20);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString("utf8", offset + 46, offset + 46 + nameLength);
+    entries.push({ name, method, compressed, localOffset });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function archiveContent(buffer, entry) {
+  const local = entry.localOffset;
+  if (buffer.readUInt32LE(local) !== 0x04034b50) return null;
+  const nameLength = buffer.readUInt16LE(local + 26);
+  const extraLength = buffer.readUInt16LE(local + 28);
+  const start = local + 30 + nameLength + extraLength;
+  const data = buffer.subarray(start, start + entry.compressed);
+  if (entry.method === 0) return data;
+  if (entry.method === 8) {
+    try {
+      return inflateRawSync(data);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 const DEFAULT_IO = { readdirSync, readFileSync, realpathSync, statSync };
 
@@ -87,6 +137,26 @@ export function findForbidden(root, tokens = FORBIDDEN_TOKENS, io = DEFAULT_IO) 
     for (const token of tokens) {
       if (data.includes(token)) {
         hits.push({ file: relative, token });
+      }
+    }
+    if (ARCHIVE_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+      let entries = null;
+      try {
+        entries = archiveEntries(data);
+      } catch {
+        entries = null;
+      }
+      for (const entry of entries ?? []) {
+        if (entry.name.includes(FORBIDDEN_NAME)) {
+          hits.push({ file: relative, token: FORBIDDEN_NAME, entry: entry.name });
+        }
+        const content = archiveContent(data, entry);
+        if (!content) continue;
+        for (const token of tokens) {
+          if (content.includes(token)) {
+            hits.push({ file: relative, token, entry: entry.name });
+          }
+        }
       }
     }
   }

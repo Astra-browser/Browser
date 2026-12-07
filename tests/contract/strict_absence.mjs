@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { deflateRawSync } from "node:zlib";
 import { FORBIDDEN_NAME, findForbidden } from "../../tools/strict-absence.mjs";
 import { check, finish } from "./lib/harness.mjs";
 
@@ -31,6 +32,54 @@ function filesUnder(root) {
     else if (entry.isFile()) found.push(full);
   }
   return found;
+}
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function deflatedZip(name, text) {
+  const nameBytes = Buffer.from(name);
+  const raw = Buffer.from(text);
+  const data = deflateRawSync(raw);
+  const crc = crc32(raw);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 6);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt16LE(0, 10);
+  local.writeUInt16LE(0, 12);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(raw.length, 22);
+  local.writeUInt16LE(nameBytes.length, 26);
+  local.writeUInt16LE(0, 28);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(0, 8);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt16LE(0, 12);
+  central.writeUInt16LE(0, 14);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(raw.length, 24);
+  central.writeUInt16LE(nameBytes.length, 28);
+  central.writeUInt32LE(0, 42);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length + nameBytes.length, 12);
+  eocd.writeUInt32LE(local.length + nameBytes.length + data.length, 16);
+  return Buffer.concat([local, nameBytes, data, central, nameBytes, eocd]);
 }
 
 check("the staged chrome tree exists", existsSync(BUNDLE), BUNDLE);
@@ -156,8 +205,12 @@ check(
 );
 check(
   "Windows mutex is keyed to the resolved output path",
-  packagers[1].includes("$Out = $release.FullName.TrimEnd") &&
+  packagers[1].includes("$fullOut = $release.FullName") &&
     packagers[1].includes("$Out.ToLowerInvariant()"),
+);
+check(
+  "Windows packaging keeps a drive-root output path absolute",
+  packagers[1].includes("$fullOut -match '^[A-Za-z]:"),
 );
 const guardedReleases = (
   packagers[1].match(/if \(\$mutexOwned\) \{ \$mutex\.ReleaseMutex\(\)/g) || []
@@ -191,6 +244,22 @@ try {
     nameHits.length === 1 &&
       nameHits[0].file === path.join("assets", "chrome-strict-stale.js"),
     nameHits.map((hit) => hit.file).join(", "),
+  );
+
+  writeFileSync(
+    path.join(fixture, "assets", "omni.ja"),
+    deflatedZip("chrome/app/assets/app.js", `const flag = "${STRICT_TOKEN}";`),
+  );
+  const archiveHits = findForbidden(fixture).filter(
+    (hit) =>
+      hit.file === path.join("assets", "omni.ja") &&
+      hit.token === STRICT_TOKEN &&
+      hit.entry === "chrome/app/assets/app.js",
+  );
+  check(
+    "the absence scan inspects compressed chrome resources",
+    archiveHits.length === 1,
+    archiveHits.map((hit) => hit.entry ?? "").join(", "),
   );
 
   let missingRootFailed = false;

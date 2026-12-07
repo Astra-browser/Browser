@@ -47,7 +47,8 @@ if (-not $Version) {
 
 $name = "Astra-$Version-windows-x86_64"
 $release = New-Item -ItemType Directory -Force -Path $Out
-$Out = $release.FullName.TrimEnd('\', '/')
+$fullOut = $release.FullName
+$Out = if ($fullOut -match '^[A-Za-z]:[\\/]$') { $fullOut } else { $fullOut.TrimEnd('\', '/') }
 $mutexName = 'AstraPackage-' + ($Out.ToLowerInvariant() -replace '[\\/:*?"<>|]', '_')
 $mutex = New-Object System.Threading.Mutex($false, $mutexName)
 $mutexOwned = $false
