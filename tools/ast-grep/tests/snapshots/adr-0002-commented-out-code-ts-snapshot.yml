@@ -10,6 +10,12 @@ snapshots:
       style: primary
       start: 0
       end: 53
+  "// await first();\n":
+    labels:
+    - source: // await first();
+      style: primary
+      start: 0
+      end: 17
   "// const old = 1;\n":
     labels:
     - source: // const old = 1;
@@ -34,3 +40,9 @@ snapshots:
       style: primary
       start: 0
       end: 16
+  "// throw new Error(\"x\");\n":
+    labels:
+    - source: // throw new Error("x");
+      style: primary
+      start: 0
+      end: 24

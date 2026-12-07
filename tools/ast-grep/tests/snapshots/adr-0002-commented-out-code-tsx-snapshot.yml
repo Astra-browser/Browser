@@ -1,5 +1,11 @@
 id: adr-0002-commented-out-code-tsx
 snapshots:
+  "// await first();\n":
+    labels:
+    - source: // await first();
+      style: primary
+      start: 0
+      end: 17
   "// const old = 1;\n":
     labels:
     - source: // const old = 1;
@@ -18,3 +24,9 @@ snapshots:
       style: primary
       start: 0
       end: 35
+  "// throw new Error(\"x\");\n":
+    labels:
+    - source: // throw new Error("x");
+      style: primary
+      start: 0
+      end: 24

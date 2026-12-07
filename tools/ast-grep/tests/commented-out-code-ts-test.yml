@@ -10,6 +10,10 @@ invalid:
   - |
     // return value;
   - |
+    // await first();
+  - |
+    // throw new Error("x");
+  - |
     // import { first } from './first';
   - |
     // export { first };

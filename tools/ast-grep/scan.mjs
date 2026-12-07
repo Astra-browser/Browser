@@ -117,6 +117,9 @@ function closingBrace(source, start) {
       at = close === -1 ? source.length : close + 1;
       continue;
     }
+    if (ch === "/" && last === "{" && /[A-Za-z]/.test(source[at + 1] ?? "")) {
+      return source.indexOf("}", at);
+    }
     if (ch === "/" && (last === "" || REGEX_PRECEDERS.includes(last) || REGEX_KEYWORDS.has(lastWord))) {
       at = skipRegex(source, at) - 1;
       last = "/";
@@ -204,13 +207,13 @@ export function extractSvelte(source) {
     const inner = source.slice(at + 1, end);
     const snippet = /^\s*#snippet\s+(.+)$/s.exec(inner);
     if (snippet) {
-      const code = `function ${snippet[1].trim()}{}`;
-      const span = end - at + 1;
-      if (code.length <= span) {
-        for (let index = 0; index < code.length; index += 1) out[at + index] = code[index];
-      } else {
-        copy(at + 1, end);
-        out[end] = ";";
+      const code = `function ${snippet[1].replace(/\s+/g, " ").trim()}{}`;
+      const positions = [];
+      for (let index = at; index <= end; index += 1) {
+        if (source[index] !== "\n" && source[index] !== "\r") positions.push(index);
+      }
+      if (code.length <= positions.length) {
+        for (let index = 0; index < code.length; index += 1) out[positions[index]] = code[index];
       }
     } else {
       const directive =
@@ -233,11 +236,30 @@ export function extractSvelte(source) {
 export function extractSvelteStyle(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
   const lower = source.toLowerCase();
-  let found = false;
+  const scripts = [];
   let at = 0;
+  while (at < source.length) {
+    const open = lower.indexOf("<script", at);
+    if (open === -1) break;
+    const openEnd = source.indexOf(">", open);
+    if (openEnd === -1) break;
+    const close = lower.indexOf("</script", openEnd);
+    const bodyStart = openEnd + 1;
+    const bodyEnd = close === -1 ? source.length : close;
+    scripts.push([bodyStart, bodyEnd]);
+    at = close === -1 ? source.length : source.indexOf(">", close) + 1 || source.length;
+  }
+  const inScript = (index) => scripts.some(([a, b]) => index >= a && index < b);
+  let found = false;
+  at = 0;
   while (at < source.length) {
     const open = lower.indexOf("<style", at);
     if (open === -1) break;
+    if (inScript(open)) {
+      const body = scripts.find(([a, b]) => open >= a && open < b);
+      if (body) at = body[1];
+      continue;
+    }
     const openEnd = source.indexOf(">", open);
     if (openEnd === -1) break;
     const close = lower.indexOf("</style", openEnd);
@@ -265,11 +287,6 @@ export function scanFiles({ files, rules, root = ROOT }) {
   const base = join(ROOT, "sgconfig.yml");
   const work = mkdtempSync(join(tmpdir(), "astra-ast-grep-"));
   const wanted = (ruleId) => rules.some((prefix) => ruleId.startsWith(prefix));
-  const sources = new Map();
-  const linesOf = (file) => {
-    if (!sources.has(file)) sources.set(file, readFileSync(file, "utf8").split(/\r?\n/));
-    return sources.get(file);
-  };
   try {
     const targets = files.flatMap((file, index) => {
       if (!file.endsWith(".svelte")) return [{ path: file, original: file }];
@@ -318,11 +335,16 @@ export function scanFiles({ files, rules, root = ROOT }) {
         if (!path) continue;
         const display = relative(root, path).split(sep).join("/");
         if (hit.ruleId.startsWith("adr-0002-unreferenced-marker")) {
-          const lines = linesOf(path);
-          for (let index = hit.range.start.line; index <= hit.range.end.line; index += 1) {
-            const text = lines[index] ?? "";
+          const lines = (hit.lines || "").split(/\r?\n/);
+          for (let index = 0; index < lines.length; index += 1) {
+            const text = index === 0 ? lines[index].slice(hit.range.start.column) : lines[index];
             if (MARKER.test(text) && !REFERENCE.test(text)) {
-              findings.push({ path: display, line: index + 1, rule: "unreferenced-marker", text: text.trim() });
+              findings.push({
+                path: display,
+                line: hit.range.start.line + index + 1,
+                rule: "unreferenced-marker",
+                text: text.trim(),
+              });
             }
           }
           continue;

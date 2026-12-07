@@ -12,3 +12,9 @@ snapshots:
       style: primary
       start: 0
       end: 15
+  "// mod old {\n// }\n":
+    labels:
+    - source: // mod old {
+      style: primary
+      start: 0
+      end: 12

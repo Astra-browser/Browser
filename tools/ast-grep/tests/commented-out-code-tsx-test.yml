@@ -6,6 +6,10 @@ invalid:
   - |
     // const old = 1;
   - |
+    // await first();
+  - |
+    // throw new Error("x");
+  - |
     // import { first } from './first';
   - |
     // export { first };

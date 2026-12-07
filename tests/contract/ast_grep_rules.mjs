@@ -187,4 +187,43 @@ check(
   JSON.stringify(snippetFindings),
 );
 
+const multiline = fixture(
+  "src/Multiline.svelte",
+  "{#snippet cell(\n  item: any\n)}<p>{item}</p>{/snippet}\n<p>{value as any}</p>\n",
+);
+const multilineFindings = scanFiles({ files: [multiline], rules: ["adr-0001-"] });
+check(
+  "a multiline snippet keeps later line numbers",
+  multilineFindings.some((finding) => finding.rule === "any" && finding.line === 2) &&
+    multilineFindings.some((finding) => finding.rule === "any" && finding.line === 4),
+  JSON.stringify(multilineFindings),
+);
+
+const closing = fixture("src/Closing.svelte", "{#if ok}{/if}\n<p>{value as any}</p>\n");
+check(
+  "a closing directive does not stop the scan",
+  scanFiles({ files: [closing], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 2,
+  ),
+);
+
+const styleString = fixture(
+  "src/StyleString.svelte",
+  '<script lang="ts">\nconst markup = "<style>/* TODO: not a comment */</style>";\n</script>\n<style>\n/* TODO: remove this */\n</style>\n',
+);
+const styleFindings = scanFiles({ files: [styleString], rules: ["adr-0002-"] });
+check(
+  "a style-like string in a script is not a CSS marker",
+  styleFindings.length === 1 && styleFindings[0].line === 5,
+  JSON.stringify(styleFindings),
+);
+
+const trailing = fixture("src/trailing.ts", 'const ticket = "#123"; // TODO: remove this\n');
+check(
+  "a reference in code does not suppress a trailing marker",
+  scanFiles({ files: [trailing], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker" && finding.line === 1,
+  ),
+);
+
 finish("ast_grep_rules");

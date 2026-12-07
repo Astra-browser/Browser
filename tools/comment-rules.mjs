@@ -331,17 +331,21 @@ function addedFiles(root, base) {
 }
 
 function parseArgs(argv) {
-  const options = { root: ROOT, density: "added", base: "", report: false };
+  const options = { root: ROOT, density: "added", base: "", report: false, shapes: "on" };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === "--root") options.root = argv[++index];
     else if (flag === "--base") options.base = argv[++index];
     else if (flag === "--density") options.density = argv[++index];
+    else if (flag === "--shapes") options.shapes = argv[++index];
     else if (flag === "--report") options.report = true;
     else throw new Error(`comment-rules: unknown argument ${flag}`);
   }
   if (!["added", "all", "off"].includes(options.density)) {
     throw new Error(`comment-rules: --density takes added|all|off, got ${options.density}`);
+  }
+  if (!["on", "off"].includes(options.shapes)) {
+    throw new Error(`comment-rules: --shapes takes on|off, got ${options.shapes}`);
   }
   return options;
 }
@@ -373,12 +377,14 @@ function main(argv) {
   }
 
   const scanned = files.filter((file) => !isSkipped(relativePath(root, file)));
-  const labels = {
-    "unreferenced-marker": "unreferenced fix comment",
-    "commented-out-code": "commented-out code",
-  };
-  for (const finding of scanFiles({ files: scanned, rules: ["adr-0002-"], root })) {
-    findings.push({ ...finding, rule: labels[finding.rule] ?? finding.rule });
+  if (options.shapes !== "off") {
+    const labels = {
+      "unreferenced-marker": "unreferenced fix comment",
+      "commented-out-code": "commented-out code",
+    };
+    for (const finding of scanFiles({ files: scanned, rules: ["adr-0002-"], root })) {
+      findings.push({ ...finding, rule: labels[finding.rule] ?? finding.rule });
+    }
   }
 
   for (const file of scanned) {

@@ -7,3 +7,6 @@ invalid:
     // let old = 1;
   - |
     // fn old() {}
+  - |
+    // mod old {
+    // }

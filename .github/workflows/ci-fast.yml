@@ -62,8 +62,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
-      - run: node tools/comment-rules.mjs --density all
+      - run: node tools/comment-rules.mjs --density all --shapes off
   promises:
     # ADR-0002: a closed bug's regression test is a promise. Deleting, renaming
     # or weakening a test locked in promises.lock fails the build; the lock is

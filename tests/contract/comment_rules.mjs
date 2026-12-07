@@ -231,7 +231,21 @@ const relativeRoot = spawnSync(process.execPath, [TOOL, "--root", "tree", "--den
   cwd: relativeParent,
   encoding: "utf8",
 });
-check("a relative --root is resolved from the caller's cwd", relativeRoot.status === 1, report(relativeRoot));
+check(
+  "a relative --root is resolved from the caller's cwd",
+  relativeRoot.status === 1 && /src\/a\.ts:1\s+unreferenced fix comment/.test(report(relativeRoot)),
+  report(relativeRoot),
+);
+mkdirSync(join(relativeParent, "clean", "src"), { recursive: true });
+writeFileSync(join(relativeParent, "clean", "src", "a.ts"), "export const a = 1;\n");
+const relativeClean = spawnSync(process.execPath, [TOOL, "--root", "clean", "--density", "off"], {
+  cwd: relativeParent,
+  encoding: "utf8",
+});
+check("a clean relative --root succeeds", relativeClean.status === 0, report(relativeClean));
+
+const shapesOff = run(fixture({ "src/a.ts": "// TODO: unreferenced\n" }), ["--density", "off", "--shapes", "off"]);
+check("--shapes off skips the ast-grep scanner", shapesOff.status === 0, report(shapesOff));
 
 summary("comment_rules");
 process.exitCode = exitCode();
