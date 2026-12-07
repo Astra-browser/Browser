@@ -1,0 +1,14 @@
+id: adr-0002-commented-out-code-py
+snapshots:
+  "# def old():\n":
+    labels:
+    - source: "# def old():"
+      style: primary
+      start: 0
+      end: 12
+  "# return value;\n":
+    labels:
+    - source: "# return value;"
+      style: primary
+      start: 0
+      end: 15

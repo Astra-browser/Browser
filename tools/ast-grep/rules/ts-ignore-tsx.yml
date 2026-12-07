@@ -1,0 +1,8 @@
+id: adr-0001-ts-ignore-tsx
+language: Tsx
+severity: error
+message: '`@ts-ignore` is banned by ADR-0001; fix the type at the boundary.'
+rule:
+  all:
+    - kind: comment
+    - regex: '@ts-ignore'

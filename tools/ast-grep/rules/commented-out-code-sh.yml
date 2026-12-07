@@ -1,0 +1,8 @@
+id: adr-0002-commented-out-code-sh
+language: Bash
+severity: error
+message: 'Commented-out code (ADR-0002); delete it or restore it to a live check.'
+rule:
+  all:
+    - kind: comment
+    - regex: '(?m)^\s*(?://+|/\*+|\*+|#+)\s*(?:(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=|(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(|(?:export\s+)?(?:default\s+)?class\s+[A-Za-z_$][\w$]*(?:\s+extends\b|\s*\{)|(?:pub\s+)?(?:async\s+)?fn\s+[A-Za-z_]\w*\s*[<(]|impl(?:\s+<[^>]*>)?\s+[A-Za-z_]|(?:pub\s+)?struct\s+[A-Za-z_]\w*(?:\s*[<({;])|use\s+[A-Za-z_][\w:]*\s*;|def\s+[A-Za-z_]\w*\s*\(|class\s+[A-Za-z_]\w*(?:\([^)]*\))?\s*:|(?:if|for|while|switch|catch)\s*\([^)]*\)\s*[{:]?$|return\s+[^;]+;$|[A-Za-z_$][\w$.]*\s*\([^)]*\)\s*;$|(?:self|this)\.[\w.]+\s*=|[A-Za-z_$][\w$]*\s*=\s*[^=].*;$|[}\])];$)'

@@ -1,0 +1,15 @@
+id: adr-0001-no-any-ts
+valid:
+  - |
+    const value: unknown = 1;
+  - |
+    interface Row { anyField: string }
+  - |
+    const label = "any";
+invalid:
+  - |
+    const value: any = 1;
+  - |
+    type Row = Array<any>;
+  - |
+    const el = value as unknown as any;

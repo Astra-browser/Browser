@@ -1,0 +1,11 @@
+id: adr-0002-commented-out-code-ts
+valid:
+  - |
+    // this explains the code
+  - |
+    const note = "// const old = 1;";
+invalid:
+  - |
+    // const old = 1;
+  - |
+    // return value;

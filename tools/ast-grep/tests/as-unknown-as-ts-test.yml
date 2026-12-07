@@ -1,0 +1,9 @@
+id: adr-0001-as-unknown-as-ts
+valid:
+  - |
+    const el = value as unknown;
+  - |
+    const note = "as unknown as";
+invalid:
+  - |
+    const el = value as unknown as Row;

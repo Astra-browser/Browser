@@ -1,0 +1,14 @@
+id: adr-0002-commented-out-code-rust
+snapshots:
+  "// fn old() {}\n":
+    labels:
+    - source: // fn old() {}
+      style: primary
+      start: 0
+      end: 14
+  "// let old = 1;\n":
+    labels:
+    - source: // let old = 1;
+      style: primary
+      start: 0
+      end: 15

@@ -1,0 +1,6 @@
+id: any-type-typescript
+language: TypeScript
+rule:
+  all:
+    - kind: predefined_type
+    - regex: ^any$

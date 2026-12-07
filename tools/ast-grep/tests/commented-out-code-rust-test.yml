@@ -1,0 +1,9 @@
+id: adr-0002-commented-out-code-rust
+valid:
+  - |
+    // this explains the code
+invalid:
+  - |
+    // let old = 1;
+  - |
+    // fn old() {}

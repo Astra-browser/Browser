@@ -1,0 +1,8 @@
+id: adr-0002-commented-out-code-sh
+snapshots:
+  "# return 1;\n":
+    labels:
+    - source: "# return 1;"
+      style: primary
+      start: 0
+      end: 11

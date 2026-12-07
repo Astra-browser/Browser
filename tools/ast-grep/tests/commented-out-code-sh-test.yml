@@ -1,0 +1,7 @@
+id: adr-0002-commented-out-code-sh
+valid:
+  - |
+    # this explains the code
+invalid:
+  - |
+    # return 1;

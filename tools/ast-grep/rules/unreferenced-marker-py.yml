@@ -1,0 +1,10 @@
+id: adr-0002-unreferenced-marker-py
+language: Python
+severity: error
+message: 'Unreferenced fix marker (ADR-0002); cite the owning issue, URL or doc.'
+rule:
+  all:
+    - kind: comment
+    - regex: '(?i)\b(?:TODO|FIXME|HACK|XXX|workaround|quick[-\s]?fix|for[-\s]now)\b'
+    - not:
+        regex: '(?m)^[^\n]*(?:#\d+|https?://\S+|[\w./-]+\.md\b)[^\n]*$'

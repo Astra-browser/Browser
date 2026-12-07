@@ -1,0 +1,14 @@
+id: adr-0002-commented-out-code-ts
+snapshots:
+  "// const old = 1;\n":
+    labels:
+    - source: // const old = 1;
+      style: primary
+      start: 0
+      end: 17
+  "// return value;\n":
+    labels:
+    - source: // return value;
+      style: primary
+      start: 0
+      end: 16

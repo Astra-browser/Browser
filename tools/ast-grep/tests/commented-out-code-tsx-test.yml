@@ -1,0 +1,7 @@
+id: adr-0002-commented-out-code-tsx
+valid:
+  - |
+    // this explains the code
+invalid:
+  - |
+    // const old = 1;

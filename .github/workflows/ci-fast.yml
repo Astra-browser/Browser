@@ -21,14 +21,17 @@ jobs:
       - run: python3 tools/state-check.py
   no-any:
     # ADR-0001: `any`, `@ts-ignore` and `as unknown as` fail the build. The
-    # scan is textual, so it needs no install or engine build.
+    # rules are ast-grep rules; the binary install is pinned and needs no
+    # engine build. The same job also runs the rule fixtures and snapshots.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
       - run: node tools/no-any.mjs
+      - run: node tools/ast-grep/test.mjs
   comment-rules:
     # ADR-0002: a fix is not stored in a comment. Unreferenced fix notes and
     # commented-out code fail tree-wide (tools/comment-rules.mjs); the density
@@ -44,13 +47,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
       - run: node tools/comment-rules.mjs --base "$BASE_REF"
   corrections:
-    # ADR-0002: unreferenced TODO/FIXME/HACK language, commented-out code and
-    # files over 20% comment density fail the check. Report-only for now: the
-    # first run flags 213 pre-existing comment-density files, listed in
-    # merge-notes/d66-audits.md; the marker and commented-out-code rules are
-    # already clean. Remove continue-on-error once that backlog is cleared.
+    # ADR-0002: an unreferenced fix marker, commented-out code and a file over
+    # 20% comment density fail the check. Report-only: the first run flags the
+    # pre-existing comment-density files listed in merge-notes/d66-audits.md;
+    # the marker and commented-out-code rules are already clean. Remove
+    # continue-on-error once that backlog is cleared.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -58,7 +62,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node tools/corrections.mjs
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
+      - run: node tools/comment-rules.mjs --density all
   promises:
     # ADR-0002: a closed bug's regression test is a promise. Deleting, renaming
     # or weakening a test locked in promises.lock fails the build; the lock is
@@ -130,6 +135,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
       - run: node tests/contract/run-all.mjs
   contract-harness:
     # P1-T11: no-browser self-test of the geckodriver contract harness.

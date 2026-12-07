@@ -1,0 +1,7 @@
+id: adr-0001-as-unknown-as-tsx
+valid:
+  - |
+    const el = value as unknown;
+invalid:
+  - |
+    const el = value as unknown as Row;

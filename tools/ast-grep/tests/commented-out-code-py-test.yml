@@ -1,0 +1,9 @@
+id: adr-0002-commented-out-code-py
+valid:
+  - |
+    # this explains the code
+invalid:
+  - |
+    # def old():
+  - |
+    # return value;

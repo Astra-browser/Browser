@@ -1,0 +1,20 @@
+id: adr-0001-no-any-ts
+snapshots:
+  "const el = value as unknown as any;\n":
+    labels:
+    - source: any
+      style: primary
+      start: 31
+      end: 34
+  "const value: any = 1;\n":
+    labels:
+    - source: any
+      style: primary
+      start: 13
+      end: 16
+  "type Row = Array<any>;\n":
+    labels:
+    - source: any
+      style: primary
+      start: 17
+      end: 20

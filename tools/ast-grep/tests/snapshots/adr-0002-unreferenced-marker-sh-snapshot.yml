@@ -1,0 +1,8 @@
+id: adr-0002-unreferenced-marker-sh
+snapshots:
+  "# TODO: untracked\n":
+    labels:
+    - source: "# TODO: untracked"
+      style: primary
+      start: 0
+      end: 17
