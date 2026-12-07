@@ -511,6 +511,33 @@ check(
   scanFiles({ files: [commentInExpression], rules: ["adr-0002-"] }).length === 0,
 );
 
+const templateIgnore = fixture("src/TemplateIgnore.ts", "const t = `${/* ast-grep-ignore */ 1}`;\n");
+let templateRejected = false;
+try {
+  scanFiles({ files: [templateIgnore], rules: ["adr-0001-"] });
+} catch {
+  templateRejected = true;
+}
+check("a suppression comment inside a template interpolation is rejected", templateRejected);
+
+const apostrophe = fixture("src/Apostrophe.ts", "Don't use this // ast-grep-ignore\n");
+let apostropheRejected = false;
+try {
+  scanFiles({ files: [apostrophe], rules: ["adr-0001-"] });
+} catch {
+  apostropheRejected = true;
+}
+check("an apostrophe before a suppression comment does not hide it", apostropheRejected);
+
+const styleScript = fixture(
+  "src/StyleScript.svelte",
+  "<style>p::before { content: '<script>const value: any = 1;</script>'; }</style>\n",
+);
+check(
+  "a script tag inside a style string is not a script body",
+  scanFiles({ files: [styleScript], rules: ["adr-0001-"] }).length === 0,
+);
+
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 rmSync(root, { recursive: true, force: true });
 finish("ast_grep_rules");

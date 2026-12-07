@@ -91,8 +91,11 @@ function tagEnd(source, open) {
   return -1;
 }
 
-function htmlComments(source) {
-  const ranges = [];
+function markupParts(source) {
+  const comments = [];
+  const scripts = [];
+  const styles = [];
+  const expressions = [];
   let at = 0;
   while (at < source.length) {
     const comment = source.indexOf("<!--", at);
@@ -108,7 +111,7 @@ function htmlComments(source) {
     if (next === source.length) break;
     if (next === comment) {
       const close = source.indexOf("-->", next + 4);
-      ranges.push([next, close === -1 ? source.length : close + 3]);
+      comments.push([next, close === -1 ? source.length : close + 3]);
       at = close === -1 ? source.length : close + 3;
       continue;
     }
@@ -123,13 +126,23 @@ function htmlComments(source) {
         at = next + 1;
         continue;
       }
+      (next === script ? scripts : styles).push([openEnd + 1, close]);
       at = source.indexOf(">", close) + 1 || source.length;
       continue;
     }
     const end = closingBrace(source, next);
-    at = end === -1 ? next + 1 : end + 1;
+    if (end === -1) {
+      at = next + 1;
+      continue;
+    }
+    expressions.push([next, end]);
+    at = end + 1;
   }
-  return ranges;
+  return { comments, scripts, styles, expressions };
+}
+
+function htmlComments(source) {
+  return markupParts(source).comments;
 }
 
 function inside(ranges, index) {
@@ -190,20 +203,60 @@ function lineCommentStart(source, from, to) {
   return lineComment;
 }
 
+function quoteEnd(source, start) {
+  const quote = source[start];
+  for (let at = start + 1; at < source.length; at += 1) {
+    if (source[at] === "\\") {
+      at += 1;
+      continue;
+    }
+    if (source[at] === quote) return at;
+    if (source[at] === "\n") return -1;
+  }
+  return -1;
+}
+
+function templateComments(source, start, bodies) {
+  let at = start + 1;
+  while (at < source.length) {
+    const ch = source[at];
+    if (ch === "\\") {
+      at += 2;
+      continue;
+    }
+    if (ch === "`") return at + 1;
+    if (ch === "$" && source[at + 1] === "{") {
+      const close = closingBrace(source, at + 1);
+      if (close === -1) return source.length;
+      bodies.push(...commentBodies(source.slice(at + 2, close)));
+      at = close + 1;
+      continue;
+    }
+    at += 1;
+  }
+  return source.length;
+}
+
 function commentBodies(source) {
   const bodies = [];
-  let quote = null;
   let last = "";
   let lastWord = "";
   for (let at = 0; at < source.length; at += 1) {
     const ch = source[at];
-    if (quote) {
-      if (ch === "\\") at += 1;
-      else if (ch === quote) quote = null;
+    if (ch === "`") {
+      at = templateComments(source, at, bodies) - 1;
+      last = ch;
+      lastWord = "";
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
+    if (ch === "'" || ch === '"') {
+      const end = quoteEnd(source, at);
+      if (end === -1) {
+        last = ch;
+        lastWord = "";
+        continue;
+      }
+      at = end;
       last = ch;
       lastWord = "";
       continue;
@@ -346,26 +399,11 @@ function closingBrace(source, start) {
  */
 export function extractSvelte(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
-  const comments = htmlComments(source);
+  const { comments, scripts, styles, expressions } = markupParts(source);
   const copy = (from, to) => {
     for (let at = from; at < to; at += 1) out[at] = source[at];
   };
-  const scripts = [];
-  let at = 0;
-  while (at < source.length) {
-    const open = findTag(source, "script", at);
-    if (open === -1) break;
-    if (inside(comments, open)) {
-      at = open + 1;
-      continue;
-    }
-    const openEnd = tagEnd(source, open);
-    if (openEnd === -1) break;
-    const close = findTag(source, "/script", openEnd);
-    if (close === -1) break;
-    const bodyStart = openEnd + 1;
-    const bodyEnd = close;
-    scripts.push([bodyStart, bodyEnd]);
+  for (const [bodyStart, bodyEnd] of scripts) {
     copy(bodyStart, bodyEnd);
     const lineStart = source.lastIndexOf("\n", bodyEnd - 1) + 1;
     const slash = lineCommentStart(source, bodyStart, bodyEnd);
@@ -382,35 +420,6 @@ export function extractSvelte(source) {
       out[bodyEnd] = "*";
       out[bodyEnd + 1] = "/";
     }
-    at = source.indexOf(">", close) + 1 || source.length;
-  }
-  const expressions = [];
-  at = 0;
-  while (at < source.length) {
-    if (source[at] !== "{" || inside(comments, at) || inside(scripts, at)) {
-      at += 1;
-      continue;
-    }
-    const end = closingBrace(source, at);
-    if (end === -1) break;
-    expressions.push([at, end]);
-    at = end + 1;
-  }
-  const styles = [];
-  at = 0;
-  while (at < source.length) {
-    const open = findTag(source, "style", at);
-    if (open === -1) break;
-    if (inside(comments, open) || inside(scripts, open) || inside(expressions, open)) {
-      at = open + 1;
-      continue;
-    }
-    const openEnd = tagEnd(source, open);
-    if (openEnd === -1) break;
-    const close = findTag(source, "/style", openEnd);
-    if (close === -1) break;
-    styles.push([openEnd + 1, close]);
-    at = source.indexOf(">", close) + 1 || source.length;
   }
   for (const [open] of comments) {
     const close = source.indexOf("-->", open + 4);
@@ -463,58 +472,11 @@ export function extractSvelte(source) {
 /** A CSS view of a Svelte file's `<style>` bodies at the same line numbers. */
 export function extractSvelteStyle(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
-  const comments = htmlComments(source);
-  const ranges = [...comments];
-  let at = 0;
-  while (at < source.length) {
-    const open = findTag(source, "script", at);
-    if (open === -1) break;
-    if (inside(comments, open)) {
-      at = open + 1;
-      continue;
-    }
-    const openEnd = tagEnd(source, open);
-    if (openEnd === -1) break;
-    const close = findTag(source, "/script", openEnd);
-    if (close === -1) break;
-    const bodyStart = openEnd + 1;
-    const bodyEnd = close;
-    ranges.push([bodyStart, bodyEnd]);
-    at = source.indexOf(">", close) + 1 || source.length;
-  }
-  at = 0;
-  while (at < source.length) {
-    if (source[at] !== "{" || inside(ranges, at)) {
-      at += 1;
-      continue;
-    }
-    const end = closingBrace(source, at);
-    if (end === -1) break;
-    ranges.push([at, end]);
-    at = end + 1;
-  }
-  const blocked = (index) => inside(ranges, index);
-  let found = false;
-  at = 0;
-  while (at < source.length) {
-    const open = findTag(source, "style", at);
-    if (open === -1) break;
-    if (blocked(open)) {
-      const cover = ranges.find(([a, b]) => open >= a && open < b);
-      at = cover ? cover[1] : open + 1;
-      continue;
-    }
-    const openEnd = tagEnd(source, open);
-    if (openEnd === -1) break;
-    const close = findTag(source, "/style", openEnd);
-    if (close === -1) break;
-    const bodyStart = openEnd + 1;
-    const bodyEnd = close;
+  const { styles } = markupParts(source);
+  for (const [bodyStart, bodyEnd] of styles) {
     for (let index = bodyStart; index < bodyEnd; index += 1) out[index] = source[index];
-    found = true;
-    at = source.indexOf(">", close) + 1 || source.length;
   }
-  return found ? out.join("") : null;
+  return styles.length ? out.join("") : null;
 }
 
 function chunks(items, size) {
