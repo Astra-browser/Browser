@@ -11,6 +11,81 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## Task lock: inert occluded windows, group unload, bounded store growth (#124 / #212)
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-124 | Inert occluded windows, group unload, bounded store growth | doing | orchestrator-lane | perf/occlusion-group-growth | Parts A/B/C implemented and verified by unit/contract tests; occlusion live probe unverified without a packaged dev build |
+
+**Part A (occlusion).** `overlay/astra/host/Occlusion.sys.mjs` owns the pure
+`nextOcclusion` settle step and one binding per window: `sizemodechange`,
+`occlusionstatechange`, `visibilitychange`, `activate`, `deactivate` and one
+timer, all released together on teardown or `unload`. `Content.mount` binds it
+and parks every page browser (`applyTabActivation` with no active ids), marks
+each browser and the document root `inert`/`data-astra-occluded`, and restores
+through the existing `reassertSelected` on reveal. The document root is made
+`inert` while covered, activation paths (`selectTab`, `TabSelect`,
+`reassertSelected`) skip the active write while inert, a browser admitted during
+the covered period is parked and marked on bind, and a closing Picture-in-Picture
+player no longer reactivates its source in a covered window. Detach forces the
+selected page back even when the window is still hidden. The chrome element that
+held focus when the window was covered is restored on reveal if it is still
+connected. Occlusion never enables Firefox's occluded auto-PiP (the pref stays
+at its shipping false; the contract pins it), so parking cannot start a player.
+State is in memory only, so a private window records nothing.
+
+**Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
+exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
+`unsaved`) for both the sleeping driver and `selectForUnload`, which is pure and
+reports each kept tab with its reason. `Performance.unloadGroup` supplies native
+facts, resolves the owning window from the browser's own tabs (an explicit
+`window_id` must match it and an unknown owner is refused), and applies the
+decision through
+`Tabs.discard`; every id is re-read against the Space, the owning window and the
+exclusions before its turn, and the post-operation model/native state (not the
+batch-start element) decides success, so a replaced browser is still checked.
+An engine refusal reverts the model and names the tab. The tab menu offers "Unload This Space" and shows the result line,
+naming refused tabs.
+
+**Folder scope deferred.** The sidebar projection emits only tab nodes and no
+tab carries a `folder_id`, so a folder-scoped unload cannot succeed in this
+build. The folder branch and `folder_id` scope are not shipped; folder group
+unload waits for a real folder model in the projection (the existing store
+`folders`/`tabs_org.folder_id` rows are not projected). This is the explicit
+choice the review asked for, not a silent gap.
+
+**Wire record (SCOPE rule 5).** New command `tabs_unload_scope` routes to
+`Performance.unloadGroup` (manifest row, no arg map) with a typed caller in
+`ui/app/src/shared/ipc/surfaces.ts` (`unloadGroup`, `GroupUnloadResult`); no
+event, schema or generated binding changed. Manifest denominators move on
+purpose: 318 commands, 183 routed, 135 unrouted (`wire_manifest`).
+
+**Part C (bounded growth).** `crates/astra-store/tests/growth.rs` runs N
+simulated sessions (open/close tabs, history writes, notes, memories, session
+snapshot, bookmark, setting) on a file database and asserts every table's row
+count against a recorded per-session bound plus a recorded 2 MiB compacted file
+bound. The report names the first table that exceeded its bound; a deliberate
+extra tab per session is proven to fail the check naming `tabs_org`.
+
+**Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
+skipped, 0 failed (5357 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 34 checks, `unload_group` 33 checks. `sleep_model`
+114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
+`spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
+pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit
+**1427 passed / 2 skipped**; `TabMenu.component` 7/7 (refused-tab title and id
+fallback). `no-any` clean,
+`state-check` clean.
+
+`corrections` and `comment-rules` are red on `origin/main` itself. Compared
+against a clean `origin/main` worktree, this branch adds no hit: `corrections`
+is **origin 215 violations / branch 214** (one fewer because `Content.sys.mjs`
+dropped under the density cap) and `comment-rules --base origin/main` is **5 on
+both**, with the same five `file:line` entries. The only branch-side density
+entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
+`origin/main`. Live occlusion probe unverified: no packaged dev build in this
+worktree and the ticket forbids an engine build.
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
