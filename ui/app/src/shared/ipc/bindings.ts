@@ -297,8 +297,8 @@ export const commands = {
 	performanceSampleStart: () => __TAURI_INVOKE<{ running: boolean; subscribers: number; subscription: number }>("performance_sample_start"),
 	/**  Releases one surface's sampler subscription; the last one frees state. */
 	performanceSampleStop: (subscription: number) => __TAURI_INVOKE<{ running: boolean; subscribers: number; released: boolean }>("performance_sample_stop", { subscription }),
-	/**  The latest measured per-tab CPU and memory for the current window. */
-	performanceUsage: () => __TAURI_INVOKE<PerformanceUsageView>("performance_usage"),
+	/**  The latest measured per-tab CPU and memory, renewing the surface's lease. */
+	performanceUsage: (subscription: number) => __TAURI_INVOKE<PerformanceUsageView>("performance_usage", { subscription }),
 	tabsBack: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_back", { id }),
 	tabsForward: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_forward", { id }),
 	/**

@@ -44,8 +44,9 @@
     };
 
     const read = () => {
+      if (subscription === null) return;
       void commands
-        .performanceUsage()
+        .performanceUsage(subscription)
         .then((next) => {
           if (!live) return;
           usage = next;

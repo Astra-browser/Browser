@@ -81,10 +81,10 @@ rather than caching them.
 per-tab surface samples: 2 GiB of content memory reads as `moderate` and 4 GiB
 as `critical`, and the stronger of the configured and measured levels wins.
 The sampler is bounded (2 s cadence, 30 samples) and releases its process map
-when the surface closes. A sample older than three intervals stops governing
-pressure, and each surface releases only its own subscription handle. No
-per-tab saving estimate is recorded; sleeping is decided from the live
-measurements.
+when the surface closes. A subscription that stops renewing its lease expires
+after five intervals, a superseded or post-release read is discarded, and a
+sample older than three intervals stops governing pressure. No per-tab saving
+estimate is recorded; sleeping is decided from the live measurements.
 
 Teardown: one interval, one event subscription and one `unload` listener.
 `stop()` (and the test reset) releases all three; the sleeping tab row is

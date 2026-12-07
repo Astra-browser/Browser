@@ -200,7 +200,8 @@ def main():
         usage = None
         for _ in range(12):
             time.sleep(1)
-            usage = host(m, "Performance.usage()")
+            usage = host(m, "Performance.usage({subscription:"
+                         + json.dumps(subscription) + "})")
             rows = usage.get("tabs", []) if isinstance(usage, dict) else []
             if any(row.get("url") == video_url and row.get("cpu", 0) > 0 for row in rows):
                 break

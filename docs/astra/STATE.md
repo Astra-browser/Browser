@@ -35,25 +35,26 @@ pure `attributeProcesses` / `contentProcesses` / `gpuProcess` / `tabFrames`
 functions make the mapping testable without a browser. The sampler starts on
 the first surface subscription, recomputes on every sample so a moved tab
 follows its new process, and releases its map and history when the last
-subscription closes or the window tears down. A generation fence drops a
-request that completes after release, each surface releases only its own
-subscription handle, and a sample older than three intervals stops feeding
-pressure. `readPolicy` now takes the stronger of the configured and measured
-pressure (2 GiB moderate, 4 GiB critical). The Rust
+subscription closes or the window tears down. A generation and request fence
+drops a read that completes after release or is superseded by a newer one, each
+surface releases only its own subscription handle, a subscription that stops
+being renewed expires after five intervals, and a sample older than three
+intervals stops feeding pressure. `readPolicy` now takes the stronger of the
+configured and measured pressure (2 GiB moderate, 4 GiB critical). The Rust
 `DEFAULT_ESTIMATED_SAVED_KB_PER_TAB`, the `estimated_saved_kb_per_tab` config
 field and the `estimated_saved_kb` metric are deleted; `SLEEPING.md` describes
 the measured input instead. The Settings Performance page renders the rows
 (`PerformanceUsage.svelte`).
 
-**Verification.** `node tests/contract/performance_attribution.mjs` **37/37**
-(including a late completion after release, a stale sample, an unknown
-subscription and unequal frame weights); full contracts **84 passed / 1
-skipped / 0 failed** (5325 checks); `node tests/contract/sleep_model.mjs`
-114/114; `wire_manifest` 13/13; `wire_coverage` 67/67;
-`cargo test -p astra-core` 120 + 10 + 6 passed; `svelte-check` 0 errors / 0
-warnings; `eslint` and `stylelint` clean on the touched files; Prettier clean
-on the two new UI files; component tests for the readout **5/5**; `no-any`
-clean; `state-check` clean (93 rows, 1 locked).
+**Verification.** `node tests/contract/performance_attribution.mjs` **42/42**
+(including a late completion after release, a superseded request, a stale
+sample, an orphaned lease, an unknown subscription and unequal frame weights);
+full contracts **84 passed / 1 skipped / 0 failed** (5330 checks);
+`node tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
+`wire_coverage` 67/67; `cargo test -p astra-core` 120 + 10 + 6 passed;
+`svelte-check` 0 errors / 0 warnings; `eslint` and `stylelint` clean on the
+touched files; Prettier clean on the two new UI files; component tests for the
+readout **5/5**; `no-any` clean; `state-check` clean (93 rows, 1 locked).
 `corrections.mjs` is red only on the base's 213 report-only comment-density
 files and one pre-existing marker; `comment-rules` is red only on pre-existing
 markers in `ci-fast.yml` and `corrections.mjs`; `knip` reports only the

@@ -28,6 +28,7 @@ const {
   MODERATE_MEMORY_BYTES,
   CRITICAL_MEMORY_BYTES,
   SAMPLE_MAX_AGE_MS,
+  SAMPLE_LEASE_MS,
   __setProcInfoForTests,
   __setTabsForTests,
   __setCpuCountForTests,
@@ -233,6 +234,62 @@ __setCpuCountForTests(4);
   check(
     "a duplicate stop does not consume another subscription",
     Performance.stopSampling({ subscription: started.subscription }).released === false,
+  );
+}
+
+// === Orphaned subscriptions expire ======================================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  __setProcInfoForTests(() => tree());
+  __setSampleIntervalForTests(60_000);
+  let leaseNow = 1_000_000;
+  __setClockForTests(() => leaseNow);
+  const session = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  leaseNow += SAMPLE_LEASE_MS - 100;
+  Performance.usage({ subscription: session.subscription });
+  leaseNow += SAMPLE_LEASE_MS - 100;
+  check(
+    "a renewed lease keeps the sampler open",
+    Performance.samplingStatus().running === true,
+    Performance.samplingStatus(),
+  );
+
+  leaseNow += SAMPLE_LEASE_MS + 1;
+  check(
+    "an orphaned subscription is reclaimed",
+    Performance.samplingStatus().running === false &&
+      Performance.samplingStatus().subscribers === 0,
+    Performance.samplingStatus(),
+  );
+  check("reclaiming an orphan releases its rows", Performance.usage().tabs.length === 0);
+}
+
+// === A superseded request never replaces the newer reading ==============
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => tabs());
+  let releaseFirst = null;
+  const first = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  let calls = 0;
+  __setProcInfoForTests(() => {
+    calls += 1;
+    return calls === 1 ? first : Promise.resolve(tree({ videoMemory: 500 * MB }));
+  });
+  const slow = Perf.sampleOnce(1000);
+  const fast = Perf.sampleOnce(2000);
+  await fast;
+  releaseFirst(tree({ videoMemory: 300 * MB }));
+  const superseded = await slow;
+  check("the superseded request is still computed", superseded.tabs[0]?.memory_bytes === 300 * MB);
+  check(
+    "the newer request is the committed reading",
+    Performance.usage().tabs[0]?.memory_bytes === 500 * MB,
+    Performance.usage().tabs[0],
   );
 }
 

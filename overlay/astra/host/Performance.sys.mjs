@@ -72,6 +72,10 @@ export const MAX_SAMPLE_HISTORY = 30;
  *  refresh cannot keep a stale critical reading in force. */
 export const SAMPLE_MAX_AGE_MS = 3 * SAMPLE_INTERVAL_MS;
 
+/** A subscription that is not renewed by a read expires, so a surface that
+ *  disappears before receiving its handle cannot leave an orphan sampler. */
+export const SAMPLE_LEASE_MS = 5 * SAMPLE_INTERVAL_MS;
+
 /** Measured content memory that raises sleep pressure, in bytes. */
 export const MODERATE_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
 export const CRITICAL_MEMORY_BYTES = 4 * 1024 * 1024 * 1024;
@@ -97,9 +101,10 @@ let tabsProvider = collectBrowserTabs;
 let cpuCountProvider = defaultCpuCount;
 const sampler = {
   timer: null,
-  subscriptions: new Set(),
+  subscriptions: new Map(),
   nextSubscription: 1,
   generation: 0,
+  lastRequest: 0,
   latest: null,
   previous: null,
   history: [],
@@ -287,6 +292,8 @@ function collectBrowserTabs() {
  *  leak into a newer run. */
 export async function sampleOnce(nowMs = clock()) {
   const generation = sampler.generation;
+  const request = sampler.lastRequest + 1;
+  sampler.lastRequest = request;
   const info = await procInfoProvider();
   const processes = contentProcesses(info);
   const gpu = gpuProcess(info);
@@ -298,7 +305,9 @@ export async function sampleOnce(nowMs = clock()) {
     nowMs,
     cpuCount: cpuCountProvider(),
   });
-  if (generation !== sampler.generation) return sample;
+  if (generation !== sampler.generation || request !== sampler.lastRequest) {
+    return sample;
+  }
   sampler.previous = {
     at: nowMs,
     byPid: new Map(processes.map((process) => [process.pid, { cpu_time: process.cpu_time }])),
@@ -316,8 +325,10 @@ const PRESSURE_RANK = Object.freeze({ none: 0, moderate: 1, critical: 2 });
 
 /** Sleep pressure the latest measured content memory implies. A reading is
  *  valid only while a surface is sampling and the sample is recent; otherwise
- *  the configured resource preference governs. */
+ *  the configured resource preference governs. Reclaims orphaned subscriptions
+ *  first, so a surface that never sent stop cannot keep pressure raised. */
 export function measuredPressure(sample = sampler.latest, nowMs = clock()) {
+  reclaimExpired();
   if (!sample || sampler.timer === null) return "none";
   if (!Number.isFinite(sample.sampled_at) || nowMs - sample.sampled_at > SAMPLE_MAX_AGE_MS) {
     return "none";
@@ -329,6 +340,16 @@ export function measuredPressure(sample = sampler.latest, nowMs = clock()) {
 
 function strongerPressure(a, b) {
   return (PRESSURE_RANK[a] ?? 0) >= (PRESSURE_RANK[b] ?? 0) ? a : b;
+}
+
+/** Drop subscriptions whose surface stopped renewing them. */
+function reclaimExpired() {
+  if (sampler.subscriptions.size === 0) return;
+  const now = clock();
+  for (const [token, expires] of sampler.subscriptions) {
+    if (now >= expires) sampler.subscriptions.delete(token);
+  }
+  if (sampler.subscriptions.size === 0) releaseSampler();
 }
 
 function releaseSampler() {
@@ -344,12 +365,14 @@ function releaseSampler() {
 }
 
 function startSampling() {
+  reclaimExpired();
   const subscription = sampler.nextSubscription;
   sampler.nextSubscription += 1;
-  sampler.subscriptions.add(subscription);
+  sampler.subscriptions.set(subscription, clock() + SAMPLE_LEASE_MS);
   if (sampler.timer === null) {
     sampler.timer = setInterval(() => {
-      void sampleOnce().catch(() => {});
+      reclaimExpired();
+      if (sampler.timer !== null) void sampleOnce().catch(() => {});
     }, Math.max(100, sampleIntervalMs));
     void sampleOnce().catch(() => {});
   }
@@ -361,6 +384,7 @@ function startSampling() {
 }
 
 function stopSampling({ subscription } = {}) {
+  reclaimExpired();
   if (!Number.isInteger(subscription) || !sampler.subscriptions.delete(subscription)) {
     return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: false };
   }
@@ -368,7 +392,11 @@ function stopSampling({ subscription } = {}) {
   return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: true };
 }
 
-function usageSnapshot() {
+function usageSnapshot({ subscription } = {}) {
+  reclaimExpired();
+  if (Number.isInteger(subscription) && sampler.subscriptions.has(subscription)) {
+    sampler.subscriptions.set(subscription, clock() + SAMPLE_LEASE_MS);
+  }
   const latest = sampler.latest;
   return {
     running: sampler.timer !== null,
@@ -797,13 +825,15 @@ export const Performance = {
     return stopSampling({ subscription });
   },
 
-  /** The latest measured per-tab usage, or an empty view before the first sample. */
-  usage() {
-    return usageSnapshot();
+  /** The latest measured per-tab usage. Passing the surface's handle renews
+   *  its lease; a surface that stops reading is reclaimed by the sampler. */
+  usage({ subscription } = {}) {
+    return usageSnapshot({ subscription });
   },
 
   /** Sampler lifetime and bounded-history size, for the probe and diagnostics. */
   samplingStatus() {
+    reclaimExpired();
     return {
       running: sampler.timer !== null,
       subscribers: sampler.subscriptions.size,
