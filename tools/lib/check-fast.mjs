@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /** A changed set that cannot be computed (detached HEAD, missing base ref). */
 export class ChangeSetError extends Error {}
@@ -205,6 +205,17 @@ export function resolveWithinRoot(root, target) {
 /** Prefix a relative path so a tool reads it as a file operand, not an option. */
 export function fileOperand(file) {
   return file.startsWith("./") ? file : `./${file}`;
+}
+
+/** Split targets into contained regular files and everything the runner must refuse. */
+export function classifyTargets(root, files) {
+  const checked = [];
+  const refused = [];
+  for (const file of files) {
+    if (resolveContainedFile(root, join(root, file))) checked.push(file);
+    else refused.push(file);
+  }
+  return { checked, refused };
 }
 
 /** The real path of `target` when it is a regular file inside `root`, else `null`. */

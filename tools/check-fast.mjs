@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import {
   ChangeSetError,
   MAX_REMEMBERED_FAILURES,
+  classifyTargets,
   fileOperand,
   groupFiles,
   mergeFailures,
@@ -178,12 +179,9 @@ function main() {
   }
 
   const groups = groupFiles(targets);
-  const refusedTargets = targets.filter(
-    (file) => resolveContainedFile(ROOT, join(ROOT, file)) === null,
-  );
-  const correctionsFiles = groups.corrections.filter(
-    (file) => resolveContainedFile(ROOT, join(ROOT, file)) !== null,
-  );
+  const { refused: refusedTargets } = classifyTargets(ROOT, targets);
+  const refusedSet = new Set(refusedTargets);
+  const correctionsFiles = groups.corrections.filter((file) => !refusedSet.has(file));
   const steps = [
     {
       name: "containment",

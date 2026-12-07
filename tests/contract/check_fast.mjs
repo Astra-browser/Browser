@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   ChangeSetError,
+  classifyTargets,
   fileOperand,
   groupFiles,
   mergeFailures,
@@ -266,6 +267,22 @@ try {
     resolveContainedFile(guardRoot, dotdotName) !== null,
   );
   checkEqual("a leading option marker is escaped as a file operand", fileOperand("--probe.ts"), "./--probe.ts");
+  const insideRelative = path.relative(guardRoot, inside);
+  const outsideRelative = path.relative(guardRoot, outside);
+  const classified = classifyTargets(guardRoot, [insideRelative, outsideRelative]);
+  check("the runner keeps a contained target", classified.checked.includes(insideRelative));
+  check("the runner refuses an out-of-root target", classified.refused.includes(outsideRelative));
+  checkEqual("one refused target fails the containment step", classified.refused.length, 1);
+  check(
+    "the passing control has no refused targets",
+    classifyTargets(guardRoot, [insideRelative]).refused.length === 0,
+  );
+  const checkpointFile = path.join(guardRoot, "checkpoint.json");
+  writeFailuresState(checkpointFile, classified.refused);
+  check(
+    "a refused target is retained for the next run",
+    readFailuresState(checkpointFile).failures.includes(outsideRelative),
+  );
   check(
     "a file outside the root is refused as a contained file",
     resolveContainedFile(guardRoot, outside) === null,
