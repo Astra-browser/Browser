@@ -9,7 +9,10 @@
 //
 // A changed set that cannot be resolved is an error, never an empty set: an
 // empty set would report PASS while checking nothing.
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, relative } from "node:path";
 
 /** A changed set that cannot be computed (detached HEAD, missing base ref). */
 export class ChangeSetError extends Error {}
@@ -128,6 +131,60 @@ export function rememberFailures(files, { max = MAX_REMEMBERED_FAILURES } = {}) 
     if (kept.length >= max) break;
   }
   return kept;
+}
+
+/** Read the checkpoint; `truncated` records that the store cap dropped retries. */
+export function readFailuresState(file) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    const failures = Array.isArray(parsed?.failures)
+      ? parsed.failures.filter((entry) => typeof entry === "string" && entry)
+      : [];
+    return { failures, truncated: parsed?.truncated === true };
+  } catch {
+    return { failures: [], truncated: false };
+  }
+}
+
+/**
+ * Publish the checkpoint by writing a unique temporary file in the same
+ * directory and renaming it over the target, so a concurrent reader never sees
+ * a partial list.
+ */
+export function writeFailuresState(file, files) {
+  mkdirSync(dirname(file), { recursive: true });
+  const unique = [...new Set(files.filter((entry) => typeof entry === "string" && entry))];
+  const remembered = rememberFailures(unique);
+  const dropped = unique.length - remembered.length;
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(
+    temporary,
+    `${JSON.stringify({ version: 1, failures: remembered, truncated: dropped > 0 }, null, 2)}\n`,
+  );
+  renameSync(temporary, file);
+  return { remembered, dropped };
+}
+
+/** The next-run warning when the checkpoint lost retries to the cap. */
+export function truncationWarning(truncated) {
+  return truncated
+    ? "check-fast: WARNING: the previous checkpoint was truncated; some remembered failures were not stored"
+    : "";
+}
+
+/** The real path of `target` when it is inside `root`, else `null`. */
+export function resolveWithinRoot(root, target) {
+  let realRoot;
+  let realTarget;
+  try {
+    realRoot = realpathSync(root);
+    realTarget = realpathSync(target);
+  } catch {
+    return null;
+  }
+  const inside = relative(realRoot, realTarget);
+  if (inside !== "" && (inside.startsWith("..") || isAbsolute(inside))) return null;
+  return realTarget;
 }
 
 const ESLINT_EXT = /\.(?:js|mjs|cjs|ts|tsx|svelte)$/;

@@ -23,24 +23,18 @@
 //   node tools/check-fast.mjs [--base=<ref>]     # or CHECK_FAST_BASE=<ref>
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ChangeSetError,
   MAX_REMEMBERED_FAILURES,
   groupFiles,
   mergeFailures,
-  rememberFailures,
+  readFailuresState,
   resolveChangedFiles,
+  truncationWarning,
+  writeFailuresState,
 } from "./lib/check-fast.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -61,32 +55,6 @@ function parseArgs(argv) {
     if (arg.startsWith("--base=")) base = arg.slice("--base=".length);
   }
   return { base };
-}
-
-function readPreviousFailures() {
-  try {
-    const parsed = JSON.parse(readFileSync(STATE, "utf8"));
-    const failures = Array.isArray(parsed?.failures)
-      ? parsed.failures.filter((file) => typeof file === "string")
-      : [];
-    return { failures, truncated: parsed?.truncated === true };
-  } catch {
-    return { failures: [], truncated: false };
-  }
-}
-
-function writeFailures(files) {
-  mkdirSync(dirname(STATE), { recursive: true });
-  const unique = [...new Set(files.filter((file) => typeof file === "string" && file))];
-  const bounded = rememberFailures(unique);
-  const dropped = unique.length - bounded.length;
-  const temporary = `${STATE}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(
-    temporary,
-    `${JSON.stringify({ version: 1, failures: bounded, truncated: dropped > 0 }, null, 2)}\n`,
-  );
-  renameSync(temporary, STATE);
-  return { remembered: bounded, dropped };
 }
 
 function clearFailures() {
@@ -151,13 +119,10 @@ function main() {
     throw error;
   }
 
-  const previousState = readPreviousFailures();
+  const previousState = readFailuresState(STATE);
   const previous = previousState.failures;
-  if (previousState.truncated) {
-    console.error(
-      "check-fast: WARNING: the previous checkpoint was truncated; some remembered failures were not stored",
-    );
-  }
+  const warning = truncationWarning(previousState.truncated);
+  if (warning) console.error(warning);
   const targets = mergeFailures(previous, resolution.files, {
     exists: (file) => existsSync(join(ROOT, file)),
   });
@@ -229,7 +194,7 @@ function main() {
     if (status !== 0) {
       failedGroups += 1;
       for (const file of step.files) failedFiles.add(file);
-      const checkpoint = writeFailures([...failedFiles, ...pending]);
+      const checkpoint = writeFailuresState(STATE, [...failedFiles, ...pending]);
       if (checkpoint.dropped > 0) {
         console.error(
           `check-fast: checkpoint dropped ${checkpoint.dropped} retr${checkpoint.dropped === 1 ? "y" : "ies"} (cap ${MAX_REMEMBERED_FAILURES})`,
@@ -240,7 +205,7 @@ function main() {
   }
 
   if (failedGroups > 0) {
-    const { remembered, dropped } = writeFailures([...failedFiles]);
+    const { remembered, dropped } = writeFailuresState(STATE, [...failedFiles]);
     const stored =
       dropped > 0
         ? `${remembered.length} of ${failedFiles.size} failures stored (cap ${MAX_REMEMBERED_FAILURES})`

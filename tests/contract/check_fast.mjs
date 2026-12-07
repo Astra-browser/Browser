@@ -5,15 +5,26 @@
 //
 // Usage: node tests/contract/check_fast.mjs
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   ChangeSetError,
   groupFiles,
   mergeFailures,
+  readFailuresState,
   rememberFailures,
   resolveChangedFiles,
+  resolveWithinRoot,
+  truncationWarning,
+  writeFailuresState,
 } from "../../tools/lib/check-fast.mjs";
 import { ROOT, check, checkEqual, finish } from "./lib/harness.mjs";
 
@@ -172,6 +183,59 @@ for (const runner of ["full-suite.sh", "full-suite.ps1"]) {
     fullCheck.test(text),
     "the fast tier must never replace the full gate",
   );
+}
+
+const stateDir = mkdtempSync(path.join(os.tmpdir(), "check-fast-state-"));
+try {
+  const stateFile = path.join(stateDir, "failures.json");
+  const fiveHundred = Array.from({ length: 500 }, (_, index) => `src/f${index}.ts`);
+  const full = writeFailuresState(stateFile, fiveHundred);
+  checkEqual("a 500-entry checkpoint fits the store cap", {
+    remembered: full.remembered.length,
+    dropped: full.dropped,
+  }, { remembered: 500, dropped: 0 });
+  checkEqual("a 500-entry checkpoint reads back untruncated", readFailuresState(stateFile).truncated, false);
+  const over = writeFailuresState(stateFile, [...fiveHundred, "src/extra.ts"]);
+  checkEqual("a 501-entry checkpoint caps and records the drop", {
+    remembered: over.remembered.length,
+    dropped: over.dropped,
+  }, { remembered: 500, dropped: 1 });
+  const read = readFailuresState(stateFile);
+  checkEqual("the truncated checkpoint reads back as truncated", read.truncated, true);
+  check(
+    "a truncated checkpoint warns the next run",
+    truncationWarning(read.truncated).includes("WARNING"),
+  );
+  writeFailuresState(stateFile, ["src/failed.ts", "src/pending.ts"]);
+  const next = readFailuresState(stateFile);
+  check("an intermediate checkpoint keeps a pending retry", next.failures.includes("src/pending.ts"));
+  check(
+    "the next invocation targets the pending retry",
+    mergeFailures(next.failures, ["src/changed.ts"]).includes("src/pending.ts"),
+  );
+} finally {
+  rmSync(stateDir, { recursive: true, force: true });
+}
+
+const guardRoot = mkdtempSync(path.join(os.tmpdir(), "check-fast-guard-"));
+const outsideDir = mkdtempSync(path.join(os.tmpdir(), "check-fast-outside-"));
+try {
+  const inside = path.join(guardRoot, "inside.ts");
+  writeFileSync(inside, "export const inside = 1;\n");
+  const outside = path.join(outsideDir, "outside.ts");
+  writeFileSync(outside, "export const outside = 1;\n");
+  check("a selective path inside the root resolves", resolveWithinRoot(guardRoot, inside) !== null);
+  check("a selective path outside the root is refused", resolveWithinRoot(guardRoot, outside) === null);
+  check(
+    "a missing selective path is refused",
+    resolveWithinRoot(guardRoot, path.join(guardRoot, "missing.ts")) === null,
+  );
+  const escape = path.join(guardRoot, "escape");
+  symlinkSync(outsideDir, escape, process.platform === "win32" ? "junction" : "dir");
+  check("a selective directory link that leaves the root is refused", resolveWithinRoot(guardRoot, escape) === null);
+} finally {
+  rmSync(guardRoot, { recursive: true, force: true });
+  rmSync(outsideDir, { recursive: true, force: true });
 }
 
 finish("check_fast");

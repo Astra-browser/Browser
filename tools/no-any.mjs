@@ -14,9 +14,10 @@
 // Generated-file exceptions, by exact path, all generated and never edited:
 // - `bindings.ts` is Tauri Specta output (see ui/app/AGENTS.md, brand-lint).
 // - `shared/i18n/*.d.ts` is emitted by `paraglide-js compile` (gitignored).
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveWithinRoot } from "./lib/check-fast.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCAN_ROOT = join(ROOT, "ui");
@@ -315,18 +316,11 @@ const findings = [];
 const arguments_ = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 let targets;
 if (arguments_.length) {
-  const scanRoot = realpathSync(SCAN_ROOT);
   targets = [];
   for (const argument of arguments_) {
     const target = isAbsolute(argument) ? argument : join(ROOT, argument);
-    let real;
-    try {
-      real = realpathSync(target);
-    } catch {
-      continue;
-    }
-    const boundary = relative(scanRoot, real);
-    if (boundary !== "" && (boundary.startsWith("..") || isAbsolute(boundary))) continue;
+    const real = resolveWithinRoot(SCAN_ROOT, target);
+    if (!real) continue;
     const info = statSync(real);
     if (info.isFile()) {
       const dot = real.lastIndexOf(".");
