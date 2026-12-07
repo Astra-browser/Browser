@@ -1,0 +1,766 @@
+[
+  {
+    "id": "account",
+    "source": "ui/app/src/features/account",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/account/components/AccountButton.svelte"
+    ]
+  },
+  {
+    "id": "address",
+    "source": "ui/app/src/features/address",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-navigation-address-keyboard-focus-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/address/components/AddressField.svelte",
+      "ui/app/src/features/address/components/PageRequestCard.svelte",
+      "ui/app/src/features/address/components/SiteDetails.svelte",
+      "ui/app/src/features/address/components/SiteDetailsBody.svelte",
+      "ui/app/src/features/address/components/SiteHead.svelte",
+      "ui/app/src/features/address/components/SitePermissions.svelte"
+    ]
+  },
+  {
+    "id": "assist",
+    "source": "ui/app/src/features/assist",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/assist/components/AddMenu.svelte",
+      "ui/app/src/features/assist/components/AssistPanel.svelte",
+      "ui/app/src/features/assist/components/blocks/HandoffCard.svelte",
+      "ui/app/src/features/assist/components/blocks/ItemsBlock.svelte",
+      "ui/app/src/features/assist/components/blocks/OpenedBlock.svelte",
+      "ui/app/src/features/assist/components/blocks/SearchBlock.svelte",
+      "ui/app/src/features/assist/components/blocks/StepsBlock.svelte",
+      "ui/app/src/features/assist/components/blocks/StyleBlock.svelte",
+      "ui/app/src/features/assist/components/blocks/TextBlock.svelte",
+      "ui/app/src/features/assist/components/Composer.svelte",
+      "ui/app/src/features/assist/components/Empty.svelte",
+      "ui/app/src/features/assist/components/FaultNote.svelte",
+      "ui/app/src/features/assist/components/HistoryView.svelte",
+      "ui/app/src/features/assist/components/PageStyles.svelte",
+      "ui/app/src/features/assist/components/PersonMessage.svelte",
+      "ui/app/src/features/assist/components/Reply.svelte",
+      "ui/app/src/features/assist/components/SiteStyles.svelte",
+      "ui/app/src/features/assist/components/Thread.svelte",
+      "ui/app/src/features/assist/components/WorkingLine.svelte"
+    ]
+  },
+  {
+    "id": "blocker",
+    "source": "ui/app/src/features/blocker",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/blocker/components/BlockerShield.svelte",
+      "ui/app/src/features/blocker/components/HidingBar.svelte",
+      "ui/app/src/features/blocker/components/ProtectionMenu.svelte"
+    ]
+  },
+  {
+    "id": "bookmarks",
+    "source": "ui/app/src/features/bookmarks",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/bookmarks/components/BookmarksPanel.svelte"
+    ]
+  },
+  {
+    "id": "dialogs",
+    "source": "ui/app/src/features/dialogs",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/dialogs/components/PageDialogPrompt.svelte"
+    ]
+  },
+  {
+    "id": "dock",
+    "source": "ui/app/src/features/dock",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/dock/components/Dock.svelte",
+      "ui/app/src/features/dock/components/NoticePip.svelte",
+      "ui/app/src/features/dock/components/ToolShelf.svelte"
+    ]
+  },
+  {
+    "id": "downloads",
+    "source": "ui/app/src/features/downloads",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-downloads-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/downloads/components/DownloadPulse.svelte",
+      "ui/app/src/features/downloads/components/DownloadsList.svelte",
+      "ui/app/src/features/downloads/components/DownloadStatus.svelte",
+      "ui/app/src/features/downloads/components/FileGlyph.svelte",
+      "ui/app/src/features/downloads/components/PdfViewer.svelte"
+    ]
+  },
+  {
+    "id": "essentials",
+    "source": "ui/app/src/features/essentials",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/essentials/components/EssentialsEmpty.svelte",
+      "ui/app/src/features/essentials/components/EssentialsRail.svelte",
+      "ui/app/src/features/essentials/components/EssentialTile.svelte"
+    ]
+  },
+  {
+    "id": "extensions",
+    "source": "ui/app/src/features/extensions",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-extensions-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/extensions/components/ExtensionActionIcon.svelte",
+      "ui/app/src/features/extensions/components/ExtensionActions.svelte",
+      "ui/app/src/features/extensions/components/ExtensionHub.svelte",
+      "ui/app/src/features/extensions/components/ExtensionsSection.svelte",
+      "ui/app/src/features/extensions/components/ManageExtensions.svelte",
+      "ui/app/src/features/extensions/components/PinnedExtensions.svelte",
+      "ui/app/src/features/extensions/gallery/components/GalleryDetail.svelte",
+      "ui/app/src/features/extensions/gallery/components/GalleryList.svelte",
+      "ui/app/src/features/extensions/gallery/components/GalleryPermissionPrompt.svelte"
+    ]
+  },
+  {
+    "id": "gallery",
+    "source": "ui/app/src/features/gallery",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-gallery-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/gallery/components/GalleryGrid.svelte",
+      "ui/app/src/features/gallery/components/GalleryPage.svelte",
+      "ui/app/src/features/gallery/components/GalleryTile.svelte",
+      "ui/app/src/features/gallery/components/GalleryViewer.svelte"
+    ]
+  },
+  {
+    "id": "history",
+    "source": "ui/app/src/features/history",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-history-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/history/components/ClosedTabs.svelte",
+      "ui/app/src/features/history/components/HistoryList.svelte",
+      "ui/app/src/features/history/components/HistoryPage.svelte",
+      "ui/app/src/features/history/components/HistoryPanel.svelte"
+    ]
+  },
+  {
+    "id": "launcher",
+    "source": "ui/app/src/features/launcher",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/launcher/components/LauncherOverlay.svelte"
+    ]
+  },
+  {
+    "id": "library",
+    "source": "ui/app/src/features/library",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/library/components/LibraryPage.svelte"
+    ]
+  },
+  {
+    "id": "media",
+    "source": "ui/app/src/features/media",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/media/components/MediaPlayer.svelte"
+    ]
+  },
+  {
+    "id": "menus",
+    "source": "ui/app/src/features/menus",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/menus/components/ContextMenu.svelte"
+    ]
+  },
+  {
+    "id": "newtab",
+    "source": "ui/app/src/features/newtab",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-navigation-new-tab-default-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/newtab/components/CustomBackground.svelte",
+      "ui/app/src/features/newtab/components/NewTab.svelte",
+      "ui/app/src/features/newtab/components/NewTabAccount.svelte"
+    ]
+  },
+  {
+    "id": "notes",
+    "source": "ui/app/src/features/notes",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-notes-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/notes/components/editor/BlockMenu.svelte",
+      "ui/app/src/features/notes/components/editor/FormatBar.svelte",
+      "ui/app/src/features/notes/components/editor/NoteEditor.svelte",
+      "ui/app/src/features/notes/components/editor/Suggestions.svelte",
+      "ui/app/src/features/notes/components/NoteHost.svelte",
+      "ui/app/src/features/notes/components/NoteLeavePrompt.svelte",
+      "ui/app/src/features/notes/components/NoteList.svelte",
+      "ui/app/src/features/notes/components/NoteNotice.svelte",
+      "ui/app/src/features/notes/components/Notes.svelte",
+      "ui/app/src/features/notes/components/NotesPage.svelte",
+      "ui/app/src/features/notes/components/NoteView.svelte"
+    ]
+  },
+  {
+    "id": "omnibox",
+    "source": "ui/app/src/features/omnibox",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/omnibox/components/OmniboxSuggestions.svelte"
+    ]
+  },
+  {
+    "id": "onboarding",
+    "source": "ui/app/src/features/onboarding",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-onboarding-welcome-first-run-system-1266.png",
+      "screenshots/AST-onboarding-welcome-after-start-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/onboarding/components/LauncherScene.svelte",
+      "ui/app/src/features/onboarding/components/LivePage.svelte",
+      "ui/app/src/features/onboarding/components/Onboarding.svelte",
+      "ui/app/src/features/onboarding/components/steps/Essentials.svelte",
+      "ui/app/src/features/onboarding/components/steps/Import.svelte",
+      "ui/app/src/features/onboarding/components/steps/Launcher.svelte",
+      "ui/app/src/features/onboarding/components/steps/Models.svelte",
+      "ui/app/src/features/onboarding/components/Window.svelte",
+      "ui/app/src/features/onboarding/components/WorkCanvas.svelte"
+    ]
+  },
+  {
+    "id": "panel",
+    "source": "ui/app/src/features/panel",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": []
+  },
+  {
+    "id": "passkeys",
+    "source": "ui/app/src/features/passkeys",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/passkeys/components/PasskeyPrompt.svelte"
+    ]
+  },
+  {
+    "id": "peek",
+    "source": "ui/app/src/features/peek",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/peek/components/PeekLayer.svelte"
+    ]
+  },
+  {
+    "id": "permissions",
+    "source": "ui/app/src/features/permissions",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/permissions/components/PagePermissionPrompt.svelte",
+      "ui/app/src/features/permissions/components/SidebarPagePermission.svelte"
+    ]
+  },
+  {
+    "id": "rail",
+    "source": "ui/app/src/features/rail",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/rail/components/UtilityBar.svelte"
+    ]
+  },
+  {
+    "id": "search",
+    "source": "ui/app/src/features/search",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/search/components/LauncherActions.svelte",
+      "ui/app/src/features/search/components/LauncherPanel.svelte",
+      "ui/app/src/features/search/components/NewTabSearch.svelte",
+      "ui/app/src/features/search/components/ResultList.svelte",
+      "ui/app/src/features/search/components/ResultRow.svelte"
+    ]
+  },
+  {
+    "id": "settings",
+    "source": "ui/app/src/features/settings",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-settings-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/settings/components/about/AboutLinks.svelte",
+      "ui/app/src/features/settings/components/account/AccountAvatarCrop.svelte",
+      "ui/app/src/features/settings/components/account/AccountCredits.svelte",
+      "ui/app/src/features/settings/components/account/AccountDailyLimit.svelte",
+      "ui/app/src/features/settings/components/account/AccountDelete.svelte",
+      "ui/app/src/features/settings/components/account/AccountDevices.svelte",
+      "ui/app/src/features/settings/components/account/AccountDialog.svelte",
+      "ui/app/src/features/settings/components/account/AccountEmail.svelte",
+      "ui/app/src/features/settings/components/account/AccountEmailFlow.svelte",
+      "ui/app/src/features/settings/components/account/AccountGate.svelte",
+      "ui/app/src/features/settings/components/account/AccountHistory.svelte",
+      "ui/app/src/features/settings/components/account/AccountIdentity.svelte",
+      "ui/app/src/features/settings/components/account/AccountPlan.svelte",
+      "ui/app/src/features/settings/components/account/AccountPlanChange.svelte",
+      "ui/app/src/features/settings/components/account/AccountPlans.svelte",
+      "ui/app/src/features/settings/components/account/AccountServer.svelte",
+      "ui/app/src/features/settings/components/account/AccountSignIn.svelte",
+      "ui/app/src/features/settings/components/AiAstraRow.svelte",
+      "ui/app/src/features/settings/components/AiProviderRow.svelte",
+      "ui/app/src/features/settings/components/AiVoiceRow.svelte",
+      "ui/app/src/features/settings/components/appearance/FontPicker.svelte",
+      "ui/app/src/features/settings/components/appearance/ModePicker.svelte",
+      "ui/app/src/features/settings/components/appearance/ThemeColors.svelte",
+      "ui/app/src/features/settings/components/appearance/ThemeGallery.svelte",
+      "ui/app/src/features/settings/components/ClearBrowsingData.svelte",
+      "ui/app/src/features/settings/components/ClearSiteData.svelte",
+      "ui/app/src/features/settings/components/connections/CliRow.svelte",
+      "ui/app/src/features/settings/components/connections/ServerEditor.svelte",
+      "ui/app/src/features/settings/components/connections/ServerRow.svelte",
+      "ui/app/src/features/settings/components/DownloadPreferences.svelte",
+      "ui/app/src/features/settings/components/ExportBrowserData.svelte",
+      "ui/app/src/features/settings/components/FeatureSwitch.svelte",
+      "ui/app/src/features/settings/components/HomePageRow.svelte",
+      "ui/app/src/features/settings/components/ImportBrowserData.svelte",
+      "ui/app/src/features/settings/components/LanguageRow.svelte",
+      "ui/app/src/features/settings/components/LauncherShortcut.svelte",
+      "ui/app/src/features/settings/components/LoginItemRow.svelte",
+      "ui/app/src/features/settings/components/PasskeysGroup.svelte",
+      "ui/app/src/features/settings/components/PerformanceExceptions.svelte",
+      "ui/app/src/features/settings/components/PreferenceSelect.svelte",
+      "ui/app/src/features/settings/components/PreferenceSwitch.svelte",
+      "ui/app/src/features/settings/components/PreviewDialog.svelte",
+      "ui/app/src/features/settings/components/PreviewNotice.svelte",
+      "ui/app/src/features/settings/components/PreviewSelect.svelte",
+      "ui/app/src/features/settings/components/PrivacyControls.svelte",
+      "ui/app/src/features/settings/components/profiles/AvatarPicker.svelte",
+      "ui/app/src/features/settings/components/profiles/ProfileSheet.svelte",
+      "ui/app/src/features/settings/components/ProtectionControls.svelte",
+      "ui/app/src/features/settings/components/ProxyRows.svelte",
+      "ui/app/src/features/settings/components/sections/AboutPage.svelte",
+      "ui/app/src/features/settings/components/sections/AccountPage.svelte",
+      "ui/app/src/features/settings/components/sections/AiPage.svelte",
+      "ui/app/src/features/settings/components/sections/AppearancePage.svelte",
+      "ui/app/src/features/settings/components/sections/ConnectionsPage.svelte",
+      "ui/app/src/features/settings/components/sections/ExtensionsPage.svelte",
+      "ui/app/src/features/settings/components/sections/FeaturesPage.svelte",
+      "ui/app/src/features/settings/components/sections/FocusPage.svelte",
+      "ui/app/src/features/settings/components/sections/GalleryPage.svelte",
+      "ui/app/src/features/settings/components/sections/GeneralPage.svelte",
+      "ui/app/src/features/settings/components/sections/KeyboardPage.svelte",
+      "ui/app/src/features/settings/components/sections/MemoryPage.svelte",
+      "ui/app/src/features/settings/components/sections/NewTabPage.svelte",
+      "ui/app/src/features/settings/components/sections/PerformancePage.svelte",
+      "ui/app/src/features/settings/components/sections/PrivacyPage.svelte",
+      "ui/app/src/features/settings/components/sections/ProfilesPage.svelte",
+      "ui/app/src/features/settings/components/sections/SearchPage.svelte",
+      "ui/app/src/features/settings/components/sections/SitesPage.svelte",
+      "ui/app/src/features/settings/components/sections/SkillsPage.svelte",
+      "ui/app/src/features/settings/components/sections/SpacesPage.svelte",
+      "ui/app/src/features/settings/components/sections/TabsPage.svelte",
+      "ui/app/src/features/settings/components/sections/WorkPage.svelte",
+      "ui/app/src/features/settings/components/Settings.svelte",
+      "ui/app/src/features/settings/components/SettingsIdentity.svelte",
+      "ui/app/src/features/settings/components/SettingsNavigation.svelte",
+      "ui/app/src/features/settings/components/ShortcutField.svelte",
+      "ui/app/src/features/settings/components/SiteData.svelte",
+      "ui/app/src/features/settings/components/SiteExceptions.svelte",
+      "ui/app/src/features/settings/components/SiteSettings.svelte",
+      "ui/app/src/features/settings/components/SpaceExtensionList.svelte",
+      "ui/app/src/features/settings/components/SpaceHistoryClear.svelte",
+      "ui/app/src/features/settings/components/SplitArrangements.svelte",
+      "ui/app/src/features/settings/components/StartupPages.svelte",
+      "ui/app/src/features/settings/components/WindowsPrivacy.svelte",
+      "ui/app/src/features/settings/components/WorkDecisions.svelte",
+      "ui/app/src/features/settings/components/WorkScreenshotSites.svelte",
+      "ui/app/src/features/settings/components/WorkWebsiteData.svelte",
+      "ui/app/src/features/settings/components/ZoomLevels.svelte"
+    ]
+  },
+  {
+    "id": "sidebar",
+    "source": "ui/app/src/features/sidebar",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-chrome-shell-default-system-1266.png",
+      "screenshots/AST-chrome-shell-loaded-dark-1266.png",
+      "screenshots/AST-chrome-shell-compact-window-system-886.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/sidebar/components/ModeTabs.svelte",
+      "ui/app/src/features/sidebar/components/ModeWord.svelte",
+      "ui/app/src/features/sidebar/components/PrivateBar.svelte",
+      "ui/app/src/features/sidebar/components/PrivateReturn.svelte",
+      "ui/app/src/features/sidebar/components/Sidebar.svelte",
+      "ui/app/src/features/sidebar/components/SidebarHeader.svelte",
+      "ui/app/src/features/sidebar/components/SidebarNotice.svelte",
+      "ui/app/src/features/sidebar/components/SidebarResizeHandle.svelte",
+      "ui/app/src/features/sidebar/components/SidebarSearch.svelte",
+      "ui/app/src/features/sidebar/components/SiteShield.svelte",
+      "ui/app/src/features/sidebar/components/UtilityTray.svelte"
+    ]
+  },
+  {
+    "id": "source",
+    "source": "ui/app/src/features/source",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-source-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/source/components/SourcePage.svelte"
+    ]
+  },
+  {
+    "id": "split",
+    "source": "ui/app/src/features/split",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/split/components/SplitPicker.svelte",
+      "ui/app/src/features/split/components/SplitView.svelte"
+    ]
+  },
+  {
+    "id": "tabs",
+    "source": "ui/app/src/features/tabs",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-menus-tab-context-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/tabs/components/FolderRow.svelte",
+      "ui/app/src/features/tabs/components/NavigationError.svelte",
+      "ui/app/src/features/tabs/components/PageTabRow.svelte",
+      "ui/app/src/features/tabs/components/RailSpaces.svelte",
+      "ui/app/src/features/tabs/components/SidebarBody.svelte",
+      "ui/app/src/features/tabs/components/SpaceBar.svelte",
+      "ui/app/src/features/tabs/components/SpaceEditor.svelte",
+      "ui/app/src/features/tabs/components/SpaceEmpty.svelte",
+      "ui/app/src/features/tabs/components/SpaceFlowBody.svelte",
+      "ui/app/src/features/tabs/components/SpaceGlyph.svelte",
+      "ui/app/src/features/tabs/components/SpacePeek.svelte",
+      "ui/app/src/features/tabs/components/SpaceSwitcher.svelte",
+      "ui/app/src/features/tabs/components/SplitGroupRow.svelte",
+      "ui/app/src/features/tabs/components/TabCapacityState.svelte",
+      "ui/app/src/features/tabs/components/TabList.svelte",
+      "ui/app/src/features/tabs/components/TabRail.svelte",
+      "ui/app/src/features/tabs/components/TabRow.svelte",
+      "ui/app/src/features/tabs/components/TabsSleepingBadge.svelte"
+    ]
+  },
+  {
+    "id": "tasks",
+    "source": "ui/app/src/features/tasks",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-tasks-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/tasks/components/DueMenu.svelte",
+      "ui/app/src/features/tasks/components/SiteMark.svelte",
+      "ui/app/src/features/tasks/components/TaskBoard.svelte",
+      "ui/app/src/features/tasks/components/TaskBulkBar.svelte",
+      "ui/app/src/features/tasks/components/TaskCheck.svelte",
+      "ui/app/src/features/tasks/components/TaskComposer.svelte",
+      "ui/app/src/features/tasks/components/TaskDetail.svelte",
+      "ui/app/src/features/tasks/components/TaskFailure.svelte",
+      "ui/app/src/features/tasks/components/TaskList.svelte",
+      "ui/app/src/features/tasks/components/TaskNotice.svelte",
+      "ui/app/src/features/tasks/components/TaskRow.svelte",
+      "ui/app/src/features/tasks/components/Tasks.svelte",
+      "ui/app/src/features/tasks/components/TasksNavigation.svelte",
+      "ui/app/src/features/tasks/components/TasksPage.svelte",
+      "ui/app/src/features/tasks/components/TaskSubtasks.svelte"
+    ]
+  },
+  {
+    "id": "time",
+    "source": "ui/app/src/features/time",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-time-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/time/components/FocusCard.svelte",
+      "ui/app/src/features/time/components/FocusCover.svelte",
+      "ui/app/src/features/time/components/ShutSites.svelte",
+      "ui/app/src/features/time/components/SiteList.svelte",
+      "ui/app/src/features/time/components/TimePage.svelte",
+      "ui/app/src/features/time/components/TimePanel.svelte"
+    ]
+  },
+  {
+    "id": "toolbar",
+    "source": "ui/app/src/features/toolbar",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/toolbar/components/ContentBar.svelte",
+      "ui/app/src/features/toolbar/components/PageNav.svelte"
+    ]
+  },
+  {
+    "id": "tools",
+    "source": "ui/app/src/features/tools",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/tools/components/previews/BookmarksView.svelte",
+      "ui/app/src/features/tools/components/previews/ChatView.svelte",
+      "ui/app/src/features/tools/components/previews/DownloadsView.svelte",
+      "ui/app/src/features/tools/components/previews/HistoryView.svelte",
+      "ui/app/src/features/tools/components/previews/NotesView.svelte",
+      "ui/app/src/features/tools/components/previews/TasksView.svelte",
+      "ui/app/src/features/tools/components/previews/TimeView.svelte",
+      "ui/app/src/features/tools/components/ToolFrame.svelte",
+      "ui/app/src/features/tools/components/ToolSlot.svelte"
+    ]
+  },
+  {
+    "id": "updates",
+    "source": "ui/app/src/features/updates",
+    "status": "source only",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/updates/components/UpdateCards.svelte",
+      "ui/app/src/features/updates/components/UpdateGlyph.svelte",
+      "ui/app/src/features/updates/components/UpdateNotice.svelte"
+    ]
+  },
+  {
+    "id": "webext",
+    "source": "ui/app/src/features/webext",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-pages-extensions-opened-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/webext/components/CatalogCard.svelte",
+      "ui/app/src/features/webext/components/ExtensionRow.svelte",
+      "ui/app/src/features/webext/components/PromptSheet.svelte",
+      "ui/app/src/features/webext/components/SiteAccessEditor.svelte",
+      "ui/app/src/features/webext/components/StoreInstallBanner.svelte",
+      "ui/app/src/features/webext/components/StoreInstallRail.svelte",
+      "ui/app/src/features/webext/components/WebExtensionAccessPrompt.svelte",
+      "ui/app/src/features/webext/components/WebExtensionInstallPrompt.svelte",
+      "ui/app/src/features/webext/components/WebExtensionManager.svelte",
+      "ui/app/src/features/webext/components/WebExtensionReview.svelte"
+    ]
+  },
+  {
+    "id": "welcome",
+    "source": "ui/app/src/features/welcome",
+    "status": "partially inspected",
+    "screenshots": [
+      "screenshots/AST-onboarding-welcome-first-run-system-1266.png",
+      "screenshots/AST-onboarding-welcome-after-start-system-1266.png"
+    ],
+    "sourceComponents": [
+      "ui/app/src/features/welcome/components/Welcome.svelte"
+    ]
+  },
+  {
+    "id": "work",
+    "source": "ui/app/src/features/work",
+    "status": "unreachable in Work-off build",
+    "screenshots": [],
+    "sourceComponents": [
+      "ui/app/src/features/work/canvas/components/CanvasSurface.svelte",
+      "ui/app/src/features/work/canvas/components/renderers/ChartCanvas.svelte",
+      "ui/app/src/features/work/canvas/components/renderers/CodeCanvas.svelte",
+      "ui/app/src/features/work/canvas/components/renderers/DiagramCanvas.svelte",
+      "ui/app/src/features/work/canvas/components/renderers/DocumentCanvas.svelte",
+      "ui/app/src/features/work/canvas/components/renderers/PlanCanvas.svelte",
+      "ui/app/src/features/work/canvas/components/renderers/TableCanvas.svelte",
+      "ui/app/src/features/work/components/AgentLine.svelte",
+      "ui/app/src/features/work/components/AgentMark.svelte",
+      "ui/app/src/features/work/components/AreaNode.svelte",
+      "ui/app/src/features/work/components/asks/AddressCard.svelte",
+      "ui/app/src/features/work/components/asks/AskCard.svelte",
+      "ui/app/src/features/work/components/asks/AskReceipt.svelte",
+      "ui/app/src/features/work/components/asks/AskShell.svelte",
+      "ui/app/src/features/work/components/asks/ConfirmCard.svelte",
+      "ui/app/src/features/work/components/asks/ConnectionCard.svelte",
+      "ui/app/src/features/work/components/asks/ContextCard.svelte",
+      "ui/app/src/features/work/components/asks/EntryCard.svelte",
+      "ui/app/src/features/work/components/asks/FolderCard.svelte",
+      "ui/app/src/features/work/components/asks/QuestionCard.svelte",
+      "ui/app/src/features/work/components/asks/Remembered.svelte",
+      "ui/app/src/features/work/components/asks/RunAsks.svelte",
+      "ui/app/src/features/work/components/asks/SignInCard.svelte",
+      "ui/app/src/features/work/components/bar/AttachPanel.svelte",
+      "ui/app/src/features/work/components/bar/BarTool.svelte",
+      "ui/app/src/features/work/components/bar/BlocksPanel.svelte",
+      "ui/app/src/features/work/components/bar/ModelAsk.svelte",
+      "ui/app/src/features/work/components/bar/ModelCard.svelte",
+      "ui/app/src/features/work/components/bar/ModelEffort.svelte",
+      "ui/app/src/features/work/components/bar/ModelEffortMark.svelte",
+      "ui/app/src/features/work/components/bar/ModelPicker.svelte",
+      "ui/app/src/features/work/components/bar/ModelRail.svelte",
+      "ui/app/src/features/work/components/bar/Morph.svelte",
+      "ui/app/src/features/work/components/bar/NotePanel.svelte",
+      "ui/app/src/features/work/components/bar/PickZone.svelte",
+      "ui/app/src/features/work/components/bar/TasksPanel.svelte",
+      "ui/app/src/features/work/components/bar/VoiceView.svelte",
+      "ui/app/src/features/work/components/bar/VoiceWave.svelte",
+      "ui/app/src/features/work/components/bar/WorkBar.svelte",
+      "ui/app/src/features/work/components/board/BlockHost.svelte",
+      "ui/app/src/features/work/components/board/BoardHead.svelte",
+      "ui/app/src/features/work/components/board/Callout.svelte",
+      "ui/app/src/features/work/components/board/Chart.svelte",
+      "ui/app/src/features/work/components/board/Checklist.svelte",
+      "ui/app/src/features/work/components/board/Chips.svelte",
+      "ui/app/src/features/work/components/board/Code.svelte",
+      "ui/app/src/features/work/components/board/Comparison.svelte",
+      "ui/app/src/features/work/components/board/Diagram.svelte",
+      "ui/app/src/features/work/components/board/Document.svelte",
+      "ui/app/src/features/work/components/board/EntityCard.svelte",
+      "ui/app/src/features/work/components/board/Gallery.svelte",
+      "ui/app/src/features/work/components/board/MakeTasks.svelte",
+      "ui/app/src/features/work/components/board/Popover.svelte",
+      "ui/app/src/features/work/components/board/Prose.svelte",
+      "ui/app/src/features/work/components/board/Stat.svelte",
+      "ui/app/src/features/work/components/board/Table.svelte",
+      "ui/app/src/features/work/components/board/Timeline.svelte",
+      "ui/app/src/features/work/components/board/Trail.svelte",
+      "ui/app/src/features/work/components/CanvasControls.svelte",
+      "ui/app/src/features/work/components/CanvasFlowHandle.svelte",
+      "ui/app/src/features/work/components/CanvasNode.svelte",
+      "ui/app/src/features/work/components/cards/AccountBadge.svelte",
+      "ui/app/src/features/work/components/cards/AnswerCard.svelte",
+      "ui/app/src/features/work/components/cards/CardFrame.svelte",
+      "ui/app/src/features/work/components/cards/CodeCard.svelte",
+      "ui/app/src/features/work/components/cards/CompareCard.svelte",
+      "ui/app/src/features/work/components/cards/FolderCard.svelte",
+      "ui/app/src/features/work/components/cards/HostGlyph.svelte",
+      "ui/app/src/features/work/components/cards/MediaCard.svelte",
+      "ui/app/src/features/work/components/cards/NoteCard.svelte",
+      "ui/app/src/features/work/components/cards/ObjectiveCard.svelte",
+      "ui/app/src/features/work/components/cards/PageCard.svelte",
+      "ui/app/src/features/work/components/cards/RequestText.svelte",
+      "ui/app/src/features/work/components/cards/ResultCard.svelte",
+      "ui/app/src/features/work/components/cards/SourcesCard.svelte",
+      "ui/app/src/features/work/components/cards/SubjectCard.svelte",
+      "ui/app/src/features/work/components/cards/SubjectPicture.svelte",
+      "ui/app/src/features/work/components/cards/TabCard.svelte",
+      "ui/app/src/features/work/components/cards/TableCard.svelte",
+      "ui/app/src/features/work/components/compare/Compare.svelte",
+      "ui/app/src/features/work/components/composer/ContextManifest.svelte",
+      "ui/app/src/features/work/components/composer/ContextManifestList.svelte",
+      "ui/app/src/features/work/components/composer/OpenTabsChip.svelte",
+      "ui/app/src/features/work/components/lift/LiftRow.svelte",
+      "ui/app/src/features/work/components/lift/LiftSection.svelte",
+      "ui/app/src/features/work/components/lift/RequestLift.svelte",
+      "ui/app/src/features/work/components/lift/SourcesLift.svelte",
+      "ui/app/src/features/work/components/Lift.svelte",
+      "ui/app/src/features/work/components/LiftHeader.svelte",
+      "ui/app/src/features/work/components/local/CommandInspector.svelte",
+      "ui/app/src/features/work/components/local/CommandRecord.svelte",
+      "ui/app/src/features/work/components/local/CommandReview.svelte",
+      "ui/app/src/features/work/components/objects/AstraMark.svelte",
+      "ui/app/src/features/work/components/objects/Checklist.svelte",
+      "ui/app/src/features/work/components/objects/Code.svelte",
+      "ui/app/src/features/work/components/objects/Diagram.svelte",
+      "ui/app/src/features/work/components/objects/Diff.svelte",
+      "ui/app/src/features/work/components/objects/Document.svelte",
+      "ui/app/src/features/work/components/objects/Dots.svelte",
+      "ui/app/src/features/work/components/objects/Draft.svelte",
+      "ui/app/src/features/work/components/objects/File.svelte",
+      "ui/app/src/features/work/components/objects/FlightCard.svelte",
+      "ui/app/src/features/work/components/objects/Folder.svelte",
+      "ui/app/src/features/work/components/objects/Inline.svelte",
+      "ui/app/src/features/work/components/objects/List.svelte",
+      "ui/app/src/features/work/components/objects/Mark.svelte",
+      "ui/app/src/features/work/components/objects/Media.svelte",
+      "ui/app/src/features/work/components/objects/Note.svelte",
+      "ui/app/src/features/work/components/objects/ObjectCentre.svelte",
+      "ui/app/src/features/work/components/objects/ObjectView.svelte",
+      "ui/app/src/features/work/components/objects/Page.svelte",
+      "ui/app/src/features/work/components/objects/PickCard.svelte",
+      "ui/app/src/features/work/components/objects/Picks.svelte",
+      "ui/app/src/features/work/components/objects/Plan.svelte",
+      "ui/app/src/features/work/components/objects/PlanCalendar.svelte",
+      "ui/app/src/features/work/components/objects/PlayMark.svelte",
+      "ui/app/src/features/work/components/objects/Plot.svelte",
+      "ui/app/src/features/work/components/objects/Project.svelte",
+      "ui/app/src/features/work/components/objects/Reply.svelte",
+      "ui/app/src/features/work/components/objects/Sheet.svelte",
+      "ui/app/src/features/work/components/objects/Star.svelte",
+      "ui/app/src/features/work/components/objects/Stars.svelte",
+      "ui/app/src/features/work/components/objects/Subject.svelte",
+      "ui/app/src/features/work/components/objects/TableBlock.svelte",
+      "ui/app/src/features/work/components/objects/Title.svelte",
+      "ui/app/src/features/work/components/objects/YesNo.svelte",
+      "ui/app/src/features/work/components/pane/BrowserPane.svelte",
+      "ui/app/src/features/work/components/pane/TakeoverPane.svelte",
+      "ui/app/src/features/work/components/parts/ComputerPart.svelte",
+      "ui/app/src/features/work/components/parts/ConnectionPart.svelte",
+      "ui/app/src/features/work/components/presence/PartAgent.svelte",
+      "ui/app/src/features/work/components/presence/PartMark.svelte",
+      "ui/app/src/features/work/components/run/InputMark.svelte",
+      "ui/app/src/features/work/components/run/NeedsYou.svelte",
+      "ui/app/src/features/work/components/run/ObjectHost.svelte",
+      "ui/app/src/features/work/components/run/PageFace.svelte",
+      "ui/app/src/features/work/components/run/PartRow.svelte",
+      "ui/app/src/features/work/components/run/RunMark.svelte",
+      "ui/app/src/features/work/components/SelectionBar.svelte",
+      "ui/app/src/features/work/components/SourcesRail.svelte",
+      "ui/app/src/features/work/components/start/Vignette.svelte",
+      "ui/app/src/features/work/components/start/WorkStart.svelte",
+      "ui/app/src/features/work/components/top/WorkRowMenu.svelte",
+      "ui/app/src/features/work/components/top/WorksMenu.svelte",
+      "ui/app/src/features/work/components/WorkCanvas.svelte",
+      "ui/app/src/features/work/components/WorkEdge.svelte",
+      "ui/app/src/features/work/components/WorkEnvironmentWorkspace.svelte",
+      "ui/app/src/features/work/components/WorkFileInspector.svelte",
+      "ui/app/src/features/work/components/WorkMediaPicker.svelte",
+      "ui/app/src/features/work/components/WorkResultInspector.svelte",
+      "ui/app/src/features/work/components/WorkSubjectInspector.svelte",
+      "ui/app/src/features/work/components/WorkTabPicker.svelte",
+      "ui/app/src/features/work/helpers/components/HelperList.svelte",
+      "ui/app/src/features/work/helpers/components/HelperSourcePane.svelte",
+      "ui/app/src/features/work/memory/components/MemoryPanel.svelte"
+    ]
+  }
+]

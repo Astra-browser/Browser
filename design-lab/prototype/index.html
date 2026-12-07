@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Astra | Design prototype</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#document">Skip to page</a>
+  <div id="browser">
+    <aside id="sidebar" aria-label="Browser sidebar">
+      <header class="wordmark"><span class="mark" aria-hidden="true">✦</span><strong>Astra</strong><button id="hide" class="icon" data-action="sidebar" title="Hide sidebar" aria-label="Hide sidebar"></button></header>
+      <button id="space" class="space" data-action="spaces" aria-haspopup="true"></button>
+      <div class="sidebar-actions">
+        <button class="new" data-action="new"><span data-icon="plus"></span> New tab <kbd>Ctrl T</kbd></button>
+        <button class="icon" data-action="palette" title="Find tabs and commands" aria-label="Find tabs and commands"><span data-icon="search"></span></button>
+      </div>
+      <div id="tab-scroll" class="tab-scroll" aria-label="Tabs and destinations"></div>
+      <footer class="sidebar-footer">
+        <button data-action="library"><span data-icon="library"></span> Library</button>
+        <button data-action="notes"><span data-icon="note"></span> Notes</button>
+        <button id="profile" data-action="profiles" aria-haspopup="true"></button>
+      </footer>
+    </aside>
+    <div id="resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="220" aria-valuemax="400" aria-valuenow="272"></div>
+    <div id="stage">
+      <header class="toolbar" aria-label="Browser navigation">
+        <div class="nav-buttons">
+          <button id="show" class="icon" data-action="sidebar" title="Show sidebar" aria-label="Show sidebar"><span data-icon="panel"></span></button>
+          <button id="back" class="icon" data-action="back" title="Back" aria-label="Back"><span data-icon="back"></span></button>
+          <button id="forward" class="icon" data-action="forward" title="Forward" aria-label="Forward"><span data-icon="forward"></span></button>
+          <button id="reload" class="icon" data-action="reload" title="Reload" aria-label="Reload"><span data-icon="reload"></span></button>
+        </div>
+        <form class="address" id="address-form" autocomplete="off">
+          <button type="button" class="icon" data-action="site" title="Page information" aria-label="Page information"><span data-icon="globe"></span></button>
+          <input id="address" aria-label="Address and search" placeholder="Search or enter an address" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false">
+          <button type="button" class="icon" id="save" data-action="save" title="Save page" aria-label="Save page" aria-pressed="false"><span data-icon="bookmark"></span></button>
+          <div id="suggestions" class="suggestions result-list" role="listbox" aria-label="Suggested pages" hidden></div>
+        </form>
+        <div class="nav-buttons">
+          <button class="icon" data-action="split" title="Split view" aria-label="Split view"><span data-icon="split"></span></button>
+          <button class="icon" id="main-menu" data-action="menu" title="Browser menu" aria-label="Browser menu" aria-haspopup="true"><span data-icon="more"></span></button>
+        </div>
+      </header>
+      <main id="document" tabindex="-1"></main>
+      <footer class="lab-bar" aria-label="Prototype controls">
+        <span class="lab-caption"><span></span> Design prototype <span class="simulated">· Simulated browsing</span></span>
+        <label class="variant-label">Direction
+          <select id="direction">
+            <option value="spaces">Stable list</option>
+            <option value="projects">Project first</option>
+            <option value="search">Search first</option>
+          </select>
+        </label>
+        <button data-action="explorer">State explorer <span data-icon="forward"></span></button>
+      </footer>
+    </div>
+  </div>
+  <div id="feedback" class="feedback" hidden><span role="status"></span><button data-action="undo" hidden>Undo</button><button class="icon" data-action="dismiss" aria-label="Dismiss notification"><span data-icon="close"></span></button></div>
+  <div id="menu" class="flyout" role="menu" hidden></div>
+  <div id="tooltip" role="tooltip" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="dialog-header"><h2 id="dialog-title"></h2><button class="icon" data-action="close-dialog" aria-label="Close dialog"><span data-icon="close"></span></button></header>
+    <div id="dialog-content"></div>
+  </dialog>
+</body>
+</html>

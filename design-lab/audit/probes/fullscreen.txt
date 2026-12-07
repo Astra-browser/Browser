@@ -1,0 +1,16 @@
+launched pid=23236 binary=C:\Users\Rem\AppData\Local\Programs\Astra\firefox.exe
+stage is 'app' after boot; loading the probe page again
+PASS a page owns the stage before fullscreen :: page
+PASS the page browser is topmost over the stage :: [{"at": [632.7999877929688, 426.3999938964844], "chain": "browser < .browserStack < .browserContainer < #tabpanel-1 < #tabbrowser-tabpanels < #tabbrowser-tabbox < #browser < html:body"}, {"at": [316.3999938964844, 213.1999969482422], "chain": "browser < .browserStack < .browserContainer < #tabpanel-
+FULLSCREEN: {"win": [1536, 864], "inDOMFullscreen": true, "winFullScreen": true, "stage": "page", "stageRect": ["0px", "0px", "1536px", "864px"], "slotPointer": "none", "slotZ": "0", "mountDisplay": "none"}
+PASS the engine entered DOM fullscreen :: inDOMFullscreen=True fullScreen=True
+PASS the stage fills the window :: ['0px', '0px', '1536px', '864px']
+PASS the app frame is out of the way in fullscreen :: none
+PASS the empty content slot does not take the pointer :: none
+PASS no chrome is above the fullscreen page :: [{"at": [768, 432], "chain": "browser < .browserStack < .browserContainer < #tabpanel-1 < #tabbrowser-tabpanels < #tabbrowser-tabbox < #browser < html:body"}, {"at": [384, 216], "chain": "browser < .browserStack < .browserContainer < #tabpanel-1 < #tabbrowser-tabpanels < #tabbrowser-tabbox < #browser < html:body"}, {"at": [10, 10], "chain": "browser < .browserStack < .browserContainer < #tabpanel-
+PASS the fullscreen page receives hover (its controls can appear) :: [{"x": 768, "y": 432, "target": "stage"}, {"x": 770, "y": 434, "target": "stage"}]
+PASS the fullscreen page receives a click :: 1
+PASS leaving fullscreen restores the window chrome :: inDOMFullscreen=False mount=flex
+PASS the normal stage is back over the window :: ['276px', '48px', '982px', '797px'] vs ['276px', '48px', '982px', '797px']
+PASS the page still receives hover after leaving fullscreen :: [{"x": 494, "y": 286, "target": "stage"}]
+PASS (0 failed)

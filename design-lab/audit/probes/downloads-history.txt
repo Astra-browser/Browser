@@ -1,0 +1,12 @@
+PASS app boots
+PASS the finished download is completed with a target
+PASS the file is on disk
+PASS a deleted file is marked deleted
+PASS app boots after restart
+PASS the completed download survives the restart
+PASS the restarted view still marks it deleted
+PASS the Downloads entry opens
+PASS the viewer shows the deleted row
+PASS the viewer says Deleted from downloads
+
+downloads-history: 10 passed, 0 failed

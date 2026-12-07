@@ -1,0 +1,122 @@
+launched pid=17152 base=http://127.0.0.1:49891
+{
+  "checks": {
+    "dragDefault": true,
+    "dragGesture": true,
+    "dragOff": true,
+    "dragOn": true,
+    "menuHasSplit": true,
+    "pickerOpened": true,
+    "pickerRaised": true,
+    "pickerNamesSource": true,
+    "firstSplit": true,
+    "members": [
+      "tab-2",
+      "tab-1"
+    ],
+    "rightClickedIsSource": true,
+    "noReload": true,
+    "oneResizer": true,
+    "sidebarCard": true,
+    "twoSplits": true,
+    "twoCards": true,
+    "secondSplitPanes": true,
+    "parkedSplitPanes": true,
+    "detachControl": true,
+    "detached": true,
+    "detachedIsFront": true,
+    "detachNoReload": true,
+    "detachNoHandles": true,
+    "addPaneRow": true,
+    "threePanes": true,
+    "twoHandles": true,
+    "fullRow": true,
+    "leaveThreePanesFront": true,
+    "leaveThreePanesShares": true,
+    "leaveThreePanesFrontDetail": {
+      "frontWidth": 996,
+      "stageWidth": 996,
+      "frontHeight": 678,
+      "isSelected": true,
+      "hitsAreFront": true,
+      "shares": [
+        490,
+        497
+      ],
+      "frontPanel": "tabpanel-2",
+      "selected": "tab-2",
+      "front": "tab-2",
+      "hits": [
+        "tabpanel-2",
+        "tabpanel-2",
+        "tabpanel-2"
+      ]
+    },
+    "enabledOff": true,
+    "enabledOn": true,
+    "maxTwo": true,
+    "cleanEnd": true,
+    "pageServed": true
+  },
+  "errors": [],
+  "tabCount": 21,
+  "finalSplitCount": 0,
+  "finalResizers": 0,
+  "serverHits": {
+    "/t0.html": 1,
+    "/t1.html": 1,
+    "/t2.html": 1,
+    "/t3.html": 1,
+    "/t4.html": 1,
+    "/t5.html": 1,
+    "/t6.html": 1,
+    "/t7.html": 2,
+    "/t8.html": 1,
+    "/t19.html": 1,
+    "/t9.html": 1,
+    "/t18.html": 1,
+    "/t10.html": 1,
+    "/t17.html": 1,
+    "/t11.html": 1,
+    "/t16.html": 1,
+    "/t15.html": 1,
+    "/t12.html": 1,
+    "/t13.html": 1,
+    "/t14.html": 1,
+    "/favicon.ico": 2
+  }
+}
+PASS menuHasSplit: True (want True)
+PASS pickerOpened: True (want True)
+PASS pickerRaised: True (want True)
+PASS pickerNamesSource: True (want True)
+PASS firstSplit: True (want True)
+PASS rightClickedIsSource: True (want True)
+PASS noReload: True (want True)
+PASS pageServed: True (want True)
+PASS oneResizer: True (want True)
+PASS sidebarCard: True (want True)
+PASS twoSplits: True (want True)
+PASS twoCards: True (want True)
+PASS secondSplitPanes: True (want True)
+PASS parkedSplitPanes: True (want True)
+PASS detachControl: True (want True)
+PASS detached: True (want True)
+PASS detachedIsFront: True (want True)
+PASS detachNoReload: True (want True)
+PASS detachNoHandles: True (want True)
+PASS addPaneRow: True (want True)
+PASS threePanes: True (want True)
+PASS twoHandles: True (want True)
+PASS fullRow: True (want True)
+PASS leaveThreePanesFront: True (want True)
+PASS leaveThreePanesShares: True (want True)
+PASS dragDefault: True (want True)
+PASS dragGesture: True (want True)
+PASS dragOff: True (want True)
+PASS dragOn: True (want True)
+PASS enabledOff: True (want True)
+PASS enabledOn: True (want True)
+PASS maxTwo: True (want True)
+PASS cleanEnd: True (want True)
+split view probe: 33 passed, 0 failed

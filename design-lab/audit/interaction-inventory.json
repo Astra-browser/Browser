@@ -1,0 +1,275 @@
+[
+  {
+    "id": "chrome",
+    "component": "shell",
+    "steps": "Opened with an empty profile",
+    "status": "observed",
+    "screenshot": "screenshots/AST-chrome-shell-default-system-1266.png"
+  },
+  {
+    "id": "navigation",
+    "component": "new-tab",
+    "steps": "Ctrl+T",
+    "status": "observed",
+    "screenshot": "screenshots/AST-navigation-new-tab-default-system-1266.png"
+  },
+  {
+    "id": "navigation",
+    "component": "address",
+    "steps": "Ctrl+L",
+    "status": "observed",
+    "screenshot": "screenshots/AST-navigation-address-keyboard-focus-system-1266.png"
+  },
+  {
+    "id": "navigation",
+    "component": "fixture",
+    "steps": "Typed loopback URL and Enter",
+    "status": "observed",
+    "screenshot": "screenshots/AST-navigation-fixture-loaded-system-1266.png"
+  },
+  {
+    "id": "menus",
+    "component": "tab",
+    "steps": "Right-click the first sidebar tab",
+    "status": "observed",
+    "screenshot": "screenshots/AST-menus-tab-context-system-1266.png"
+  },
+  {
+    "id": "menus",
+    "component": "sidebar",
+    "steps": "Pointer click Sidebar options",
+    "status": "observed",
+    "screenshot": "screenshots/AST-menus-sidebar-opened-system-1266.png"
+  },
+  {
+    "id": "menus",
+    "component": "spaces",
+    "steps": "Pointer click Spaces — Space",
+    "status": "observed",
+    "screenshot": "screenshots/AST-menus-spaces-opened-system-1266.png"
+  },
+  {
+    "id": "menus",
+    "component": "site-identity",
+    "steps": "Pointer click Site information, Connection is not encrypted",
+    "status": "observed",
+    "screenshot": "screenshots/AST-menus-site-identity-opened-system-1266.png"
+  },
+  {
+    "id": "menus",
+    "component": "sleeping-tabs",
+    "steps": "Pointer click Sleeping tabs",
+    "status": "observed",
+    "screenshot": "screenshots/AST-menus-sleeping-tabs-opened-system-1266.png"
+  },
+  {
+    "id": "chrome",
+    "component": "shell",
+    "steps": "Pointer click Use dark appearance",
+    "status": "observed",
+    "screenshot": "screenshots/AST-chrome-shell-loaded-dark-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "history",
+    "steps": "Host command browser.history",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-history-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "downloads",
+    "steps": "Host command browser.downloads",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-downloads-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "gallery",
+    "steps": "Host command browser.gallery",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-gallery-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "extensions",
+    "steps": "Host command browser.extensions",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-extensions-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "notes",
+    "steps": "Host command browser.notes",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-notes-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "tasks",
+    "steps": "Host command browser.tasks",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-tasks-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "time",
+    "steps": "Host command browser.time",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-time-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "work",
+    "steps": "Host command browser.work",
+    "status": "blocked",
+    "screenshot": null
+  },
+  {
+    "id": "pages",
+    "component": "source",
+    "steps": "Host command browser.source",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-source-opened-system-1266.png"
+  },
+  {
+    "id": "pages",
+    "component": "settings",
+    "steps": "Host command browser.settings",
+    "status": "observed",
+    "screenshot": "screenshots/AST-pages-settings-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "general",
+    "steps": "Click Settings → General",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-general-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "appearance",
+    "steps": "Click Settings → Appearance",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-appearance-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "tabs",
+    "steps": "Click Settings → Tabs",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-tabs-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "new-tab",
+    "steps": "Click Settings → New Tab",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-new-tab-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "gallery",
+    "steps": "Click Settings → Gallery",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-gallery-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "search",
+    "steps": "Click Settings → Search",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-search-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "extensions",
+    "steps": "Click Settings → Extensions",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-extensions-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "privacy-&-security",
+    "steps": "Click Settings → Privacy & security",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-privacy-&-security-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "time-&-focus",
+    "steps": "Click Settings → Time & focus",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-time-&-focus-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "performance",
+    "steps": "Click Settings → Performance",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-performance-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "profiles",
+    "steps": "Click Settings → Profiles",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-profiles-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "spaces",
+    "steps": "Click Settings → Spaces",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-spaces-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "features",
+    "steps": "Click Settings → Features",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-features-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "keyboard-&-accessibility",
+    "steps": "Click Settings → Keyboard & accessibility",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-keyboard-&-accessibility-opened-system-1266.png"
+  },
+  {
+    "id": "settings",
+    "component": "about",
+    "steps": "Click Settings → About",
+    "status": "observed",
+    "screenshot": "screenshots/AST-settings-about-opened-system-1266.png"
+  },
+  {
+    "id": "chrome",
+    "component": "shell",
+    "steps": "Window resized to 900 × 640",
+    "status": "observed",
+    "screenshot": "screenshots/AST-chrome-shell-compact-window-system-886.png"
+  },
+  {
+    "id": "sidebar",
+    "component": "sidebar",
+    "steps": "Pointer click Toggle sidebar",
+    "status": "observed",
+    "screenshot": "screenshots/AST-sidebar-sidebar-toggled-system-886.png"
+  },
+  {
+    "id": "onboarding",
+    "component": "welcome",
+    "steps": "Forced first-run profile",
+    "status": "observed",
+    "screenshot": "screenshots/AST-onboarding-welcome-first-run-system-1266.png"
+  },
+  {
+    "id": "onboarding",
+    "component": "welcome",
+    "steps": "Click Get started",
+    "status": "observed",
+    "screenshot": "screenshots/AST-onboarding-welcome-after-start-system-1266.png"
+  }
+]

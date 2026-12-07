@@ -1,0 +1,13 @@
+{
+ "ok": true,
+ "path": "design-lab/audit/boot\\window.png",
+ "width": 1600,
+ "height": 1075,
+ "title": "Astra Nightly",
+ "colours": 2380,
+ "changed_fraction": 0.3227,
+ "windows": [
+  "Astra Nightly",
+  "Astra / Test Packaged Browser Build"
+ ]
+}

@@ -1,0 +1,261 @@
+{
+  "checks": [
+    {
+      "check": "prototype mounted",
+      "pass": true,
+      "actual": "What the tide leaves behind",
+      "expected": "What the tide leaves behind"
+    },
+    {
+      "check": "synthetic photography loaded",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "essential visible controls have names and minimum targets",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "page saved",
+      "pass": true,
+      "actual": "Saved to Bookmarks",
+      "expected": "Saved to Bookmarks"
+    },
+    {
+      "check": "saved page is discoverable in Bookmarks",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "Downloads is reachable from Library",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "Escape returns focus to Library trigger",
+      "pass": true,
+      "actual": "library",
+      "expected": "library"
+    },
+    {
+      "check": "new tab opened",
+      "pass": true,
+      "actual": "New tab",
+      "expected": "New tab"
+    },
+    {
+      "check": "new tab focuses its address input",
+      "pass": true,
+      "actual": "address",
+      "expected": "address"
+    },
+    {
+      "check": "address shows matching suggestion",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "keyboard highlights a suggestion",
+      "pass": true,
+      "actual": "suggestion-0",
+      "expected": "suggestion-0"
+    },
+    {
+      "check": "address loads sample page",
+      "pass": true,
+      "actual": "Sampling protocol",
+      "expected": "Sampling protocol"
+    },
+    {
+      "check": "back restores previous document",
+      "pass": true,
+      "actual": "New tab",
+      "expected": "New tab"
+    },
+    {
+      "check": "forward restores later document",
+      "pass": true,
+      "actual": "Sampling protocol",
+      "expected": "Sampling protocol"
+    },
+    {
+      "check": "keyboard End and Enter close selected tab",
+      "pass": true,
+      "actual": "Closed Sampling protocol",
+      "expected": "Closed Sampling protocol"
+    },
+    {
+      "check": "Undo restores exact closed document",
+      "pass": true,
+      "actual": "Sampling protocol",
+      "expected": "Sampling protocol"
+    },
+    {
+      "check": "group operation creates named section",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "tab menu Escape restores invoker",
+      "pass": true,
+      "actual": "tab-menu",
+      "expected": "tab-menu"
+    },
+    {
+      "check": "pinned tab moves to the Pinned section",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "split shows two independent documents",
+      "pass": true,
+      "actual": 2,
+      "expected": 2
+    },
+    {
+      "check": "space switch uses its own tabs",
+      "pass": true,
+      "actual": "Recipes for the weekend",
+      "expected": "Recipes for the weekend"
+    },
+    {
+      "check": "returning to a space resumes its previous tab",
+      "pass": true,
+      "actual": "Sampling protocol",
+      "expected": "Sampling protocol"
+    },
+    {
+      "check": "search selects across spaces",
+      "pass": true,
+      "actual": "What the tide leaves behind",
+      "expected": "What the tide leaves behind"
+    },
+    {
+      "check": "notes writes into Library",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "task writes into Library",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "task completion checked",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "Private blocks access to retained notes",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "returning to a profile resumes its previous tab",
+      "pass": true,
+      "actual": "What the tide leaves behind",
+      "expected": "What the tide leaves behind"
+    },
+    {
+      "check": "project direction has a project hierarchy",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "search direction surfaces a cross-space search",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "dark appearance applied",
+      "pass": true,
+      "actual": "dark",
+      "expected": "dark"
+    },
+    {
+      "check": "reduced motion setting suppresses overlay motion",
+      "pass": true,
+      "actual": "none",
+      "expected": "none"
+    },
+    {
+      "check": "sidebar renders 100 sample tabs",
+      "pass": true,
+      "actual": 100,
+      "expected": 100
+    },
+    {
+      "check": "tab rows keep two keyboard entry points with 100 tabs",
+      "pass": true,
+      "actual": 2,
+      "expected": 2
+    },
+    {
+      "check": "sidebar renders 500 sample tabs",
+      "pass": true,
+      "actual": 500,
+      "expected": 500
+    },
+    {
+      "check": "tab rows keep two keyboard entry points with 500 tabs",
+      "pass": true,
+      "actual": 2,
+      "expected": 2
+    },
+    {
+      "check": "separator supports keyboard resize",
+      "pass": true,
+      "actual": "288",
+      "expected": "288"
+    },
+    {
+      "check": "sidebar hidden with visible return",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "sidebar returns with focus",
+      "pass": true,
+      "actual": "hide",
+      "expected": "hide"
+    },
+    {
+      "check": "narrow layout fits browser viewport",
+      "pass": true,
+      "actual": true,
+      "expected": true
+    },
+    {
+      "check": "tested actions raised no script errors",
+      "pass": true,
+      "actual": "",
+      "expected": ""
+    }
+  ],
+  "metrics": {
+    "viewport": [
+      358,
+      674
+    ],
+    "devicePixelRatio": 1,
+    "seedMs": {
+      "100": 9,
+      "500": 33
+    }
+  }
+}
