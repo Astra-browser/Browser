@@ -110,23 +110,22 @@ local-only. `tests/contract/check_fast.mjs` scans every
 `.github/workflows/*.yml` for a `check:fast` command and checks each
 `tools/perf/full-suite.*` runner separately for the exact `@astra/frame check`
 command (a `:fast` suffix fails). CI has no full UI gate on this base; adding
-one is deferred because `origin/main` already fails it (prettier on
-`chrome-entry/browser-chrome.ts` and `src/shared/ipc/surfaces.ts`; knip on the
-unused `SpaceHistoryStatus` export), which is outside this ticket.
+one is deferred because the base already fails it (prettier and knip reds
+reproduce on the PR base), which is outside this ticket.
 
-**Verification (2026-12-07).** `check_fast` **19/19**; full contracts **85
-suites: 84 passed, 1 skipped (`sidecar_spike`), 0 failed, 5307 checks**;
-`no-any` clean; `corrections` clean on the changed files (tree-wide it is the
-CI report-only job's pre-existing debt); `state-check` clean. Two timed
-`check:fast` runs with no edits between took **1.23 s** and **1.10 s**. A
-deliberate `no-console` error in `session/sidebar-store.ts` failed eslint in
-**9.64 s**; a deliberate `number = "string"` failed typecheck in **5.67 s** with
-exactly one group and one remembered file. Remembered-only path proven end to
-end: after committing that lint error, `check-fast --base=HEAD` reported **0
-changed, 1 to check, 1 remembered** and failed on the untouched file again.
-The full `@astra/frame check` is red on the base for the two prettier files and
-the knip export; unit tests pass 1427 with 2 skips. No browser or engine build:
-this lane changes no product code.
+**Verification (2026-12-07).** `check_fast` **52/52**; full contracts **89
+suites: 88 passed, 1 skipped (`sidecar_spike`), 0 failed, 5495 checks** on the
+rebased base (`github/main` `d75d817a`); `no-any` clean; `corrections` clean on
+the changed files (tree-wide it is the CI report-only job's pre-existing debt);
+`state-check` clean (94 rows). Two timed `check:fast` runs with no edits between
+took **0.47 s** and **0.46 s** (with `CHECK_FAST_BASE=github/main`, because the
+local `origin/main` is the GitLab mirror and lagged the PR base). A deliberate
+`number = "string"` failed typecheck in **4.55 s** with exactly one group and one
+remembered file. Remembered-only path proven end to end earlier: after
+committing a lint error, `check-fast --base=HEAD` reported **0 changed, 1 to
+check, 1 remembered** and failed on the untouched file again. The full
+`@astra/frame check` remains red on the base for its prettier and knip reds. No
+browser or engine build: this lane changes no product code.
 
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
