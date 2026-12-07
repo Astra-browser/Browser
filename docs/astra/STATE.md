@@ -28,10 +28,11 @@ through the existing `reassertSelected` on reveal. The document root is made
 `reassertSelected`) skip the active write while inert, a browser admitted during
 the covered period is parked and marked on bind, and a closing Picture-in-Picture
 player no longer reactivates its source in a covered window. Detach forces the
-selected page back even when the window is still hidden. Occlusion never enables
-Firefox's occluded auto-PiP (the pref stays at its shipping false; the contract
-pins it), so parking cannot start a player. State is in memory only, so a private
-window records nothing.
+selected page back even when the window is still hidden. The chrome element that
+held focus when the window was covered is restored on reveal if it is still
+connected. Occlusion never enables Firefox's occluded auto-PiP (the pref stays
+at its shipping false; the contract pins it), so parking cannot start a player.
+State is in memory only, so a private window records nothing.
 
 **Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
 exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
@@ -39,8 +40,10 @@ exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
 reports each kept tab with its reason. `Performance.unloadGroup` supplies native
 facts, limits the decision to the window that owns the browser (an explicit
 `window_id` must match the ambient window), and applies the decision through
-`Tabs.discard`; an engine refusal reverts the model and names the tab. The tab
-menu offers "Unload This Space" and shows the result line, naming refused tabs.
+`Tabs.discard`; every id is re-read against the Space, the owning window and the
+exclusions before its turn, and an engine refusal reverts the model and names
+the tab. The tab menu offers "Unload This Space" and shows the result line,
+naming refused tabs.
 
 **Folder scope deferred.** The sidebar projection emits only tab nodes and no
 tab carries a `folder_id`, so a folder-scoped unload cannot succeed in this
@@ -63,8 +66,8 @@ bound. The report names the first table that exceeded its bound; a deliberate
 extra tab per session is proven to fail the check naming `tabs_org`.
 
 **Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
-skipped, 0 failed (5348 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
-New: `occlusion_model` 31 checks, `unload_group` 27 checks. `sleep_model`
+skipped, 0 failed (5352 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 31 checks, `unload_group` 31 checks. `sleep_model`
 114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
 `spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
 pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit

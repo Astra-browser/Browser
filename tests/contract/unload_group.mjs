@@ -230,6 +230,37 @@ async function addTab(url, { selected = false } = {}) {
 {
   TabsMod.__resetTabsForTests();
   __resetPerformanceForTests();
+  natives.clear();
+  refused.clear();
+  const first = await addTab("https://first.example/", { selected: true });
+  const protectedTab = await addTab("https://protected.example/");
+  const lateProtected = await addTab("https://late-protected.example/");
+  const moved = await addTab("https://moved.example/");
+  const state = TabsMod.__tabsState().tabs;
+  for (const id of [first, protectedTab, lateProtected, moved]) state.get(id).space_id = "space-a";
+  __setBrowserForTests(() => browser([first, protectedTab, lateProtected, moved].map(nativeFor)));
+  const stop = Events.addEventListener((event) => {
+    if (event.type !== "tab.discarded" || event.data?.astra_tab_id !== protectedTab) return;
+    natives.get(lateProtected).attrs.add("attention");
+    state.get(moved).space_id = "space-b";
+  });
+  const result = await Performance.unloadGroup({ space_id: "space-a", window_id: "win-1" });
+  stop();
+  check("the batch unloads the tab that was eligible at its turn", result.unloaded.join(",") === protectedTab);
+  check(
+    "a tab that gained an exclusion during the batch is kept with that reason",
+    result.kept.some((entry) => entry.id === lateProtected && entry.reason === "unsaved"),
+  );
+  check(
+    "a tab moved out of the Space during the batch is kept",
+    result.kept.some((entry) => entry.id === moved && entry.reason === "moved_out_of_scope"),
+  );
+  check("both late exclusions are left awake", state.get(lateProtected).discarded === false && state.get(moved).discarded === false);
+}
+
+{
+  TabsMod.__resetTabsForTests();
+  __resetPerformanceForTests();
   __setBrowserForTests(() => null);
   const result = await Performance.unloadGroup({ space_id: "space-a" });
   check("a window without a browser reports unavailable", result.unavailable === true && result.unloaded.length === 0);

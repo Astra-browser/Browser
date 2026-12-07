@@ -629,6 +629,7 @@ export const Content = {
       }
     };
     let windowInert = false;
+    let focusBeforeInert = null;
     const bindTab = (id, tab) => {
       if (!id || !tab) return;
       tab.setAttribute("astra-tab-id", id);
@@ -1813,7 +1814,10 @@ export const Content = {
     const setWindowInert = (_target, inert) => {
       try {
         windowInert = inert;
-        if (inert) applyTabActivation(browsers, new Set());
+        if (inert) {
+          focusBeforeInert = win.document?.activeElement ?? null;
+          applyTabActivation(browsers, new Set());
+        }
         for (const entry of browsers.values()) {
           const browser = entry?.browser ?? entry;
           if (!browser) continue;
@@ -1824,7 +1828,12 @@ export const Content = {
         if (root) root.inert = inert === true;
         if (inert) root?.setAttribute("data-astra-occluded", "true");
         else root?.removeAttribute("data-astra-occluded");
-        if (!inert) reassertSelected(true);
+        if (!inert) {
+          const target = focusBeforeInert;
+          focusBeforeInert = null;
+          if (target?.isConnected && typeof target.focus === "function") target.focus();
+          reassertSelected(true);
+        }
       } catch {
         // A window torn down while it was covered.
       }

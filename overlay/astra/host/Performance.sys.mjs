@@ -421,15 +421,34 @@ async function unloadGroup({ space_id = null, window_id = "" } = {}) {
   const decision = selectForUnload(states, { space_id });
   result.kept = decision.kept;
   for (const id of decision.unload) {
+    // A discard is awaited, so a later tab can move, close or gain an Astra
+    // exclusion before its turn. Re-read the policy for every id instead of
+    // treating the batch-start snapshot as permission.
+    const current = __sleepState().find((tab) => tab.id === id);
+    const native = current ? natives.get(id) : null;
+    if (
+      !current ||
+      !native ||
+      (owner !== "" && current.window_id !== owner) ||
+      current.space_id !== space_id
+    ) {
+      result.kept.push({ id, reason: "moved_out_of_scope" });
+      continue;
+    }
+    const reason = exclusionReason(tabState(enrich(current, native)));
+    if (reason !== null) {
+      result.kept.push({ id, reason });
+      continue;
+    }
     const before = await Tabs.discard({ astra_tab_id: id });
     if (!before || before.accepted !== true) {
       result.kept.push({ id, reason: "engine_refused" });
       continue;
     }
-    const native = natives.get(id);
+    const appliedNative = natives.get(id);
     let applied = true;
     try {
-      applied = !native || native.hasAttribute("discarded");
+      applied = !appliedNative || appliedNative.hasAttribute("discarded");
     } catch {
       applied = false;
     }
