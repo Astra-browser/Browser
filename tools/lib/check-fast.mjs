@@ -11,7 +11,15 @@
 // empty set would report PASS while checking nothing.
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, relative } from "node:path";
 
 /** A changed set that cannot be computed (detached HEAD, missing base ref). */
@@ -185,6 +193,28 @@ export function resolveWithinRoot(root, target) {
   const inside = relative(realRoot, realTarget);
   if (inside !== "" && (inside.startsWith("..") || isAbsolute(inside))) return null;
   return realTarget;
+}
+
+/** The real path of `target` when it is a regular file inside `root`, else `null`. */
+export function resolveContainedFile(root, target) {
+  const real = resolveWithinRoot(root, target);
+  if (!real) return null;
+  try {
+    return statSync(real).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The nearest ancestor of `target` that exists (the target itself when it does). */
+export function nearestExisting(target) {
+  let probe = target;
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) return probe;
+    probe = parent;
+  }
+  return probe;
 }
 
 const ESLINT_EXT = /\.(?:js|mjs|cjs|ts|tsx|svelte)$/;

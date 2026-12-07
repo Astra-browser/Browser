@@ -19,9 +19,11 @@ import {
   ChangeSetError,
   groupFiles,
   mergeFailures,
+  nearestExisting,
   readFailuresState,
   rememberFailures,
   resolveChangedFiles,
+  resolveContainedFile,
   resolveWithinRoot,
   truncationWarning,
   writeFailuresState,
@@ -230,9 +232,31 @@ try {
     "a missing selective path is refused",
     resolveWithinRoot(guardRoot, path.join(guardRoot, "missing.ts")) === null,
   );
+  check(
+    "a contained regular file is accepted",
+    resolveContainedFile(guardRoot, inside) !== null,
+  );
+  check(
+    "a file outside the root is refused as a contained file",
+    resolveContainedFile(guardRoot, outside) === null,
+  );
   const escape = path.join(guardRoot, "escape");
   symlinkSync(outsideDir, escape, process.platform === "win32" ? "junction" : "dir");
   check("a selective directory link that leaves the root is refused", resolveWithinRoot(guardRoot, escape) === null);
+  check(
+    "a directory link is not accepted as a contained file",
+    resolveContainedFile(guardRoot, escape) === null,
+  );
+  check(
+    "a missing checkpoint path resolves to the nearest ancestor inside the root",
+    resolveWithinRoot(guardRoot, nearestExisting(path.join(guardRoot, "missing", "check-fast"))) !== null,
+  );
+  const outLink = path.join(guardRoot, "out");
+  symlinkSync(outsideDir, outLink, process.platform === "win32" ? "junction" : "dir");
+  check(
+    "a checkpoint whose output directory leaves the root is refused",
+    resolveWithinRoot(guardRoot, nearestExisting(path.join(outLink, "check-fast"))) === null,
+  );
 } finally {
   rmSync(guardRoot, { recursive: true, force: true });
   rmSync(outsideDir, { recursive: true, force: true });

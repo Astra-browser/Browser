@@ -1,5 +1,5 @@
-#!/usr/bin/env node
-// `check:fast` — the dev-loop tier: the same rules as `bun run --filter
+﻿#!/usr/bin/env node
+// `check:fast` â€” the dev-loop tier: the same rules as `bun run --filter
 // @astra/frame check`, applied only to the files changed since the merge base
 // with `origin/main` (or local `main` when there is no remote), plus the files
 // that failed the previous run.
@@ -24,15 +24,18 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ChangeSetError,
   MAX_REMEMBERED_FAILURES,
   groupFiles,
   mergeFailures,
+  nearestExisting,
   readFailuresState,
   resolveChangedFiles,
+  resolveContainedFile,
+  resolveWithinRoot,
   truncationWarning,
   writeFailuresState,
 } from "./lib/check-fast.mjs";
@@ -57,7 +60,26 @@ function parseArgs(argv) {
   return { base };
 }
 
-function clearFailures() {
+function checkpointGuard() {
+  const probe = nearestExisting(dirname(STATE));
+  if (!resolveWithinRoot(ROOT, probe)) {
+    console.error(`check-fast: refusing checkpoint outside the checkout: ${STATE}`);
+    process.exit(1);
+  }
+}
+
+function readCheckpoint() {
+  checkpointGuard();
+  return readFailuresState(STATE);
+}
+
+function writeCheckpoint(files) {
+  checkpointGuard();
+  return writeFailuresState(STATE, files);
+}
+
+function clearCheckpoint() {
+  checkpointGuard();
   rmSync(STATE, { force: true });
 }
 
@@ -119,7 +141,7 @@ function main() {
     throw error;
   }
 
-  const previousState = readFailuresState(STATE);
+  const previousState = readCheckpoint();
   const previous = previousState.failures;
   const warning = truncationWarning(previousState.truncated);
   if (warning) console.error(warning);
@@ -134,12 +156,15 @@ function main() {
   );
 
   if (targets.length === 0) {
-    clearFailures();
+    clearCheckpoint();
     console.log("check-fast: PASS (nothing to check)");
     return;
   }
 
   const groups = groupFiles(targets);
+  const correctionsFiles = groups.corrections.filter(
+    (file) => resolveContainedFile(ROOT, join(ROOT, file)) !== null,
+  );
   const steps = [
     {
       name: "typecheck",
@@ -178,8 +203,8 @@ function main() {
     },
     {
       name: "corrections",
-      files: groups.corrections,
-      run: () => runNode(join(ROOT, "tools", "corrections.mjs"), groups.corrections, ROOT),
+      files: correctionsFiles,
+      run: () => runNode(join(ROOT, "tools", "corrections.mjs"), correctionsFiles, ROOT),
     },
   ];
 
@@ -194,7 +219,7 @@ function main() {
     if (status !== 0) {
       failedGroups += 1;
       for (const file of step.files) failedFiles.add(file);
-      const checkpoint = writeFailuresState(STATE, [...failedFiles, ...pending]);
+      const checkpoint = writeCheckpoint([...failedFiles, ...pending]);
       if (checkpoint.dropped > 0) {
         console.error(
           `check-fast: checkpoint dropped ${checkpoint.dropped} retr${checkpoint.dropped === 1 ? "y" : "ies"} (cap ${MAX_REMEMBERED_FAILURES})`,
@@ -205,7 +230,7 @@ function main() {
   }
 
   if (failedGroups > 0) {
-    const { remembered, dropped } = writeFailuresState(STATE, [...failedFiles]);
+    const { remembered, dropped } = writeCheckpoint([...failedFiles]);
     const stored =
       dropped > 0
         ? `${remembered.length} of ${failedFiles.size} failures stored (cap ${MAX_REMEMBERED_FAILURES})`
@@ -216,7 +241,7 @@ function main() {
     process.exit(1);
   }
 
-  clearFailures();
+  clearCheckpoint();
   console.log("\ncheck-fast: PASS");
 }
 
