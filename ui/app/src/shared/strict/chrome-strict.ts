@@ -9,7 +9,8 @@
 //
 // It measures the chrome document's own frames and Host API calls, prints a
 // console summary and writes a JSON report to the profile temp directory.
-// Nothing leaves the machine, and a private window writes no file.
+// Nothing leaves the machine, and a private window records nothing: the
+// instrument does not arm there at all.
 
 import type { Bridge } from "@astra/bridge";
 import { STRICT_BUDGET, isOverBudget } from "./budget.js";
@@ -91,13 +92,16 @@ function chromeIo(): {
 
 export function startChromeStrict(bridge: Bridge): StrictHandle | null {
   if (!strictEnvFlag()) return null;
+  if (inPrivateWindow()) {
+    console.warn(PREFIX, "disabled in a private window; nothing is recorded");
+    return null;
+  }
 
   const budget = STRICT_BUDGET;
   const frames = makeFrameLog(budget);
   const commands = makeCommandLog(budget);
   const blocking = makeBlockingLog(budget);
   const longTasks = makeLongTaskLog(budget);
-  const privateWindow = inPrivateWindow();
 
   let lastCommand: { name: string; caller: string | null; at: number } | null = null;
   let lastPrint = 0;
@@ -191,7 +195,7 @@ export function startChromeStrict(bridge: Bridge): StrictHandle | null {
   function makeReport(dumpPath: string | null): StrictReport {
     return buildReport({
       mode: bridge.mode,
-      privateWindow,
+      privateWindow: false,
       frames: frames.values,
       commands: commands.values,
       blocking: blocking.values,
@@ -199,6 +203,8 @@ export function startChromeStrict(bridge: Bridge): StrictHandle | null {
       longTasksSupported,
       droppedFrames: frames.dropped,
       droppedCommands: commands.dropped,
+      droppedBlocking: blocking.dropped,
+      droppedLongTasks: longTasks.dropped,
       dumpPath,
     });
   }
@@ -208,30 +214,28 @@ export function startChromeStrict(bridge: Bridge): StrictHandle | null {
     for (const line of formatReport(makeReport(null))) console.warn(PREFIX, line);
   }
 
-  async function dumpJson(): Promise<string | null> {
-    if (privateWindow) return null;
+  async function dumpJson(): Promise<StrictReport> {
     const chrome = chromeIo();
-    if (!chrome) return null;
+    if (!chrome) return makeReport(null);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const dir = chrome.pathUtils.tmpDir ?? chrome.pathUtils.profileDir;
-    if (!dir) return null;
+    if (!dir) return makeReport(null);
     const path = chrome.pathUtils.join(dir, `astra-strict-${stamp}.json`);
-    const report = makeReport(path);
-    const text = JSON.stringify(report, null, 2);
+    const snapshot = makeReport(path);
+    const text = JSON.stringify(snapshot, null, 2);
     try {
       if (chrome.ioUtils.writeUTF8) await chrome.ioUtils.writeUTF8(path, text);
       else if (chrome.ioUtils.write)
         await chrome.ioUtils.write(path, new TextEncoder().encode(text));
-      else return null;
-      return path;
+      else return { ...snapshot, dumpPath: null };
+      return snapshot;
     } catch {
-      return null;
+      return { ...snapshot, dumpPath: null };
     }
   }
 
   async function report(): Promise<StrictReport> {
-    const path = await dumpJson();
-    const built = makeReport(path);
+    const built = await dumpJson();
     for (const line of formatReport(built)) console.warn(PREFIX, line);
     return built;
   }
@@ -262,7 +266,7 @@ export function startChromeStrict(bridge: Bridge): StrictHandle | null {
   console.warn(
     PREFIX,
     `armed (budget ${budget.frameMs} ms frame, ${budget.commandMs} ms command,` +
-      ` ${budget.allocationCount} records${privateWindow ? ", private window: no file" : ""})`,
+      ` ${budget.allocationCount} records)`,
   );
 
   return { report, stop };

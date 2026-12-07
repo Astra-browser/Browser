@@ -76,9 +76,13 @@ ASTRA_VERSION="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"?([^"#
 
 [ -x "$STAGE/firefox" ] || die "no staged build at $STAGE — run tools/package-release.sh first"
 STAGE_VERSION="$(sed -nE 's/^version: //p' "$STAGE/BUILD.txt" | head -n1 | tr -d '[:space:]')"
-[ "$STAGE_VERSION" = "$ASTRA_VERSION" ] || die "staged build is $STAGE_VERSION but branding says $ASTRA_VERSION — rebuild first"
+[ "$STAGE_VERSION" = "$ASTRA_VERSION" ] || die "staged build is $STAGE_VERSION but branding says $ASTRA_VERSION - rebuild first"
 
-command -v nfpm >/dev/null 2>&1 || die "nfpm not in PATH (https://nfpm.goreleaser.com/install/ — this release used v2.48.0)"
+command -v node >/dev/null 2>&1 || die "node is required for the release absence audit"
+echo "== release absence audit"
+node "$ROOT/tools/strict-absence.mjs" "$STAGE"
+
+command -v nfpm >/dev/null 2>&1 || die "nfpm not in PATH (https://nfpm.goreleaser.com/install/ - this release used v2.48.0)"
 [ "$(uname -m)" = "x86_64" ] || die "x86_64-only (running on $(uname -m))"
 
 echo "== payload from $STAGE (Astra $ASTRA_VERSION)"

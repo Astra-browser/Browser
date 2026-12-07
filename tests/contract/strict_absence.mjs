@@ -74,15 +74,18 @@ check(
 const packagers = [
   readFileSync(path.join("tools", "package-release.sh"), "utf8"),
   readFileSync(path.join("tools", "package-windows.ps1"), "utf8"),
+  readFileSync(path.join("tools", "package-alpha.sh"), "utf8"),
 ];
 check(
-  "both release packaging paths run the absence audit",
+  "every release packaging path runs the absence audit",
   packagers.every((text) => text.replaceAll("\\", "/").includes("tools/strict-absence.mjs")),
 );
 const linuxAuditLine =
   packagers[0].split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
 const windowsAuditLine =
   packagers[1].split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
+const alphaAuditLine =
+  packagers[2].split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
 check(
   "Linux packaging audits the selected dist",
   linuxAuditLine.includes("$DIST/bin") && !linuxAuditLine.includes("overlay"),
@@ -92,6 +95,14 @@ check(
   windowsAuditLine.includes("$app") &&
     !windowsAuditLine.includes("$Dist") &&
     !windowsAuditLine.includes("overlay"),
+);
+check(
+  "distro packaging audits the stage it consumes",
+  alphaAuditLine.includes("$STAGE") && !alphaAuditLine.includes("overlay"),
+);
+check(
+  "portable packaging invalidates the previous stage before its audit",
+  packagers[0].includes('rm -rf "$RELEASE/stage"'),
 );
 
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));

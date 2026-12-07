@@ -432,18 +432,21 @@ keeps function names, the function. Minified names are still a file and a line.
 
 With `ASTRA_STRICT` unset, nothing: the release build contains no branch, no
 chunk and no token. `node tests/contract/run-all.mjs --filter=strict_absence`,
-the release stage audit, and both release packaging paths
-(`tools/package-release.sh` and `tools/package-windows.ps1`, which run
-`tools/strict-absence.mjs` over the payload selected for the artifact) fail if
-the bundle carries one. The scanner reads every file under that tree, with no
-directory excluded, and a path it cannot read fails the audit. A clean verdict
-means every required byte was inspected.
+the release stage audit, and every release packaging path
+(`tools/package-release.sh`, `tools/package-windows.ps1` and
+`tools/package-alpha.sh`, which run `tools/strict-absence.mjs` over the payload
+selected for the artifact) fail if the bundle carries one. The portable
+packager removes the previous stage before its audit, and the distro packager
+audits the stage it consumes, so a refused audit cannot leave a packageable
+tree behind. The scanner reads every file under that tree, with no directory
+excluded, and a path it cannot read fails the audit. A clean verdict means
+every required byte was inspected.
 
 With the instrument armed it adds one `performance.now()` pair around each
 Host API call, one timer and one `requestAnimationFrame` callback per frame,
 and one bounded record per sampled frame. It never sleeps, never delays a
 frame, never changes the bridge's result, and rethrows every Host error
-unchanged. A private window keeps samples in memory and writes no file.
+unchanged. A private window records no samples and writes no file.
 
 ### How to read a report
 

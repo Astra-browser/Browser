@@ -57,18 +57,13 @@ afterEach(() => {
 });
 
 describe("strict private-window detection", () => {
-  it("uses PrivateBrowsingUtils when the markers are absent and writes no file", async () => {
+  it("does not arm and writes no file when PrivateBrowsingUtils reports private", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const io = fakeWindow(null, (win) => win !== null);
     const handle = startChromeStrict(new Bridge({ mode: "mock" }));
-    expect(handle).not.toBeNull();
-
-    const report = await handle?.report();
-    expect(report?.privateWindow).toBe(true);
-    expect(report?.dumpPath).toBeNull();
+    expect(handle).toBeNull();
     expect(io.writeUTF8).not.toHaveBeenCalled();
     expect(io.write).not.toHaveBeenCalled();
-    handle?.stop();
   });
 
   it("writes the report for a non-private window", async () => {
@@ -87,13 +82,11 @@ describe("strict private-window detection", () => {
     handle?.stop();
   });
 
-  it("keeps the marker check as the first private signal", async () => {
+  it("keeps the marker check as the first private signal", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const io = fakeWindow("temporary", () => false);
     const handle = startChromeStrict(new Bridge({ mode: "mock" }));
-    const report = await handle?.report();
-    expect(report?.privateWindow).toBe(true);
+    expect(handle).toBeNull();
     expect(io.writeUTF8).not.toHaveBeenCalled();
-    handle?.stop();
   });
 });

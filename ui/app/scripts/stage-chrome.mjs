@@ -110,19 +110,23 @@ if (failures.length) {
 // A debug bundle sets VITE_ASTRA_STRICT=1 and intentionally carries the
 // instrument. Every other build is the release/staged bundle and may not.
 if (process.env.VITE_ASTRA_STRICT !== "1") {
-  const found = [];
-  for (const rel of files) {
-    const text = await readFile(join(appDir, rel), "utf8");
-    for (const token of FORBIDDEN_TOKENS) {
-      if (text.includes(token)) found.push(`${rel}: ${token}`);
+  try {
+    const found = [];
+    for (const rel of files) {
+      const text = await readFile(join(appDir, rel), "utf8");
+      for (const token of FORBIDDEN_TOKENS) {
+        if (text.includes(token)) found.push(`${rel}: ${token}`);
+      }
     }
-  }
-  if (found.length) {
+    if (found.length) {
+      throw new Error(
+        `stage-chrome: release bundle carries a debug/runtime reference:\n  - ${found.join("\n  - ")}` +
+          `\nstage-chrome: rejected app tree removed; rebuild before staging or packaging`,
+      );
+    }
+  } catch (error) {
     await rm(appDir, { recursive: true, force: true });
-    throw new Error(
-      `stage-chrome: release bundle carries a debug/runtime reference:\n  - ${found.join("\n  - ")}` +
-        `\nstage-chrome: rejected app tree removed; rebuild before staging or packaging`,
-    );
+    throw error;
   }
 }
 

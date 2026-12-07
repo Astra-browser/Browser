@@ -239,6 +239,8 @@ describe("report", () => {
       longTasksSupported: false,
       droppedFrames: 4,
       droppedCommands: 1,
+      droppedBlocking: 0,
+      droppedLongTasks: 0,
       dumpPath: "/tmp/astra-strict.json",
     });
 
@@ -249,10 +251,47 @@ describe("report", () => {
       commands: 1,
       droppedFrames: 4,
       droppedCommands: 1,
+      droppedBlocking: 0,
+      droppedLongTasks: 0,
     });
     expect(report.blocking).toHaveLength(1);
     expect(report.budget.frameMs).toBe(8);
     expect(JSON.parse(JSON.stringify(report)).dumpPath).toBe("/tmp/astra-strict.json");
+  });
+
+  it("reports drops from the blocking and long-task logs", () => {
+    const caps = recordCaps(STRICT_BUDGET);
+    const blocking = makeBlockingLog(STRICT_BUDGET);
+    const longTasks = makeLongTaskLog(STRICT_BUDGET);
+    for (let index = 0; index < caps.blocking + 1; index += 1) {
+      blocking.push({
+        at: index,
+        kind: "frame",
+        durationMs: 1,
+        budgetMs: 8,
+        command: null,
+        caller: null,
+      });
+    }
+    for (let index = 0; index < caps.longTasks + 1; index += 1) {
+      longTasks.push({ durationMs: 1 });
+    }
+    const report = buildReport({
+      mode: "host",
+      privateWindow: false,
+      frames: [],
+      commands: [],
+      blocking: blocking.values,
+      longTasks: longTasks.values,
+      longTasksSupported: true,
+      droppedFrames: 0,
+      droppedCommands: 0,
+      droppedBlocking: blocking.dropped,
+      droppedLongTasks: longTasks.dropped,
+      dumpPath: null,
+    });
+    expect(report.retained.droppedBlocking).toBe(1);
+    expect(report.retained.droppedLongTasks).toBe(1);
   });
 
   it("formats the summary with frames, blocking and the JSON path", () => {
@@ -275,6 +314,8 @@ describe("report", () => {
       longTasksSupported: false,
       droppedFrames: 0,
       droppedCommands: 0,
+      droppedBlocking: 0,
+      droppedLongTasks: 0,
       dumpPath: "/tmp/astra-strict.json",
     });
     const lines = formatReport(report).join("\n");

@@ -101,6 +101,8 @@ export interface StrictReport {
     readonly commands: number;
     readonly droppedFrames: number;
     readonly droppedCommands: number;
+    readonly droppedBlocking: number;
+    readonly droppedLongTasks: number;
   };
   readonly frames: ReturnType<typeof summarizeFrames>;
   readonly commands: ReturnType<typeof summarizeCommands>;
@@ -119,6 +121,8 @@ export interface ReportInput {
   readonly longTasksSupported: boolean;
   readonly droppedFrames: number;
   readonly droppedCommands: number;
+  readonly droppedBlocking: number;
+  readonly droppedLongTasks: number;
   readonly dumpPath: string | null;
 }
 
@@ -134,6 +138,8 @@ export function buildReport(input: ReportInput): StrictReport {
       commands: input.commands.length,
       droppedFrames: input.droppedFrames,
       droppedCommands: input.droppedCommands,
+      droppedBlocking: input.droppedBlocking,
+      droppedLongTasks: input.droppedLongTasks,
     },
     frames: summarizeFrames(input.frames, STRICT_BUDGET.frameMs),
     commands: summarizeCommands(input.commands),

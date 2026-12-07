@@ -70,6 +70,7 @@ command -v node >/dev/null 2>&1 || {
   exit 1
 }
 echo "== release absence audit"
+rm -rf "$RELEASE/stage"
 node "$ROOT/tools/strict-absence.mjs" "$DIST/bin"
 
 echo "== packaging manifest fixes"
