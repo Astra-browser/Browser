@@ -134,6 +134,12 @@ function skipInterpolation(source, i) {
       previous = ")";
       continue;
     }
+    const operator = readOperator(source, i);
+    if (operator) {
+      previous = operator;
+      i += operator.length;
+      continue;
+    }
     if (/[A-Za-z_$]/.test(ch)) {
       let end = i + 1;
       while (end < source.length && IDENT_PART.test(source[end])) end += 1;
@@ -352,7 +358,15 @@ function canonical(tokens, from, to) {
     const token = tokens[i];
     if (token.newlineBefore && previous) {
       const restricted = RESTRICTED.has(previous.text);
-      const startsPrefix = token.type === "punct" && ASI_PREFIX.has(token.text);
+      const endsExpression =
+        previous.type === "ident" ||
+        previous.type === "number" ||
+        previous.type === "string" ||
+        previous.type === "template" ||
+        previous.type === "regex" ||
+        (previous.type === "punct" && (previous.text === ")" || previous.text === "]"));
+      const startsPrefix =
+        token.type === "punct" && ASI_PREFIX.has(token.text) && endsExpression;
       if (restricted || startsPrefix) parts.push("\n");
     }
     if (token.type === "punct" && token.text === ",") {

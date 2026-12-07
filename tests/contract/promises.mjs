@@ -166,6 +166,36 @@ writeFileSync(join(increment.root, "tests/a.mjs"), INCREMENT_VARIANT);
 const incrementRun = run(increment.root);
 check("moving ++ across a line break changes the promise", incrementRun.status === 1, output(incrementRun));
 
+const ASSIGN = [
+  'describe("assigns", () => {',
+  '  it("assigns", () => {',
+  "    let y = 0;",
+  "    const value = ++y;",
+  '    check("assign value", value === 1);',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const ASSIGN_SPLIT = ASSIGN.replace("const value = ++y", "const value =\n      ++y");
+const assign = locked(ASSIGN, "assigns");
+check("an increment assignment locks", assign.added.status === 0, output(assign.added));
+writeFileSync(join(assign.root, "tests/a.mjs"), ASSIGN_SPLIT);
+const assignRun = run(assign.root);
+check("a line break before a prefix increment keeps the promise", assignRun.status === 0, output(assignRun));
+
+const OPERATOR_TEMPLATE = [
+  'describe("templates", () => {',
+  '  it("division after increment", () => {',
+  '    check("template value", `${x++ / 2}` === "1.5");',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const operatorTemplate = locked(OPERATOR_TEMPLATE, "division after increment");
+check("an operator inside a template substitution locks", operatorTemplate.added.status === 0, output(operatorTemplate.added));
+const operatorTemplateRun = run(operatorTemplate.root);
+check("the operator template promise verifies", operatorTemplateRun.status === 0, output(operatorTemplateRun));
+
 function operatorSource(condition) {
   return [
     'describe("operators", () => {',
