@@ -18,12 +18,14 @@ use chrono::NaiveDate;
 pub const WEEKDAY_SATURDAY: u32 = 6;
 
 /// The default week start (Monday), matching the base snapshot.
+#[must_use]
 pub const fn week_start_monday() -> u32 {
     1
 }
 
 /// Parse a strict `YYYY-MM-DD` day. Shapes that parse but are not the day
 /// they claim (e.g. `2027-02-29`) are rejected.
+#[must_use]
 pub fn parse_day(day: &str) -> Option<NaiveDate> {
     let bytes = day.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
@@ -42,20 +44,23 @@ pub fn parse_day(day: &str) -> Option<NaiveDate> {
 }
 
 /// Format a date as `YYYY-MM-DD`.
+#[must_use]
 pub fn format_day(at: NaiveDate) -> String {
     at.format("%Y-%m-%d").to_string()
 }
 
 /// Weekday number, 0 = Sunday .. 6 = Saturday.
+#[must_use]
 pub fn weekday_of(at: NaiveDate) -> u32 {
     at.format("%w").to_string().parse().unwrap_or(0)
 }
 
 /// Add `count` (negative allowed) calendar days.
+#[must_use]
 pub fn add_days(day: &str, count: i64) -> Option<String> {
     let at = parse_day(day)?;
     let shifted = if count >= 0 {
-        at.checked_add_days(chrono::Days::new(count as u64))?
+        at.checked_add_days(chrono::Days::new(count.cast_unsigned()))?
     } else {
         at.checked_sub_days(chrono::Days::new(count.unsigned_abs()))?
     };
@@ -68,16 +73,18 @@ fn forward_to(day: &str, weekday: u32) -> Option<i64> {
     let at = parse_day(day)?;
     let current = weekday_of(at);
     let delta = (weekday + 7 - current) % 7;
-    Some(if delta == 0 { 7 } else { delta as i64 })
+    Some(if delta == 0 { 7 } else { i64::from(delta) })
 }
 
 /// The next occurrence of `weekday` (0 = Sunday .. 6 = Saturday) after `day`.
+#[must_use]
 pub fn next_weekday(day: &str, weekday: u32) -> Option<String> {
     add_days(day, forward_to(day, weekday)?)
 }
 
 /// The start of the week after this one, for a locale whose weeks start on
 /// `starts_on` (0 = Sunday .. 6 = Saturday).
+#[must_use]
 pub fn next_week(day: &str, starts_on: u32) -> Option<String> {
     add_days(day, forward_to(day, starts_on % 7)?)
 }

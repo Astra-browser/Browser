@@ -54,6 +54,7 @@ impl EventChannel {
     pub const WORK_HUMAN_CHANGED: Self = Self("astra:work-human-changed");
     pub const WORK_MODELS_CHANGED: Self = Self("astra:work-models-changed");
 
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         self.0
     }
@@ -67,6 +68,7 @@ pub struct HostEvent {
 }
 
 impl HostEvent {
+    #[must_use]
     pub fn new(channel: EventChannel, payload: serde_json::Value) -> Self {
         Self {
             channel: channel.as_str(),

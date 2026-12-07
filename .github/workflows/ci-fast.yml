@@ -79,6 +79,27 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/setup-windows.ps1 -DryRun
+  rust-lints:
+    # #122: the Rust crates are gated the same way TypeScript is (ADR-0001,
+    # ADR-0002). The strict set lives in Cargo.toml `[workspace.lints]`, every
+    # crate opts in, and `-D warnings` turns a single warning into a failure.
+    # No baseline, no crate-root allow, no engine build: this is a
+    # first-party-workspace check over crates/ only.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+  rust-lints-windows:
+    # The Ubuntu job never compiles `#[cfg(windows)]` code, including the Win32
+    # FFI module that carries the one `unsafe_code` exception. This run checks
+    # the same set on the Windows target so that code cannot drift unseen.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
   docs-check:
     # Docs stay reachable: every doc is indexed in docs/README.md or cited by
     # name in the repo (tools/docs-check.mjs). Sediment fails the build.

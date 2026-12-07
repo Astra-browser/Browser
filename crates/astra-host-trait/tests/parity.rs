@@ -174,12 +174,11 @@ fn handle_req(state: &mut PeerState, req: &Envelope) -> Envelope {
         }
         CMD_TABS_NAVIGATE => match state.tabs.get_mut(get("id")) {
             Some(tab) => {
-                tab.url = req
-                    .payload
+                req.payload
                     .get("input")
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .to_owned();
+                    .clone_into(&mut tab.url);
                 res_ok(id, json!({"admission": state.admit()}))
             }
             None => no_such_tab(id, get("id")),
@@ -676,7 +675,7 @@ async fn events_fan_out_on_both_hosts() {
         EventChannel::TAB_CHANGED,
         json!({"id": "tab-1", "url": "https://example.invalid/"}),
     );
-    mock.emit(event.clone());
+    mock.emit(&event);
     peer.emit(event.clone());
 
     let mock_got = tokio::task::spawn_blocking(move || {

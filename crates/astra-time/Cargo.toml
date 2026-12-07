@@ -16,3 +16,6 @@ thiserror = "2"
 astra-notes = { path = "../astra-notes" }
 astra-tasks = { path = "../astra-tasks" }
 tempfile = "3"
+
+[lints]
+workspace = true

@@ -10,6 +10,7 @@
 
 use crate::settings::{validate, SettingsError, KNOWN_SETTINGS};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 use thiserror::Error;
 
 /// Outcome of migrating one persisted settings map.
@@ -34,6 +35,7 @@ pub enum SettingsExtError {
 }
 
 /// Snapshot of every known key mapped to its registry default.
+#[must_use]
 pub fn defaults() -> BTreeMap<String, String> {
     KNOWN_SETTINGS
         .iter()
@@ -44,7 +46,10 @@ pub fn defaults() -> BTreeMap<String, String> {
 /// Fill `partial` with defaults for every missing known key.
 ///
 /// Unknown keys are preserved untouched; use [`migrate`] to drop them.
-pub fn apply_defaults(partial: &HashMap<String, String>) -> BTreeMap<String, String> {
+#[must_use]
+pub fn apply_defaults<S: BuildHasher>(
+    partial: &HashMap<String, String, S>,
+) -> BTreeMap<String, String> {
     let mut merged = defaults();
     for def in KNOWN_SETTINGS {
         if let Some(value) = partial.get(def.key) {
@@ -63,7 +68,9 @@ pub fn apply_defaults(partial: &HashMap<String, String>) -> BTreeMap<String, Str
 /// Validate every entry of `values` against the registry.
 ///
 /// Returns the first error encountered.
-pub fn validate_all(values: &HashMap<String, String>) -> Result<(), SettingsExtError> {
+pub fn validate_all<S: BuildHasher>(
+    values: &HashMap<String, String, S>,
+) -> Result<(), SettingsExtError> {
     // Sort keys for deterministic error reporting.
     let mut keys: Vec<&String> = values.keys().collect();
     keys.sort();
@@ -79,7 +86,8 @@ pub fn validate_all(values: &HashMap<String, String>) -> Result<(), SettingsExtE
 
 /// Migrate a persisted map: drop unknown keys, reset invalid values to
 /// defaults, and fill in missing keys with defaults.
-pub fn migrate(raw: &HashMap<String, String>) -> MigrationReport {
+#[must_use]
+pub fn migrate<S: BuildHasher>(raw: &HashMap<String, String, S>) -> MigrationReport {
     let mut merged = defaults();
     let mut dropped_unknown = Vec::new();
     let mut reset_invalid = Vec::new();
@@ -217,7 +225,7 @@ mod tests {
     fn migrate_empty_map_yields_pure_defaults() {
         let report = migrate(&HashMap::new());
         assert_eq!(report.merged, defaults());
-        assert!(report.dropped_unknown.is_empty());
-        assert!(report.reset_invalid.is_empty());
+        assert_eq!(report.dropped_unknown, Vec::<String>::new());
+        assert_eq!(report.reset_invalid, Vec::<String>::new());
     }
 }

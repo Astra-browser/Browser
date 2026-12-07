@@ -79,6 +79,7 @@ pub enum SettingsError {
 }
 
 /// Default value for a known key, or `None` for unknown keys.
+#[must_use]
 pub fn default_for(key: &str) -> Option<&'static str> {
     KNOWN_SETTINGS
         .iter()

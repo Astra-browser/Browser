@@ -77,6 +77,7 @@ impl StepEvent {
     }
 
     /// Attach machine-readable detail (tool JSON, approval id, ...).
+    #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
@@ -123,6 +124,7 @@ pub struct StepStream {
 
 impl StepStream {
     /// Empty stream.
+    #[must_use]
     pub fn new() -> Self {
         Self { events: Vec::new() }
     }
@@ -142,21 +144,25 @@ impl StepStream {
     }
 
     /// Number of events appended.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.events.len()
     }
 
     /// True when no events have been appended.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }
 
     /// All events in sequence order.
+    #[must_use]
     pub fn events(&self) -> &[StepEvent] {
         &self.events
     }
 
     /// Latest event, if any.
+    #[must_use]
     pub fn last(&self) -> Option<&StepEvent> {
         self.events.last()
     }

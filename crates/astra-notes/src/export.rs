@@ -122,7 +122,7 @@ impl NoteLibrary {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&path, &note.body)?;
-        let meta = self.stat(&normalized, &path)?;
+        let meta = Self::stat(&normalized, &path)?;
         store.note_upsert(&meta.rel, &meta.hash, meta.mtime, &meta.title)?;
         Ok(())
     }
