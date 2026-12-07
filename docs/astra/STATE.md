@@ -96,7 +96,8 @@ worktree and the ticket forbids an engine build.
 `tools/check-fast.mjs`. It resolves the changed set from `git merge-base` with
 `origin/main` (or local `main` when there is no remote) plus untracked files,
 unions in `out/check-fast/failures.json` (the stored list is capped at 500
-entries only when written; every current changed file is always checked), and
+entries only when written; all changed files remain eligible for grouping, but
+only files with supported paths and extensions are checked), and
 applies the frame's rules to that set: typecheck (svelte-check over a
 temporary tsconfig limited to the changed `ui/app/src` files), eslint,
 stylelint, prettier, `no-any` and `corrections`. It never runs vitest, knip or
