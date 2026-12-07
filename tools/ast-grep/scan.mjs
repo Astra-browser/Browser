@@ -6,7 +6,7 @@
 // (tools/no-any.mjs, tools/comment-rules.mjs) own discovery and reporting; this
 // module owns the binary, the Svelte pre-pass and the finding shape.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,31 +92,42 @@ function tagEnd(source, open) {
 }
 
 function htmlComments(source) {
-  const scripts = [];
+  const ranges = [];
   let at = 0;
   while (at < source.length) {
-    const open = findTag(source, "script", at);
-    if (open === -1) break;
-    const openEnd = tagEnd(source, open);
-    if (openEnd === -1) break;
-    const close = findTag(source, "/script", openEnd);
-    if (close === -1) break;
-    scripts.push([openEnd + 1, close]);
-    at = source.indexOf(">", close) + 1 || source.length;
-  }
-  const ranges = [];
-  at = 0;
-  while (at < source.length) {
-    const open = source.indexOf("<!--", at);
-    if (open === -1) break;
-    if (inside(scripts, open)) {
-      const body = scripts.find(([a, b]) => open >= a && open < b);
-      at = body ? body[1] : open + 1;
+    const comment = source.indexOf("<!--", at);
+    const script = findTag(source, "script", at);
+    const style = findTag(source, "style", at);
+    const brace = source.indexOf("{", at);
+    const next = Math.min(
+      comment === -1 ? source.length : comment,
+      script === -1 ? source.length : script,
+      style === -1 ? source.length : style,
+      brace === -1 ? source.length : brace,
+    );
+    if (next === source.length) break;
+    if (next === comment) {
+      const close = source.indexOf("-->", next + 4);
+      ranges.push([next, close === -1 ? source.length : close + 3]);
+      at = close === -1 ? source.length : close + 3;
       continue;
     }
-    const close = source.indexOf("-->", open + 4);
-    ranges.push([open, close === -1 ? source.length : close + 3]);
-    at = close === -1 ? source.length : close + 3;
+    if (next === script || next === style) {
+      const openEnd = tagEnd(source, next);
+      if (openEnd === -1) {
+        at = next + 1;
+        continue;
+      }
+      const close = findTag(source, next === script ? "/script" : "/style", openEnd);
+      if (close === -1) {
+        at = next + 1;
+        continue;
+      }
+      at = source.indexOf(">", close) + 1 || source.length;
+      continue;
+    }
+    const end = closingBrace(source, next);
+    at = end === -1 ? next + 1 : end + 1;
   }
   return ranges;
 }
@@ -143,7 +154,7 @@ function lineCommentStart(source, from, to) {
       lastWord = "";
       continue;
     }
-    if (ch === "/" && source[at + 1] === "/") {
+    if (ch === "/" && source[at + 1] === "/" && !/https?:$/.test(source.slice(Math.max(0, at - 6), at))) {
       lineComment = at;
       const newline = source.indexOf("\n", at + 2);
       if (newline === -1 || newline >= to) break;
@@ -179,6 +190,70 @@ function lineCommentStart(source, from, to) {
   return lineComment;
 }
 
+function commentBodies(source) {
+  const bodies = [];
+  let quote = null;
+  let last = "";
+  let lastWord = "";
+  for (let at = 0; at < source.length; at += 1) {
+    const ch = source[at];
+    if (quote) {
+      if (ch === "\\") at += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      last = ch;
+      lastWord = "";
+      continue;
+    }
+    if (ch === "/" && source[at + 1] === "/" && !/https?:$/.test(source.slice(Math.max(0, at - 6), at))) {
+      const end = source.indexOf("\n", at);
+      bodies.push(source.slice(at, end === -1 ? source.length : end));
+      at = end === -1 ? source.length : end;
+      continue;
+    }
+    if (ch === "/" && source[at + 1] === "*") {
+      const end = source.indexOf("*/", at + 2);
+      bodies.push(source.slice(at, end === -1 ? source.length : end + 2));
+      at = end === -1 ? source.length : end + 1;
+      continue;
+    }
+    if (ch === "#" && (at === 0 || /\s/.test(source[at - 1]))) {
+      const end = source.indexOf("\n", at);
+      bodies.push(source.slice(at, end === -1 ? source.length : end));
+      at = end === -1 ? source.length : end;
+      continue;
+    }
+    if (ch === "<" && source.startsWith("<!--", at)) {
+      const end = source.indexOf("-->", at + 4);
+      bodies.push(source.slice(at, end === -1 ? source.length : end + 3));
+      at = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    if (ch === "/" && (last === "" || REGEX_PRECEDERS.includes(last) || REGEX_KEYWORDS.has(lastWord))) {
+      at = skipRegex(source, at) - 1;
+      last = "/";
+      lastWord = "";
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = at + 1;
+      while (end < source.length && /[\w$]/.test(source[end])) end += 1;
+      lastWord = source.slice(at, end);
+      last = source[end - 1];
+      at = end - 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) {
+      last = ch;
+      lastWord = "";
+    }
+  }
+  return bodies;
+}
+
 function skipRegex(source, start) {
   let at = start + 1;
   let inClass = false;
@@ -202,11 +277,15 @@ function skipRegex(source, start) {
 
 /** Index of the `}` that closes the `{` at `start`, or -1. */
 function closingBrace(source, start) {
-  let depth = 0;
+  const directive =
+    /^\{\s*(?:#if|#each|#await|#key|#snippet|:else\s+if|:then|:catch|@html|@const|@debug|@render|@attach)\s+/.exec(
+      source.slice(start),
+    );
+  let depth = directive ? 1 : 0;
   let quote = null;
-  let last = "{";
+  let last = directive ? "" : "{";
   let lastWord = "";
-  for (let at = start; at < source.length; at += 1) {
+  for (let at = directive ? start + directive[0].length : start; at < source.length; at += 1) {
     const ch = source[at];
     if (quote) {
       if (ch === "\\") at += 1;
@@ -219,7 +298,7 @@ function closingBrace(source, start) {
       lastWord = "";
       continue;
     }
-    if (ch === "/" && source[at + 1] === "/") {
+    if (ch === "/" && source[at + 1] === "/" && !/https?:$/.test(source.slice(Math.max(0, at - 6), at))) {
       while (at < source.length && source[at] !== "\n") at += 1;
       continue;
     }
@@ -367,7 +446,7 @@ export function extractSvelte(source) {
       out[end] = ";";
     } else {
       const directive =
-        /^(\s*(?:#if|#each|#await|#key|:else\s+if|:then|:catch|@html|@const|@debug|@render)\s+)/.exec(inner);
+        /^(\s*(?:#if|#each|#await|#key|:else\s+if|:then|:catch|@html|@const|@debug|@render|@attach)\s+)/.exec(inner);
       if (directive) {
         copy(start + 1 + directive[0].length, end);
         out[end] = ";";
@@ -453,7 +532,8 @@ export function scanFiles({ files, rules, root = ROOT }) {
   const base = join(ROOT, "sgconfig.yml");
   const wanted = (ruleId) => rules.some((prefix) => ruleId.startsWith(prefix));
   for (const file of files) {
-    if (INLINE_IGNORE.test(readFileSync(file, "utf8"))) {
+    const source = readFileSync(file, "utf8");
+    if (commentBodies(source).some((body) => INLINE_IGNORE.test(body))) {
       throw new Error(`inline suppression is not allowed: ${relative(root, file)}`);
     }
   }
@@ -480,6 +560,14 @@ export function scanFiles({ files, rules, root = ROOT }) {
       }
       return list;
     });
+    for (const target of targets) {
+      const info = statSync(target.path);
+      if (info.size <= 3_000_000) continue;
+      const lines = readFileSync(target.path, "utf8").split("\n").length;
+      if (lines > 200_000) {
+        throw new Error(`ast-grep skips ${target.path}: ${info.size} bytes and ${lines} lines`);
+      }
+    }
     const findings = [];
     for (const batch of chunks(targets, 120)) {
       const result = spawnSync(

@@ -288,7 +288,7 @@ check(
   scanFiles({ files: [terminal], rules: ["adr-0001-"] }).some((finding) => finding.rule === "any"),
 );
 
-const terminator = fixture("src/Terminator.svelte", "<!-- TODO: close */ then more -->\n");
+const terminator = fixture("src/Terminator.svelte", "<!-- close */ TODO: remove this -->\n");
 check(
   "an internal comment terminator does not hide the marker",
   scanFiles({ files: [terminator], rules: ["adr-0002-"] }).some(
@@ -397,7 +397,7 @@ check(
 
 const blockState = fixture(
   "src/BlockState.svelte",
-  '<script lang="ts">\n/* explanation\n*/ const value: any = 1;</script>\n',
+  '<script lang="ts">\n/* explanation\n// explanation */ const value: any = 1;</script>\n',
 );
 check(
   "a block comment opened on a previous line is not rewritten as a line comment",
@@ -437,6 +437,78 @@ check(
   scanFiles({ files: [expressionStyle], rules: ["adr-0001-"] }).some(
     (finding) => finding.rule === "any" && finding.line === 1,
   ),
+);
+
+const ifRegex = fixture(
+  "src/IfRegex.svelte",
+  "{#if /[}]/.test(value) && (value as any)}ok{/if}\n",
+);
+check(
+  "a regex in a block condition does not stop the scan",
+  scanFiles({ files: [ifRegex], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 1,
+  ),
+);
+
+const attach = fixture(
+  "src/Attach.svelte",
+  "<div {@attach setup /* TODO: remove this */}></div>\n",
+);
+check(
+  "an attachment payload is scanned for markers",
+  scanFiles({ files: [attach], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker" && finding.line === 1,
+  ),
+);
+
+const cssString = fixture(
+  "src/CssString.svelte",
+  '<style>p::before { content: "<!-- TODO: nope -->"; }</style>\n',
+);
+check(
+  "a CSS string is not a TypeScript comment",
+  scanFiles({ files: [cssString], rules: ["adr-0002-"] }).length === 0,
+);
+
+const cssUrl = fixture(
+  "src/CssUrl.svelte",
+  "<style>p { background: url(https://example.test/x); }</style><p>{value as any}</p>\n",
+);
+check(
+  "a CSS URL does not stop expression scanning",
+  scanFiles({ files: [cssUrl], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 1,
+  ),
+);
+
+const ignoreString = fixture(
+  "src/IgnoreString.ts",
+  'export const name = "ast-grep-" + "ignore";\n',
+);
+check(
+  "suppression text in a string is not rejected",
+  scanFiles({ files: [ignoreString], rules: ["adr-0001-"] }).length === 0,
+);
+
+const fakeScript = fixture(
+  "src/FakeScript.svelte",
+  "<!-- <script> -->\n<!-- TODO: remove -->\n<script>const value: any = 1;</script>\n",
+);
+const fakeScriptFindings = scanFiles({ files: [fakeScript], rules: ["adr-0001-", "adr-0002-"] });
+check(
+  "a script tag in a comment does not hide real comments",
+  fakeScriptFindings.some((finding) => finding.rule === "unreferenced-marker" && finding.line === 2) &&
+    fakeScriptFindings.some((finding) => finding.rule === "any" && finding.line === 3),
+  JSON.stringify(fakeScriptFindings),
+);
+
+const commentInExpression = fixture(
+  "src/CommentInExpression.svelte",
+  "<p>{'<!-- TODO: nope -->'}</p>\n",
+);
+check(
+  "a comment in a markup expression is not a markup comment",
+  scanFiles({ files: [commentInExpression], rules: ["adr-0002-"] }).length === 0,
 );
 
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
