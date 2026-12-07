@@ -112,13 +112,41 @@ check(
   "distro packaging holds a shared stage lock",
   packagers[2].includes("flock -s 9"),
 );
+const windowsLines = packagers[1].split(/\r?\n/);
+const manifestAssignIndex = windowsLines.findIndex(
+  (line) => line.includes("$manifest = Join-Path") && line.includes("windows-package.json"),
+);
+const manifestRemoveIndex = windowsLines.findIndex(
+  (line, index) => index > manifestAssignIndex && line.includes("Remove-Item $manifest"),
+);
+const stagingIndex = windowsLines.findIndex((line) => line.includes("== staging"));
 check(
-  "Windows packaging invalidates the previous manifest",
-  packagers[1].includes("windows-package.json") && packagers[1].includes("Remove-Item"),
+  "Windows packaging removes the previous manifest before staging",
+  manifestAssignIndex !== -1 &&
+    manifestRemoveIndex > manifestAssignIndex &&
+    stagingIndex > manifestRemoveIndex,
+);
+const auditIndex = windowsLines.findIndex((line) => line.includes("strict-absence.mjs"));
+const failIndex = windowsLines.findIndex(
+  (line, index) => index > auditIndex && line.includes("$LASTEXITCODE -ne 0"),
+);
+const throwIndex = windowsLines.findIndex(
+  (line, index) => index > failIndex && line.includes("staged release payload"),
+);
+const stageCleanupIndex = windowsLines.findIndex(
+  (line, index) =>
+    index > failIndex && index < throwIndex && line.includes("Remove-Item $stageRoot"),
 );
 check(
-  "Windows packaging removes a rejected stage",
-  packagers[1].includes("Remove-Item $stageRoot"),
+  "Windows packaging removes a rejected stage before throwing",
+  auditIndex !== -1 &&
+    failIndex > auditIndex &&
+    stageCleanupIndex > failIndex &&
+    throwIndex > stageCleanupIndex,
+);
+check(
+  "Windows packaging serializes runs per output directory",
+  packagers[1].includes(".packaging.lock") && packagers[1].includes("Remove-Item $lockDir"),
 );
 
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));

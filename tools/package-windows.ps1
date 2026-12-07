@@ -47,11 +47,23 @@ if (-not $Version) {
 
 $name = "Astra-$Version-windows-x86_64"
 $release = New-Item -ItemType Directory -Force -Path $Out
+$lockDir = Join-Path $Out '.packaging.lock'
+if (Test-Path $lockDir) {
+    throw "package-windows: another run is packaging $Out; remove $lockDir if stale"
+}
+New-Item -ItemType Directory -Path $lockDir | Out-Null
+trap {
+    Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    break
+}
 $stageRoot = Join-Path $Out 'stage-windows'
 $app = Join-Path $stageRoot 'Astra'
 if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $app | Out-Null
-Remove-Item (Join-Path $Out 'windows-package.json') -Force -ErrorAction SilentlyContinue
+$manifest = Join-Path $Out 'windows-package.json'
+if (Test-Path $manifest) {
+    Remove-Item $manifest -Force -ErrorAction Stop
+}
 
 Write-Host "== staging $Dist -> $app"
 # /MIR gives a fresh tree; /NFL /NDL keep the console readable, /NJH /NJS
@@ -240,3 +252,4 @@ if (-not $KeepStage) {
     Remove-Item $stageRoot -Recurse -Force
 }
 Write-Host "== package $name in $Out"
+Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue
