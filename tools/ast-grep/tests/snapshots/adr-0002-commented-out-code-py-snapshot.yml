@@ -6,6 +6,30 @@ snapshots:
       style: primary
       start: 0
       end: 12
+  "# from pathlib import Path;\n":
+    labels:
+    - source: "# from pathlib import Path;"
+      style: primary
+      start: 0
+      end: 27
+  "# if ready:\n#     return value\n":
+    labels:
+    - source: "# if ready:"
+      style: primary
+      start: 0
+      end: 11
+  "# import os;\n":
+    labels:
+    - source: "# import os;"
+      style: primary
+      start: 0
+      end: 12
+  "# import sys;\n":
+    labels:
+    - source: "# import sys;"
+      style: primary
+      start: 0
+      end: 13
   "# return value;\n":
     labels:
     - source: "# return value;"

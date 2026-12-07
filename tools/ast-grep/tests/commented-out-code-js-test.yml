@@ -15,3 +15,7 @@ invalid:
     // import { first } from './first';
   - |
     // export { first };
+  - |
+    // const { a } = obj;
+  - |
+    // const [b] = xs;

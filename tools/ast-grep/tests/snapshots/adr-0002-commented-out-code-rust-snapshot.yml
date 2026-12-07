@@ -1,11 +1,29 @@
 id: adr-0002-commented-out-code-rust
 snapshots:
+  "// count += 1;\n":
+    labels:
+    - source: // count += 1;
+      style: primary
+      start: 0
+      end: 14
+  "// enum Old {\n// }\n":
+    labels:
+    - source: // enum Old {
+      style: primary
+      start: 0
+      end: 13
   "// fn old() {}\n":
     labels:
     - source: // fn old() {}
       style: primary
       start: 0
       end: 14
+  "// let mut count = 0;\n":
+    labels:
+    - source: // let mut count = 0;
+      style: primary
+      start: 0
+      end: 21
   "// let old = 1;\n":
     labels:
     - source: // let old = 1;

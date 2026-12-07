@@ -127,7 +127,9 @@ jobs:
   contract-suites:
     # Every tests/contract/*.mjs suite, discovered by run-all.mjs (no hand
     # registry). A suite that exits 2 is an environment SKIP; any other
-    # non-zero exit fails the job. No engine build or node_modules needed.
+    # non-zero exit fails the job. No engine build is needed. The ast-grep
+    # install is allowed to fail so the scanner-independent suites still run;
+    # the scanner-dependent suites then fail instead of silently skipping.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -135,6 +137,7 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
+        continue-on-error: true
       - run: node tests/contract/run-all.mjs
   contract-harness:
     # P1-T11: no-browser self-test of the geckodriver contract harness.

@@ -1,0 +1,9 @@
+id: adr-0002-commented-out-code-yaml
+valid:
+  - |
+    # this explains the code
+invalid:
+  - |
+    # const old = 1;
+  - |
+    # return value;

@@ -15,8 +15,8 @@ import { binaryName, extractSvelte, scanFiles } from "../../tools/ast-grep/scan.
 try {
   binaryName();
 } catch (error) {
-  console.log(`SKIP ast_grep_rules: ${error.message}`);
-  process.exit(2);
+  console.error(`FAIL ast_grep_rules: ${error.message}`);
+  process.exit(1);
 }
 
 const root = mkdtempSync(join(tmpdir(), "ast-grep-rules-"));
@@ -224,6 +224,53 @@ check(
   scanFiles({ files: [trailing], rules: ["adr-0002-"] }).some(
     (finding) => finding.rule === "unreferenced-marker" && finding.line === 1,
   ),
+);
+
+const regexDirective = fixture(
+  "src/RegexDirective.svelte",
+  "<p>{/abc[}]/.test(value) /* TODO: remove this */}</p>\n",
+);
+check(
+  "a regex literal starting with a letter is not a closing directive",
+  scanFiles({ files: [regexDirective], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker",
+  ),
+);
+
+const styleExpr = fixture(
+  "src/StyleExpr.svelte",
+  "<p>{'<style>/* TODO: example */</style>'}</p>\n<style>\n/* TODO: real */\n</style>\n",
+);
+const styleExprFindings = scanFiles({ files: [styleExpr], rules: ["adr-0002-"] });
+check(
+  "style-like text in a markup expression is not CSS",
+  styleExprFindings.length === 1 && styleExprFindings[0].line === 3,
+  JSON.stringify(styleExprFindings),
+);
+
+for (const spaces of ["       ", "              "]) {
+  const file = fixture(
+    `src/Snippet-${spaces.length}.svelte`,
+    `{#snippet cell(${spaces}\n  item: any\n)}<p>{item}</p>{/snippet}\n`,
+  );
+  const findings = scanFiles({ files: [file], rules: ["adr-0001-"] });
+  check(
+    `snippet tokens stay on their source line (${spaces.length} spaces)`,
+    findings.some((finding) => finding.rule === "any" && finding.line === 2),
+    JSON.stringify(findings),
+  );
+}
+
+const offset = fixture(
+  "src/Offset.svelte",
+  `${"\u0130".repeat(10)}\n<script lang="ts">\nconst value: any = 1;\n</script>\n<style>\n/* TODO: style */\n</style>\n`,
+);
+const offsetFindings = scanFiles({ files: [offset], rules: ["adr-0001-", "adr-0002-"] });
+check(
+  "lowercase offsets do not shift the script or style findings",
+  offsetFindings.some((finding) => finding.rule === "any" && finding.line === 3) &&
+    offsetFindings.some((finding) => finding.rule === "unreferenced-marker" && finding.line === 6),
+  JSON.stringify(offsetFindings),
 );
 
 finish("ast_grep_rules");

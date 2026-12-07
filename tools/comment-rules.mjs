@@ -382,7 +382,14 @@ function main(argv) {
       "unreferenced-marker": "unreferenced fix comment",
       "commented-out-code": "commented-out code",
     };
-    for (const finding of scanFiles({ files: scanned, rules: ["adr-0002-"], root })) {
+    let shapeFindings;
+    try {
+      shapeFindings = scanFiles({ files: scanned, rules: ["adr-0002-"], root });
+    } catch (error) {
+      console.error(`comment-rules: scanner unavailable: ${error.message}`);
+      process.exit(2);
+    }
+    for (const finding of shapeFindings) {
       findings.push({ ...finding, rule: labels[finding.rule] ?? finding.rule });
     }
   }

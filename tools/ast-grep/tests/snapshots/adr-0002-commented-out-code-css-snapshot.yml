@@ -1,0 +1,8 @@
+id: adr-0002-commented-out-code-css
+snapshots:
+  "/* const old = 1; */\n":
+    labels:
+    - source: /* const old = 1; */
+      style: primary
+      start: 0
+      end: 20

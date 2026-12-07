@@ -68,6 +68,13 @@ export function binaryName() {
   throw new Error("ast-grep is not installed; run `npm ci --prefix tools/ast-grep`");
 }
 
+function findTag(source, name, from) {
+  const pattern = new RegExp(`<${name}`, "ig");
+  pattern.lastIndex = from;
+  const match = pattern.exec(source);
+  return match ? match.index : -1;
+}
+
 function skipRegex(source, start) {
   let at = start + 1;
   let inClass = false;
@@ -117,7 +124,7 @@ function closingBrace(source, start) {
       at = close === -1 ? source.length : close + 1;
       continue;
     }
-    if (ch === "/" && last === "{" && /[A-Za-z]/.test(source[at + 1] ?? "")) {
+    if (ch === "/" && last === "{" && /^\/[A-Za-z_][\w-]*\}/.test(source.slice(at))) {
       return source.indexOf("}", at);
     }
     if (ch === "/" && (last === "" || REGEX_PRECEDERS.includes(last) || REGEX_KEYWORDS.has(lastWord))) {
@@ -156,7 +163,6 @@ function closingBrace(source, start) {
  */
 export function extractSvelte(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
-  const lower = source.toLowerCase();
   const ranges = [];
   const copy = (from, to) => {
     for (let at = from; at < to; at += 1) out[at] = source[at];
@@ -164,11 +170,11 @@ export function extractSvelte(source) {
   for (const tag of ["script", "style"]) {
     let at = 0;
     while (at < source.length) {
-      const open = lower.indexOf(`<${tag}`, at);
+      const open = findTag(source, tag, at);
       if (open === -1) break;
       const openEnd = source.indexOf(">", open);
       if (openEnd === -1) break;
-      const close = lower.indexOf(`</${tag}`, openEnd);
+      const close = findTag(source, `/${tag}`, openEnd);
       const bodyStart = openEnd + 1;
       const bodyEnd = close === -1 ? source.length : close;
       ranges.push([bodyStart, bodyEnd]);
@@ -205,15 +211,25 @@ export function extractSvelte(source) {
     const end = closingBrace(source, at);
     if (end === -1) break;
     const inner = source.slice(at + 1, end);
-    const snippet = /^\s*#snippet\s+(.+)$/s.exec(inner);
+    const snippet = /^\s*#snippet\s+/.exec(inner);
     if (snippet) {
-      const code = `function ${snippet[1].replace(/\s+/g, " ").trim()}{}`;
-      const positions = [];
-      for (let index = at; index <= end; index += 1) {
-        if (source[index] !== "\n" && source[index] !== "\r") positions.push(index);
+      const start = at + 1 + snippet[0].length;
+      if (start < end) copy(start, end);
+      const prefix = "function ";
+      for (let index = 0; index < prefix.length; index += 1) out[at + 1 + index] = prefix[index];
+      out[end] = "{";
+      let close = -1;
+      for (let index = end + 1; index < source.length; index += 1) {
+        if (source[index] === "\n" || source[index] === "\r") break;
+        close = index;
+        break;
       }
-      if (code.length <= positions.length) {
-        for (let index = 0; index < code.length; index += 1) out[positions[index]] = code[index];
+      if (close === -1) {
+        for (let index = at; index <= end; index += 1) {
+          if (source[index] !== "\n" && source[index] !== "\r") out[index] = " ";
+        }
+      } else {
+        out[close] = "}";
       }
     } else {
       const directive =
@@ -221,7 +237,7 @@ export function extractSvelte(source) {
       if (directive) {
         copy(at + 1 + directive[0].length, end);
         out[end] = ";";
-      } else if (!/^\s*(?:[#:]|@[A-Za-z]|\/[A-Za-z])/.test(inner)) {
+      } else if (!/^\s*(?:[#:]|@[A-Za-z]|\/[A-Za-z_][\w-]*\})/.test(inner)) {
         copy(at + 1, end);
         out[at] = " ";
         out[end] = ";";
@@ -235,34 +251,52 @@ export function extractSvelte(source) {
 /** A CSS view of a Svelte file's `<style>` bodies at the same line numbers. */
 export function extractSvelteStyle(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
-  const lower = source.toLowerCase();
-  const scripts = [];
+  const ranges = [];
   let at = 0;
   while (at < source.length) {
-    const open = lower.indexOf("<script", at);
+    const open = findTag(source, "script", at);
     if (open === -1) break;
     const openEnd = source.indexOf(">", open);
     if (openEnd === -1) break;
-    const close = lower.indexOf("</script", openEnd);
+    const close = findTag(source, "/script", openEnd);
     const bodyStart = openEnd + 1;
     const bodyEnd = close === -1 ? source.length : close;
-    scripts.push([bodyStart, bodyEnd]);
+    ranges.push([bodyStart, bodyEnd]);
     at = close === -1 ? source.length : source.indexOf(">", close) + 1 || source.length;
   }
-  const inScript = (index) => scripts.some(([a, b]) => index >= a && index < b);
+  at = 0;
+  while (at < source.length) {
+    if (source[at] !== "{" || ranges.some(([a, b]) => at >= a && at < b)) {
+      at += 1;
+      continue;
+    }
+    const end = closingBrace(source, at);
+    if (end === -1) break;
+    ranges.push([at, end]);
+    at = end + 1;
+  }
+  at = 0;
+  while (at < source.length) {
+    const open = source.indexOf("<!--", at);
+    if (open === -1) break;
+    const close = source.indexOf("-->", open + 4);
+    ranges.push([open, close === -1 ? source.length : close + 3]);
+    at = close === -1 ? source.length : close + 3;
+  }
+  const blocked = (index) => ranges.some(([a, b]) => index >= a && index < b);
   let found = false;
   at = 0;
   while (at < source.length) {
-    const open = lower.indexOf("<style", at);
+    const open = findTag(source, "style", at);
     if (open === -1) break;
-    if (inScript(open)) {
-      const body = scripts.find(([a, b]) => open >= a && open < b);
-      if (body) at = body[1];
+    if (blocked(open)) {
+      const cover = ranges.find(([a, b]) => open >= a && open < b);
+      at = cover ? cover[1] : open + 1;
       continue;
     }
     const openEnd = source.indexOf(">", open);
     if (openEnd === -1) break;
-    const close = lower.indexOf("</style", openEnd);
+    const close = findTag(source, "/style", openEnd);
     const bodyStart = openEnd + 1;
     const bodyEnd = close === -1 ? source.length : close;
     for (let index = bodyStart; index < bodyEnd; index += 1) out[index] = source[index];
@@ -313,6 +347,10 @@ export function scanFiles({ files, rules, root = ROOT }) {
       if (result.error || result.signal) {
         const detail = (result.stderr || "").trim() || result.error?.message || `signal ${result.signal}`;
         throw new Error(`ast-grep failed: ${detail}`);
+      }
+      const stderr = (result.stderr || "").trim();
+      if (result.status === 0 && stderr && /\b(?:error|cannot|failed|no such file)\b/i.test(stderr)) {
+        throw new Error(`ast-grep failed: ${stderr}`);
       }
       const output = (result.stdout || "").trim();
       const known = new Map(batch.map((item) => [resolve(item.path), item.original]));

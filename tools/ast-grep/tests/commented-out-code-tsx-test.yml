@@ -2,6 +2,11 @@ id: adr-0002-commented-out-code-tsx
 valid:
   - |
     // this explains the code
+  - |
+    /**
+     * @example
+     * const example = 1;
+     */
 invalid:
   - |
     // const old = 1;
@@ -13,3 +18,9 @@ invalid:
     // import { first } from './first';
   - |
     // export { first };
+  - |
+    // type Label = string;
+  - |
+    // const { a } = obj;
+  - |
+    // <LegacyPanel />

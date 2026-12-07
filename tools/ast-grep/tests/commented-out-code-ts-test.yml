@@ -4,6 +4,11 @@ valid:
     // this explains the code
   - |
     const note = "// const old = 1;";
+  - |
+    /**
+     * @example
+     * const example = 1;
+     */
 invalid:
   - |
     // const old = 1;
@@ -17,6 +22,12 @@ invalid:
     // import { first } from './first';
   - |
     // export { first };
+  - |
+    // type Count = number;
+  - |
+    // const { a } = obj;
+  - |
+    // const [b] = xs;
   - |
     /*
      * This explains the parser.

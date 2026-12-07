@@ -7,3 +7,12 @@ invalid:
     # def old():
   - |
     # return value;
+  - |
+    # if ready:
+    #     return value
+  - |
+    # import os;
+  - |
+    # import sys;
+  - |
+    # from pathlib import Path;
