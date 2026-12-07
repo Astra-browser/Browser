@@ -290,7 +290,7 @@ try {
   const classified = classifyTargets(guardRoot, [insideRelative, outsideRelative]);
   check("the runner keeps a contained target", classified.checked.includes(insideRelative));
   check("the runner refuses an out-of-root target", classified.refused.includes(outsideRelative));
-  checkEqual("one refused target fails the containment step", classified.refused.length, 1);
+  checkEqual("one refused target fails the run", classified.refused.length, 1);
   check(
     "the passing control has no refused targets",
     classifyTargets(guardRoot, [insideRelative]).refused.length === 0,

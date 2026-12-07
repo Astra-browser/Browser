@@ -165,6 +165,7 @@ function main() {
   const targets = mergeFailures(previous, resolution.files, {
     exists: (file) => existsSync(join(ROOT, file)),
   });
+  const pending = new Set(previous);
 
   console.log(
     `check-fast: ${resolution.files.length} changed since ${resolution.base} ` +
@@ -179,19 +180,16 @@ function main() {
   }
 
   const { checked, refused: refusedTargets } = classifyTargets(ROOT, targets);
+  if (refusedTargets.length > 0) {
+    writeCheckpoint([...refusedTargets, ...pending]);
+    console.error(
+      `check-fast: refusing targets that are not contained regular files: ${refusedTargets.join(", ")}`,
+    );
+    process.exit(1);
+  }
   const groups = groupFiles(checked);
   const correctionsFiles = groups.corrections;
   const steps = [
-    {
-      name: "containment",
-      files: refusedTargets,
-      run: () => {
-        console.error(
-          `check-fast: refusing targets that are not contained regular files: ${refusedTargets.join(", ")}`,
-        );
-        return 1;
-      },
-    },
     {
       name: "typecheck",
       files: groups.typecheck,
@@ -236,7 +234,6 @@ function main() {
   ];
 
   const failedFiles = new Set();
-  const pending = new Set(previous);
   let failedGroups = 0;
   for (const step of steps) {
     if (step.files.length === 0) continue;

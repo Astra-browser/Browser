@@ -17,7 +17,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveWithinRoot } from "./lib/check-fast.mjs";
+import { resolveContainedFile, resolveWithinRoot } from "./lib/check-fast.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCAN_ROOT = join(ROOT, "ui");
@@ -326,7 +326,7 @@ if (arguments_.length) {
       const dot = real.lastIndexOf(".");
       if (dot !== -1 && EXTENSIONS.has(real.slice(dot))) targets.push(real);
     } else if (info.isDirectory()) {
-      targets.push(...walk(real));
+      targets.push(...walk(real).filter((file) => resolveContainedFile(SCAN_ROOT, file) !== null));
     }
   }
 } else {
