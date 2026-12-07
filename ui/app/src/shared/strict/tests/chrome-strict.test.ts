@@ -89,4 +89,45 @@ describe("strict private-window detection", () => {
     expect(handle).toBeNull();
     expect(io.writeUTF8).not.toHaveBeenCalled();
   });
+
+  it("returns the snapshot written before a delayed write completes", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const io = fakeWindow(null, () => false);
+    const control: { release: (() => void) | null } = { release: null };
+    io.writeUTF8.mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          control.release = () => resolve(1);
+        }),
+    );
+    const bridge = new Bridge({ mode: "mock" });
+    const handle = startChromeStrict(bridge);
+    expect(handle).not.toBeNull();
+
+    const pending = handle?.report();
+    await bridge.invoke("late_command");
+    expect(io.writeUTF8).toHaveBeenCalledTimes(1);
+    control.release?.();
+    const report = await pending;
+    const text = io.writeUTF8.mock.calls[0]?.[1] as string;
+    const written = JSON.parse(text) as { retained: { commands: number } };
+    expect(report?.retained.commands).toBe(0);
+    expect(written.retained.commands).toBe(0);
+    handle?.stop();
+  });
+
+  it("returns the same snapshot with no dump path when the write fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const io = fakeWindow(null, () => false);
+    io.writeUTF8.mockRejectedValue(new Error("disk full"));
+    const handle = startChromeStrict(new Bridge({ mode: "mock" }));
+    expect(handle).not.toBeNull();
+
+    const report = await handle?.report();
+    expect(report?.dumpPath).toBeNull();
+    expect(report?.retained.commands).toBe(0);
+    expect(io.writeUTF8).toHaveBeenCalledTimes(1);
+    expect(io.write).not.toHaveBeenCalled();
+    handle?.stop();
+  });
 });
