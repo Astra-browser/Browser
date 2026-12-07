@@ -6,8 +6,10 @@
 // #122: Rust is gated the same way TypeScript is. ADR-0001/ADR-0002 say a rule
 // that lives in review is not a rule, so the lint set lives in the root
 // Cargo.toml, every crate opts in, CI promotes warnings to errors, and this
-// suite fails the build if any of those three pieces drift or if a crate root
-// starts silencing the set wholesale.
+// suite fails the build if any of those three pieces drift, weaken or move. It
+// checks each required lint's effective level (table form included), not just
+// the presence of a key, and reads the CI commands from the `rust-lints` job
+// itself so a step moved to another job fails.
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, check, exitCode, summary } from "./lib/harness.mjs";
@@ -30,26 +32,59 @@ const block = (name) => {
   return end < 0 ? rest : rest.slice(0, end);
 };
 
+/** key -> effective level, accepting `key = "warn"` and table form. */
+const levels = (text) => {
+  const out = new Map();
+  const entry =
+    /^([A-Za-z0-9_]+)\s*=\s*(?:"(allow|warn|deny)"|\{[^}]*?\blevel\s*=\s*"(allow|warn|deny)")/gm;
+  for (const match of text.matchAll(entry)) out.set(match[1], match[2] || match[3]);
+  return out;
+};
+
 const rust = block("rust");
 const clippy = block("clippy");
+const rustLevels = levels(rust);
+const clippyLevels = levels(clippy);
 
 check("Cargo.toml declares [workspace.lints.rust]", rust !== "");
 check("Cargo.toml declares [workspace.lints.clippy]", clippy !== "");
-check("unsafe code is denied", /^unsafe_code\s*=\s*"deny"/m.test(rust), rust);
-check("the unused group is enabled", /^unused\s*=/m.test(rust), rust);
-check("clippy::all is enabled", /^all\s*=/m.test(clippy), clippy);
-check("clippy::pedantic is enabled", /^pedantic\s*=/m.test(clippy), clippy);
 
-const allowed = [...clippy.matchAll(/^([a-z_]+)\s*=\s*"allow"/gm)].map((m) => m[1]).sort();
+const requiredRust = {
+  unsafe_code: "deny",
+  unused: "warn",
+  missing_debug_implementations: "warn",
+  rust_2018_idioms: "warn",
+};
+for (const [lint, want] of Object.entries(requiredRust)) {
+  check(
+    `rust lint ${lint} is ${want}`,
+    rustLevels.get(lint) === want,
+    `${lint}=${rustLevels.get(lint) ?? "absent"}`,
+  );
+}
+
+const requiredClippy = { all: "warn", pedantic: "warn" };
+for (const [lint, want] of Object.entries(requiredClippy)) {
+  check(
+    `clippy lint ${lint} is ${want}`,
+    clippyLevels.get(lint) === want,
+    `${lint}=${clippyLevels.get(lint) ?? "absent"}`,
+  );
+}
+
+const allowed = [...rustLevels, ...clippyLevels]
+  .filter(([, level]) => level === "allow")
+  .map(([lint]) => lint)
+  .sort();
 check(
   "only the two recorded pedantic rules are allowed",
   JSON.stringify(allowed) === JSON.stringify(["missing_errors_doc", "too_many_lines"]),
   JSON.stringify(allowed),
 );
+check("each allow carries a reason in the same manifest", manifest.includes("ADR-0002"));
 check(
-  "each allow carries a reason in the same block",
-  clippy.includes("ADR-0002"),
-  clippy,
+  "the allowed rules are explained in a comment",
+  clippy.split(/\r?\n/).some((line) => line.trim().startsWith("#")),
 );
 
 for (const crate of members) {
@@ -75,16 +110,19 @@ check(
   blanket.map((rel) => path.relative(ROOT, rel)).join(", "),
 );
 
-const job = ci.slice(ci.indexOf("  rust-lints:"));
-check("CI registers a rust-lints job", job.startsWith("  rust-lints:"), ci.slice(0, 40));
-check("CI formats the Rust tree", /cargo fmt --all --check/.test(job), job.slice(0, 600));
+const jobStart = ci.search(/^  rust-lints:\s*$/m);
+check("CI registers a rust-lints job", jobStart >= 0, ci.slice(0, 40));
+const after = jobStart < 0 ? "" : ci.slice(jobStart);
+const nextJob = after.slice(1).search(/^  \S[^\n]*:\s*$/m);
+const job = nextJob < 0 ? after : after.slice(0, nextJob + 1);
+check("CI formats the Rust tree in the job", /cargo fmt --all --check/.test(job), job.slice(0, 400));
 check(
-  "CI denies every clippy warning",
+  "CI denies every clippy warning in the job",
   /cargo clippy --workspace --all-targets -- -D warnings/.test(job),
-  job.slice(0, 600),
+  job.slice(0, 400),
 );
-check("CI installs clippy and rustfmt", /rustup component add clippy rustfmt/.test(job), job.slice(0, 600));
-check("CI does not cap or allow lints", !/--cap-lints|-A\s/.test(job), job.slice(0, 600));
+check("CI installs clippy and rustfmt in the job", /rustup component add clippy rustfmt/.test(job));
+check("CI does not cap or allow lints", !/--cap-lints|(^|\s)-A\s/m.test(job), job.slice(0, 400));
 check("TESTING.md names the Rust gate", /cargo clippy --workspace --all-targets/.test(testing));
 
 summary("rust_lints");

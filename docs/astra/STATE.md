@@ -3370,11 +3370,20 @@ same bar.
 
 **Verification (2026-12-07, `chore/workspace-lints`):** `cargo clippy
 --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
-clean; `cargo test --workspace` green (every crate, 0 failed); contracts 85
-suites: 84 passed, 1 skipped (`sidecar_spike`), 5 316 checks, 0 failed;
-`node tests/contract/rust_lints.mjs` 28/28; `no-any`, `state-check` (94 rows)
+clean; `cargo test --workspace` green (every crate, 0 failed); contracts 86
+suites: 85 passed, 1 skipped (`sidecar_spike`), 5 369 checks, 0 failed;
+`node tests/contract/rust_lints.mjs` 31/31; `no-any`, `state-check` (94 rows)
 and `brand-lint` clean. Negative fixture: an unused variable added to
 `astra-time` made `cargo clippy -p astra-time -- -D warnings` exit 101, then
 was removed. `comment-rules` is red only on four pre-existing lines
 (`.github/workflows/ci-fast.yml` 43-44, `tools/corrections.mjs` 6-9) that this
-change does not touch.
+change does not touch; both ADR-0002 tools report the same 215 and 5 hits on
+this branch as on the PR base (zero new files or lines).
+
+**Review round:** CI runs clippy 1.100 (this host has 1.99.1), so its
+`map_unwrap_or` findings on `map(..).unwrap_or_default()` are fixed with
+`map_or_default`; the directory scan matches extensions by suffix so a script
+named `.js` is scanned; `save` returns the conflict copy it wrote instead of a
+lexicographic guess; the blocker shrinkage boundary has 3→1 / 3→2 / 2→1 checks;
+`Cargo.toml` sits at 17.1% comment density and the contract suite pins each
+lint's effective level and the `rust-lints` job's own steps.

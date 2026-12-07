@@ -375,6 +375,43 @@ fn update_rejects_suspicious_shrinkage_and_keeps_working_engine() {
 }
 
 #[test]
+fn shrinkage_boundary_rejects_three_to_one_and_accepts_the_rest() {
+    let three = "||a.boundary.invalid^\n||b.boundary.invalid^\n||c.boundary.invalid^";
+    let mut blocker = Blocker::new();
+    blocker
+        .update_lists(&[ListSource::new("three", three.to_string())])
+        .expect("a 3-rule set installs");
+    let source = "https://shop.boundary.invalid/";
+    assert!(blocker.should_block("https://a.boundary.invalid/x.js", source, "script"));
+
+    // 3 -> 1 drops two thirds, past the 50 % floor: refused, 3-rule engine kept.
+    let one = vec![ListSource::new("one", "||a.boundary.invalid^".to_string())];
+    let err = blocker
+        .update_lists(&one)
+        .expect_err("3 -> 1 must be refused as shrinkage");
+    assert!(matches!(
+        err,
+        BlockerError::Update(ListUpdateError::Shrinkage(1, 3))
+    ));
+    assert!(blocker.should_block("https://b.boundary.invalid/x.js", source, "script"));
+
+    // 3 -> 2 keeps two thirds: accepted.
+    let two = vec![ListSource::new(
+        "two",
+        "||a.boundary.invalid^\n||b.boundary.invalid^".to_string(),
+    )];
+    let report = blocker.update_lists(&two).expect("3 -> 2 is accepted");
+    assert_eq!(report.total_rules, 2);
+    assert!(blocker.should_block("https://b.boundary.invalid/x.js", source, "script"));
+    assert!(!blocker.should_block("https://c.boundary.invalid/x.js", source, "script"));
+
+    // 2 -> 1 is exactly the floor, not below it: accepted.
+    let report = blocker.update_lists(&one).expect("2 -> 1 is accepted");
+    assert_eq!(report.total_rules, 1);
+    assert!(!blocker.should_block("https://b.boundary.invalid/x.js", source, "script"));
+}
+
+#[test]
 fn update_swaps_engine_on_success() {
     let mut blocker = fixture_blocker();
     // The replacement must stay above the shrinkage floor (50 % of 14).
