@@ -32,6 +32,7 @@ pub enum MockError {
     AdmissionExhausted(String),
 }
 
+#[derive(Debug)]
 struct MockState {
     calls: Vec<String>,
     tabs: HashMap<TabId, TabInfo>,
@@ -50,11 +51,13 @@ struct MockState {
 }
 
 /// In-memory [`BrowserHost`][crate::BrowserHost] implementation.
+#[derive(Debug)]
 pub struct MockHost {
     state: Mutex<MockState>,
 }
 
 impl MockHost {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             state: Mutex::new(MockState {
@@ -79,17 +82,29 @@ impl MockHost {
     }
 
     /// Queue scripted admissions consumed (FIFO) by mutating calls.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal state lock is poisoned.
     pub fn script_admissions(&self, admissions: Vec<Admission>) {
         self.state.lock().unwrap().admissions = admissions.into();
     }
 
     /// Names of host calls made so far, in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal state lock is poisoned.
     pub fn calls(&self) -> Vec<String> {
         self.state.lock().unwrap().calls.clone()
     }
 
     /// Push an event to all subscribers of its channel.
-    pub fn emit(&self, event: HostEvent) {
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal state lock is poisoned.
+    pub fn emit(&self, event: &HostEvent) {
         let state = self.state.lock().unwrap();
         if let Some(sinks) = state.event_sinks.get(event.channel) {
             for sink in sinks {
@@ -110,6 +125,8 @@ impl Default for MockHost {
     }
 }
 
+// The mock mirrors the host seam's async contract; it completes synchronously.
+#[allow(clippy::unused_async_trait_impl)]
 impl crate::BrowserHost for MockHost {
     type Error = MockError;
 
@@ -161,7 +178,7 @@ impl crate::BrowserHost for MockHost {
         let mut state = self.state.lock().unwrap();
         match state.tabs.get_mut(id) {
             Some(tab) => {
-                tab.url = input.to_owned();
+                input.clone_into(&mut tab.url);
                 Ok(Self::record_and_admit(&mut state, "tab_navigate"))
             }
             None => Err(MockError::UnknownTab(id.clone())),
@@ -286,7 +303,7 @@ impl crate::BrowserHost for MockHost {
     async fn profile_switch(&self, id: &ProfileId) -> Result<Admission, MockError> {
         let mut state = self.state.lock().unwrap();
         if !state.profiles.iter().any(|p| &p.id == id) {
-            return Ok(Admission::denied(format!("unknown profile {}", id)));
+            return Ok(Admission::denied(format!("unknown profile {id}")));
         }
         Ok(Self::record_and_admit(&mut state, "profile_switch"))
     }
@@ -400,7 +417,7 @@ mod tests {
     fn events_fan_out_to_subscribers() {
         let host = MockHost::new();
         let rx = host.subscribe(EventChannel::TAB_CHANGED).unwrap();
-        host.emit(HostEvent::new(
+        host.emit(&HostEvent::new(
             EventChannel::TAB_CHANGED,
             serde_json::json!({"id": "tab-1"}),
         ));

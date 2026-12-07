@@ -46,6 +46,7 @@ impl Default for TransportConfig {
 
 impl TransportConfig {
     /// Clamp `max_frame_bytes` to the codec hard limit.
+    #[must_use]
     pub fn normalized(mut self) -> Self {
         self.max_frame_bytes = self.max_frame_bytes.clamp(1, astra_proto::MAX_FRAME_BYTES);
         self.outbound_capacity = self.outbound_capacity.max(1);

@@ -40,6 +40,7 @@ pub struct NetworkRequest {
 
 impl NetworkRequest {
     /// Builds a request; empty URLs are rejected at check time, not here.
+    #[must_use]
     pub fn new(url: &str, source_url: &str, request_type: &str) -> Self {
         Self {
             url: url.to_string(),
@@ -91,11 +92,13 @@ impl SiteControls {
     }
 
     /// Returns false when protection is paused for this host.
+    #[must_use]
     pub fn is_site_enabled(&self, host: &str) -> bool {
         !self.disabled_hosts.contains(&normalize_host(host))
     }
 
     /// Hosts currently paused.
+    #[must_use]
     pub fn disabled_sites(&self) -> Vec<String> {
         let mut out: Vec<String> = self.disabled_hosts.iter().cloned().collect();
         out.sort();
@@ -104,12 +107,14 @@ impl SiteControls {
 }
 
 /// Lower-cases and trims a host for toggle comparisons.
+#[must_use]
 pub fn normalize_host(host: &str) -> String {
     host.trim().trim_end_matches('.').to_lowercase()
 }
 
 /// Extracts the host from a URL for per-site checks. Returns `""` when the
 /// URL has no parseable host.
+#[must_use]
 pub fn host_of_url(url: &str) -> String {
     let after_scheme = url.split("://").nth(1).unwrap_or(url);
     let authority = after_scheme
@@ -134,6 +139,17 @@ pub struct Blocker {
     active: Vec<AddedListInfo>,
 }
 
+impl std::fmt::Debug for Blocker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Blocker")
+            .field("rule_count", &self.rule_count)
+            .field("enabled", &self.enabled)
+            .field("sites", &self.sites)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for Blocker {
     fn default() -> Self {
         Self {
@@ -148,6 +164,7 @@ impl Default for Blocker {
 
 impl Blocker {
     /// Empty engine, protection on, no per-site pauses.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -295,6 +312,7 @@ impl Blocker {
 }
 
 /// Builds a single-list [`FilterSet`] (helper for tests and tooling).
+#[must_use]
 pub fn filter_set_for(text: &str) -> FilterSet {
     let mut set = FilterSet::new(false);
     set.add_filter_list(text.to_string(), ParseOptions::default());

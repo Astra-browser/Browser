@@ -34,6 +34,7 @@ pub struct PrivateScope {
 
 impl PrivateScope {
     /// Public scope: every write path persists.
+    #[must_use]
     pub fn public() -> Self {
         Self {
             is_private: false,
@@ -42,6 +43,7 @@ impl PrivateScope {
     }
 
     /// Fully private scope: no write path persists.
+    #[must_use]
     pub fn private() -> Self {
         Self {
             is_private: true,
@@ -51,6 +53,7 @@ impl PrivateScope {
 
     /// Scope with a known set of private window ids. `is_private` covers
     /// the active window; the set covers snapshot filtering across windows.
+    #[must_use]
     pub fn with_private_windows(is_private: bool, private_window_ids: HashSet<String>) -> Self {
         Self {
             is_private,
@@ -59,41 +62,49 @@ impl PrivateScope {
     }
 
     /// Whether this scope is private.
+    #[must_use]
     pub fn is_private(&self) -> bool {
         self.is_private
     }
 
     /// Private window ids known to this scope (for snapshot filtering).
+    #[must_use]
     pub fn private_window_ids(&self) -> &HashSet<String> {
         &self.private_window_ids
     }
 
     /// Whether `window_id` is a known private window.
+    #[must_use]
     pub fn is_private_window(&self, window_id: &str) -> bool {
         self.private_window_ids.contains(window_id)
     }
 
     /// Master switch: false in private mode, true in public mode.
+    #[must_use]
     pub fn should_persist(&self) -> bool {
         !self.is_private
     }
 
     /// History writes allowed? (`history_add` / `history_add_in_space`.)
+    #[must_use]
     pub fn history_allowed(&self) -> bool {
         self.should_persist()
     }
 
     /// Session snapshot writes allowed? (`session_save`.)
+    #[must_use]
     pub fn session_allowed(&self) -> bool {
         self.should_persist()
     }
 
     /// Favicon cache writes allowed? (`favicon_upsert`.)
+    #[must_use]
     pub fn favicon_allowed(&self) -> bool {
         self.should_persist()
     }
 
     /// Time tracking writes allowed? (`time_start` / `time_end`.)
+    #[must_use]
     pub fn time_allowed(&self) -> bool {
         self.should_persist()
     }
@@ -101,6 +112,7 @@ impl PrivateScope {
     /// One-line guard for a named write path (`"history"`, `"session"`,
     /// `"favicon"`, `"time"`). Unknown names fall back to the master
     /// switch so new paths default to private-safe.
+    #[must_use]
     pub fn check(&self, _action: &str) -> WriteDecision {
         if self.should_persist() {
             WriteDecision::Allow
@@ -133,6 +145,7 @@ pub enum WriteDecision {
 
 impl WriteDecision {
     /// Whether the caller should perform the write.
+    #[must_use]
     pub fn persist(&self) -> bool {
         matches!(self, WriteDecision::Allow)
     }
@@ -141,6 +154,7 @@ impl WriteDecision {
 /// Post-capture safety net: true when `snapshot` holds no tab or window
 /// from a private window id. Use in tests and pre-save asserts alongside
 /// [`PrivateScope::session_allowed`].
+#[must_use]
 pub fn snapshot_contains_private(
     snapshot: &crate::session::SessionSnapshot,
     scope: &PrivateScope,
@@ -157,6 +171,7 @@ pub fn snapshot_contains_private(
 
 /// Forensic helper: scan a serialized snapshot for leaked private markers
 /// (URLs, titles). Returns every marker found; empty means clean.
+#[must_use]
 pub fn forensic_scan_snapshot_json(snapshot_json: &str, private_markers: &[&str]) -> Vec<String> {
     private_markers
         .iter()
@@ -288,7 +303,10 @@ mod tests {
             forensic_scan_snapshot_json(&json, &["secret.example"]),
             vec!["secret.example".to_owned()]
         );
-        assert!(forensic_scan_snapshot_json(&json, &["absent.example"]).is_empty());
+        assert_eq!(
+            forensic_scan_snapshot_json(&json, &["absent.example"]),
+            Vec::<String>::new()
+        );
     }
 
     /// Forensic acceptance: drive history/session/favicon/time writes
@@ -320,7 +338,7 @@ mod tests {
             scope.gate("favicon", || {
                 store
                     .favicon_upsert(private_url, Some("https://x/i.png"), Some(&[9, 9]))
-                    .unwrap()
+                    .unwrap();
             });
             let timed: Option<()> = scope.gate("time", || {
                 store
@@ -340,7 +358,7 @@ mod tests {
             open.gate("favicon", || {
                 store
                     .favicon_upsert(public_url, Some("https://x/p.png"), Some(&[1]))
-                    .unwrap()
+                    .unwrap();
             });
             open.gate("time", || {
                 let row = store
@@ -358,10 +376,10 @@ mod tests {
             .unwrap()
             .iter()
             .all(|r| r.url != private_url));
-        assert!(examiner
-            .history_search("private-forensic", 100)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            examiner.history_search("private-forensic", 100).unwrap(),
+            Vec::new()
+        );
         let session = examiner.session_load("last").unwrap().unwrap();
         assert!(!session.snapshot.contains("private-forensic"));
         assert!(examiner.favicon_get(private_url).unwrap().is_none());

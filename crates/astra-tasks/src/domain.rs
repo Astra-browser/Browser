@@ -12,6 +12,7 @@
 //! `position`, renames, soft-delete, link listing) are reached through a
 //! second connection to the same database file.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection};
@@ -34,6 +35,7 @@ pub enum Priority {
 impl Priority {
     /// Parse a `!` sigil body (`1`, `high`, `med`, ...), case-insensitive.
     /// `!1` is high: the numbering follows urgency, not the stored integer.
+    #[must_use]
     pub fn from_token(body: &str) -> Option<Self> {
         Some(match body.to_lowercase().as_str() {
             "1" | "high" => Priority::High,
@@ -43,6 +45,7 @@ impl Priority {
         })
     }
 
+    #[must_use]
     pub fn from_stored(value: i64) -> Self {
         match value {
             3 => Priority::High,
@@ -52,6 +55,7 @@ impl Priority {
         }
     }
 
+    #[must_use]
     pub fn as_stored(self) -> i64 {
         self as i64
     }
@@ -125,8 +129,7 @@ pub enum TasksError {
 fn now_utc() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// Tasks facade over a file-backed store database.
@@ -138,6 +141,12 @@ fn now_utc() -> i64 {
 pub struct Tasks {
     store: astra_store::Store,
     conn: Connection,
+}
+
+impl std::fmt::Debug for Tasks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tasks").finish_non_exhaustive()
+    }
 }
 
 impl Tasks {
@@ -237,33 +246,39 @@ impl Tasks {
     // -- tasks -----------------------------------------------------------------
 
     pub fn create_task(&self, input: NewTask) -> Result<Task, TasksError> {
-        let title = input.title.trim().to_owned();
+        let NewTask {
+            list_id,
+            title,
+            notes,
+            due_at,
+            priority,
+            parent_id,
+            position,
+        } = input;
+        let title = title.trim().to_owned();
         if title.is_empty() {
             return Err(TasksError::Invalid(
                 "task title must not be empty".to_owned(),
             ));
         }
-        if let Some(parent) = input.parent_id {
+        if let Some(parent) = parent_id {
             if self.get_task(parent)?.completed_at.is_some() {
                 return Err(TasksError::Invalid(
                     "cannot attach a subtask to a completed task".to_owned(),
                 ));
             }
         }
-        let row = self.store.task_create(
-            input.list_id,
-            &title,
-            input.due_at,
-            input.priority.as_stored(),
-        )?;
+        let row = self
+            .store
+            .task_create(list_id, &title, due_at, priority.as_stored())?;
         self.conn.execute(
             "UPDATE tasks SET parent_id = ?1, notes = ?2, position = ?3, updated_at = ?4 WHERE id = ?5",
-            params![input.parent_id, input.notes, input.position, now_utc(), row.id],
+            params![parent_id, notes, position, now_utc(), row.id],
         )?;
         self.get_task(row.id)
     }
 
-    fn map_task_row(row: &rusqlite::Row) -> rusqlite::Result<Task> {
+    fn map_task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         Ok(Task {
             id: row.get(0)?,
             uuid: row.get(1)?,
@@ -585,11 +600,6 @@ impl From<&TaskList> for ListRef {
 /// completed, deleted, or in another list) surface as roots so no open task
 /// is ever hidden.
 fn forest(tasks: &[Task]) -> Vec<TaskNode> {
-    use std::collections::HashMap;
-    let mut by_parent: HashMap<Option<i64>, Vec<&Task>> = HashMap::new();
-    for task in tasks {
-        by_parent.entry(task.parent_id).or_default().push(task);
-    }
     fn build(
         parent: Option<i64>,
         by_parent: &HashMap<Option<i64>, Vec<&Task>>,
@@ -611,6 +621,10 @@ fn forest(tasks: &[Task]) -> Vec<TaskNode> {
             }
         }
         nodes
+    }
+    let mut by_parent: HashMap<Option<i64>, Vec<&Task>> = HashMap::new();
+    for task in tasks {
+        by_parent.entry(task.parent_id).or_default().push(task);
     }
     // Roots: parentless tasks plus orphans whose parent is not in the set.
     let ids: std::collections::HashSet<i64> = tasks.iter().map(|t| t.id).collect();
@@ -671,7 +685,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(task.priority, Priority::High);
-        assert!(!task.uuid.is_empty());
+        assert_ne!(task.uuid, "");
 
         // Read back through the store-backed path.
         let fetched = tasks.get_task(task.id).unwrap();
@@ -806,7 +820,7 @@ mod tests {
             })
             .unwrap();
         tasks.delete_list(list.id).unwrap();
-        assert!(tasks.lists().unwrap().is_empty());
+        assert_eq!(tasks.lists().unwrap(), Vec::new());
         let kept = tasks.get_task(task.id).unwrap();
         assert_eq!(kept.list_id, None);
         assert_eq!(tasks.open_tasks(None).unwrap().len(), 1);

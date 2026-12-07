@@ -76,6 +76,7 @@ impl MemoryItem {
     }
 
     /// Pin a site-scoped item to one host.
+    #[must_use]
     pub fn for_site(mut self, site: impl Into<String>) -> Self {
         self.scope = MemoryScope::Site;
         self.site = Some(site.into());
@@ -252,6 +253,15 @@ pub struct StoreMemoryHook<S: MemoryStore> {
     scope: MemoryScope,
 }
 
+impl<S: MemoryStore> std::fmt::Debug for StoreMemoryHook<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreMemoryHook")
+            .field("persist", &self.persist)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<S: MemoryStore> StoreMemoryHook<S> {
     /// New hook. `persist = false` in private scope (nothing filed, recall
     /// stays empty); `scope` is the scope filed summaries get (default
@@ -341,6 +351,7 @@ impl<S: MemoryStore> StoreMemoryHook<S> {
 /// Keep-policy shared by `on_run_end`: what is worth keeping. `None`
 /// means "file nothing" (empty summary); otherwise the content to file
 /// (truncated to [`MAX_MEMORY_CHARS`] so it always validates).
+#[must_use]
 pub fn filing_content(summary: &str) -> Option<String> {
     let trimmed = summary.trim();
     if trimmed.is_empty() {
@@ -382,11 +393,13 @@ pub struct InMemoryMemoryStore {
 
 impl InMemoryMemoryStore {
     /// New empty store.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Seed history hits (test/wiring helper).
+    #[must_use]
     pub fn with_history(mut self, history: Vec<HistoryHit>) -> Self {
         self.history = history;
         self
@@ -448,7 +461,7 @@ impl MemoryStore for InMemoryMemoryStore {
         let Some(slot) = self.items.iter_mut().find(|i| i.item_id == item_id) else {
             return Ok(None);
         };
-        slot.content = content.to_owned();
+        content.clone_into(&mut slot.content);
         slot.validate()?;
         Ok(Some(slot.clone()))
     }
@@ -532,7 +545,7 @@ mod tests {
     fn null_hook_files_nothing_and_recalls_nothing() {
         let mut hook = NullMemoryHook;
         hook.on_run_end("run-1", "done");
-        assert!(hook.recall("anything").is_empty());
+        assert_eq!(hook.recall("anything"), Vec::new());
     }
 
     fn filed_item(content: &str) -> MemoryItem {
@@ -559,7 +572,7 @@ mod tests {
 
         // Empty summaries file nothing.
         hook.on_run_end("run-1", "   ");
-        assert!(hook.list(None, 10).unwrap().is_empty());
+        assert_eq!(hook.list(None, 10).unwrap(), Vec::new());
 
         hook.on_run_end("run-1", "user prefers dark mode");
         let all = hook.list(None, 10).unwrap();
@@ -568,7 +581,7 @@ mod tests {
 
         // Recall surfaces filed content; blank hints recall nothing.
         assert_eq!(hook.recall("dark mode").len(), 1);
-        assert!(hook.recall("   ").is_empty());
+        assert_eq!(hook.recall("   "), Vec::new());
         assert_eq!(hook.search_memories("dark", 10).unwrap().len(), 1);
 
         // Edit + delete user controls.
@@ -581,7 +594,7 @@ mod tests {
         assert!(hook.update_memory("missing", "x").unwrap().is_none());
         assert!(hook.delete_memory("run-1").unwrap());
         assert!(!hook.delete_memory("run-1").unwrap());
-        assert!(hook.list(None, 10).unwrap().is_empty());
+        assert_eq!(hook.list(None, 10).unwrap(), Vec::new());
     }
 
     #[test]
@@ -589,15 +602,15 @@ mod tests {
         let mut hook = StoreMemoryHook::private(InMemoryMemoryStore::new());
         assert!(!hook.can_persist());
         hook.on_run_end("run-1", "secret session notes");
-        assert!(hook.list(None, 10).unwrap().is_empty());
-        assert!(hook.recall("secret").is_empty());
-        assert!(hook.search_memories("secret", 10).unwrap().is_empty());
+        assert_eq!(hook.list(None, 10).unwrap(), Vec::new());
+        assert_eq!(hook.recall("secret"), Vec::new());
+        assert_eq!(hook.search_memories("secret", 10).unwrap(), Vec::new());
         assert!(!hook.delete_memory("run-1").unwrap());
         assert!(hook.update_memory("run-1", "x").unwrap().is_none());
-        assert!(hook
-            .recall_history(&HistoryQuery::new("secret"))
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            hook.recall_history(&HistoryQuery::new("secret")).unwrap(),
+            Vec::new()
+        );
     }
 
     #[test]

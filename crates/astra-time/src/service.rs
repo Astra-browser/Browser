@@ -22,6 +22,7 @@ use crate::host::canonical_host;
 ///
 /// Borrowed from the caller (host/bridge layer owns the `Store`); all
 /// methods are sync so activity events can be recorded inline.
+#[derive(Debug)]
 pub struct TimeService<'a> {
     store: &'a Store,
     scope: PrivateScope,
@@ -36,6 +37,7 @@ impl<'a> TimeService<'a> {
 
     /// Starts a time session for `url` at UTC `start_secs`.
     /// Returns `None` without touching the store in private scope.
+    #[must_use]
     pub fn start_session(
         &self,
         url: &str,
@@ -50,6 +52,7 @@ impl<'a> TimeService<'a> {
 
     /// Ends session `id` at UTC `end_secs`.
     /// Returns `None` without touching the store in private scope.
+    #[must_use]
     pub fn end_session(&self, id: i64, end_secs: i64) -> Option<Result<(), StoreError>> {
         self.scope
             .gate("time", || self.store.time_end(id, end_secs))
@@ -57,6 +60,7 @@ impl<'a> TimeService<'a> {
 
     /// Total persisted seconds for a host or URL (canonicalized).
     /// Returns zero without touching the store in private scope.
+    #[must_use]
     pub fn total_for_host(&self, host_or_url: &str) -> i64 {
         if !self.scope.time_allowed() {
             return 0;
@@ -70,6 +74,7 @@ impl<'a> TimeService<'a> {
 
     /// Sets the focus rule for a host (`"block"` / `"allow"`).
     /// Returns `None` without touching the store in private scope.
+    #[must_use]
     pub fn set_focus_rule(
         &self,
         host_or_url: &str,
@@ -85,6 +90,7 @@ impl<'a> TimeService<'a> {
 
     /// Bulk export (sessions plus focus rules) through the `"time"` gate:
     /// `None` without touching the store in private scope.
+    #[must_use]
     pub fn export_json(&self) -> Option<Result<String, crate::export::ExportError>> {
         let store = self.store;
         self.scope
@@ -93,6 +99,7 @@ impl<'a> TimeService<'a> {
 
     /// Bulk import through the `"time"` gate: `None` without touching the
     /// store in private scope.
+    #[must_use]
     pub fn import_json(
         &self,
         json: &str,

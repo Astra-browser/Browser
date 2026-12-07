@@ -11,19 +11,18 @@
 //!
 //! Commands:
 //! - `boot.handshake` — protocol and store schema versions.
-//! - `session.save`   — `{name?, snapshot}`; validates a `SessionSnapshot`
-//!                      and replaces the row. A stale or malformed payload is
-//!                      refused, never stored.
-//! - `session.load`   — `{name?}` → `{snapshot, updated_at}` or nulls.
-//! - `core.shutdown`  — reply, then exit 0. stdin EOF also exits 0, so a
-//!                      browser crash cannot leave a zombie holding the file.
+//! - `session.save` — `{name?, snapshot}`; validates a `SessionSnapshot` and
+//!   replaces the row. A stale or malformed payload is refused, never stored.
+//! - `session.load` — `{name?}` → `{snapshot, updated_at}` or nulls.
+//! - `core.shutdown` — reply, then exit 0. stdin EOF also exits 0, so a
+//!   browser crash cannot leave a zombie holding the file.
 //! - `extensions.capabilities` — what the extension intake supports.
 //! - `extensions.inspect` — `{path, source}` → a package report. Read-only.
 //! - `extensions.stage` — `{path, source, dest, expected_sha256}` → an adapted
 //!   XPI and the report it is bound to. `expected_sha256` is the digest the
 //!   caller reviewed; the command is refused without it and a source that no
 //!   longer carries it is refused before anything is written. The Host API
-//!   performs the AddonManager install.
+//!   performs the `AddonManager` install.
 //!
 //! Durability: every save is one SQLite transaction (WAL + synchronous
 //! default), so kill -9 after a `session.save` reply keeps the row.
@@ -159,7 +158,8 @@ fn extension_source(payload: &Value) -> astra_extensions::Source {
     }
 }
 
-fn name_of(payload: &Value) -> &str {    payload
+fn name_of(payload: &Value) -> &str {
+    payload
         .get("name")
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
@@ -350,9 +350,8 @@ fn main() {
             Err(_) => std::process::exit(1),
         };
         let len = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize;
-        let body = match read_exact_n(&mut inp, len) {
-            Ok(Some(bytes)) => bytes,
-            _ => std::process::exit(1),
+        let Ok(Some(body)) = read_exact_n(&mut inp, len) else {
+            std::process::exit(1);
         };
         pending.extend_from_slice(&chunk);
         pending.extend_from_slice(&body);

@@ -211,8 +211,7 @@ fn meridiem_start(input: &str) -> Option<usize> {
     // Trailing run of digits/colons is the clock reading.
     let run_start = head
         .rfind(|c: char| !c.is_ascii_digit() && c != ':')
-        .map(|i| i + 1)
-        .unwrap_or(0);
+        .map_or(0, |i| i + 1);
     let digits = &head[run_start..];
     if digits.is_empty() {
         return None;
@@ -546,12 +545,14 @@ fn month_day_tail(input: &str) -> Option<(usize, u32, u32)> {
 }
 
 /// Reads the line, consuming at most one date and one time from its tail.
+#[must_use]
 pub fn parse_capture(input: &str, today: &str) -> Capture {
     parse_capture_with_week_start(input, today, week_start_monday())
 }
 
 /// [`parse_capture`] with an explicit locale week start (0 = Sunday ..
 /// 6 = Saturday) for the "next week" reading.
+#[must_use]
 pub fn parse_capture_with_week_start(input: &str, today: &str, week_start: u32) -> Capture {
     let original = normalize(input);
     let mut rest = original.clone();
@@ -567,7 +568,7 @@ pub fn parse_capture_with_week_start(input: &str, today: &str, week_start: u32) 
         if due_time.is_none() {
             if let Some(found) = match_time(&trimmed) {
                 due_time = Some(found.value);
-                rest = trimmed[..found.rest_len].trim_end().to_owned();
+                trimmed[..found.rest_len].trim_end().clone_into(&mut rest);
                 continue;
             }
         }
@@ -577,7 +578,7 @@ pub fn parse_capture_with_week_start(input: &str, today: &str, week_start: u32) 
                 if found.implied.is_some() {
                     implied = found.implied;
                 }
-                rest = trimmed[..found.rest_len].trim_end().to_owned();
+                trimmed[..found.rest_len].trim_end().clone_into(&mut rest);
                 continue;
             }
         }
@@ -619,6 +620,7 @@ pub fn parse_capture_with_week_start(input: &str, today: &str, week_start: u32) 
 }
 
 /// Reads a time on its own, for a field that asks only for one.
+#[must_use]
 pub fn parse_time(input: &str) -> Option<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -655,6 +657,9 @@ fn find_list(word: &str, lists: &[ListRef]) -> Option<i64> {
     }
 }
 
+// The rounded value is range-checked to 1..=10080 below, so the f64 -> i64
+// conversion cannot truncate a value that reaches it.
+#[allow(clippy::cast_possible_truncation)]
 fn minutes_of(text: &str) -> Option<u32> {
     let lower = text.to_lowercase();
     // Split optional "<hours>h" head from optional "<mins>m|min" tail.
@@ -703,7 +708,7 @@ fn minutes_of(text: &str) -> Option<u32> {
     }
     let total = total_minutes?.round() as i64;
     if (1..=7 * 24 * 60).contains(&total) {
-        Some(total as u32)
+        u32::try_from(total).ok()
     } else {
         None
     }
@@ -713,6 +718,7 @@ fn minutes_of(text: &str) -> Option<u32> {
 /// and `~45m`. A sigil is never ordinary prose, so position does not matter
 /// the way it does for dates. The last token of a kind wins; unknown ones
 /// stay as text.
+#[must_use]
 pub fn parse_tokens(input: &str, lists: &[ListRef], skip: &[TokenKind]) -> Tokens {
     let mut found = Tokens {
         rest: String::new(),
@@ -757,6 +763,7 @@ pub fn parse_tokens(input: &str, lists: &[ListRef], skip: &[TokenKind]) -> Token
 
 /// The calendar day (`YYYY-MM-DD`) of `now_unix` in a zone `offset_secs`
 /// east of UTC — i.e. what "today" means there.
+#[must_use]
 pub fn today_in_zone(now_unix: i64, offset_secs: i32) -> Option<String> {
     let offset = FixedOffset::east_opt(offset_secs)?;
     let naive = chrono::DateTime::from_timestamp(now_unix, 0)?.naive_utc();
@@ -777,6 +784,7 @@ pub fn today_in_zone(now_unix: i64, offset_secs: i32) -> Option<String> {
 ///   in effect for that date in the user's zone), converted to UTC. Callers
 ///   must supply the offset valid for the *due date*, not "now": the same
 ///   wall time maps to different instants across a transition.
+#[must_use]
 pub fn due_timestamp_utc(day: &str, time: Option<&str>, offset_secs: i32) -> Option<i64> {
     let date: NaiveDate = parse_day(day)?;
     match time {
