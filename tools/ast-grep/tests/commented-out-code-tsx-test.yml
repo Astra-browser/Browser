@@ -3,6 +3,8 @@ valid:
   - |
     // this explains the code
   - |
+    // import data, then validate the schema.
+  - |
     /**
      * @example
      * const example = 1;
@@ -10,6 +12,8 @@ valid:
 invalid:
   - |
     // const old = 1;
+  - |
+    // var old = 1;
   - |
     // await first();
   - |

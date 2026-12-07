@@ -64,3 +64,9 @@ snapshots:
       style: primary
       start: 0
       end: 23
+  "// var old = 1;\n":
+    labels:
+    - source: // var old = 1;
+      style: primary
+      start: 0
+      end: 15

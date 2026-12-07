@@ -69,10 +69,27 @@ export function binaryName() {
 }
 
 function findTag(source, name, from) {
-  const pattern = new RegExp(`<${name}`, "ig");
+  const pattern = new RegExp(`<${name}(?=[\\s/>])`, "ig");
   pattern.lastIndex = from;
   const match = pattern.exec(source);
   return match ? match.index : -1;
+}
+
+function htmlComments(source) {
+  const ranges = [];
+  let at = 0;
+  while (at < source.length) {
+    const open = source.indexOf("<!--", at);
+    if (open === -1) break;
+    const close = source.indexOf("-->", open + 4);
+    ranges.push([open, close === -1 ? source.length : close + 3]);
+    at = close === -1 ? source.length : close + 3;
+  }
+  return ranges;
+}
+
+function inside(ranges, index) {
+  return ranges.some(([a, b]) => index >= a && index < b);
 }
 
 function skipRegex(source, start) {
@@ -163,7 +180,8 @@ function closingBrace(source, start) {
  */
 export function extractSvelte(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
-  const ranges = [];
+  const comments = htmlComments(source);
+  const ranges = [...comments];
   const copy = (from, to) => {
     for (let at = from; at < to; at += 1) out[at] = source[at];
   };
@@ -172,14 +190,29 @@ export function extractSvelte(source) {
     while (at < source.length) {
       const open = findTag(source, tag, at);
       if (open === -1) break;
+      if (inside(comments, open)) {
+        at = open + 1;
+        continue;
+      }
       const openEnd = source.indexOf(">", open);
       if (openEnd === -1) break;
       const close = findTag(source, `/${tag}`, openEnd);
+      if (close === -1) break;
       const bodyStart = openEnd + 1;
-      const bodyEnd = close === -1 ? source.length : close;
+      const bodyEnd = close;
       ranges.push([bodyStart, bodyEnd]);
-      if (tag === "script") copy(bodyStart, bodyEnd);
-      at = close === -1 ? source.length : source.indexOf(">", close) + 1 || source.length;
+      if (tag === "script") {
+        copy(bodyStart, bodyEnd);
+        const lineStart = source.lastIndexOf("\n", bodyEnd - 1) + 1;
+        const slash = source.indexOf("//", Math.max(lineStart, bodyStart));
+        if (slash !== -1 && slash < bodyEnd && bodyEnd + 1 < source.length) {
+          out[slash] = "/";
+          out[slash + 1] = "*";
+          out[bodyEnd] = "*";
+          out[bodyEnd + 1] = "/";
+        }
+      }
+      at = source.indexOf(">", close) + 1 || source.length;
     }
   }
   let at = 0;
@@ -188,7 +221,15 @@ export function extractSvelte(source) {
     if (open === -1) break;
     const close = source.indexOf("-->", open + 4);
     const bodyEnd = close === -1 ? source.length : close;
-    copy(open + 4, bodyEnd);
+    for (let index = open + 4; index < bodyEnd; index += 1) {
+      if (source[index] === "*" && source[index + 1] === "/") {
+        out[index] = "*";
+        out[index + 1] = " ";
+        index += 1;
+      } else {
+        out[index] = source[index];
+      }
+    }
     out[open] = "/";
     out[open + 1] = "*";
     out[open + 2] = " ";
@@ -198,7 +239,6 @@ export function extractSvelte(source) {
       out[close + 1] = "/";
       out[close + 2] = " ";
     }
-    ranges.push([open, close === -1 ? source.length : close + 3]);
     at = close === -1 ? source.length : close + 3;
   }
   const blocked = (index) => ranges.some(([a, b]) => index >= a && index < b);
@@ -217,27 +257,14 @@ export function extractSvelte(source) {
       if (start < end) copy(start, end);
       const prefix = "function ";
       for (let index = 0; index < prefix.length; index += 1) out[at + 1 + index] = prefix[index];
-      out[end] = "{";
-      let close = -1;
-      for (let index = end + 1; index < source.length; index += 1) {
-        if (source[index] === "\n" || source[index] === "\r") break;
-        close = index;
-        break;
-      }
-      if (close === -1) {
-        for (let index = at; index <= end; index += 1) {
-          if (source[index] !== "\n" && source[index] !== "\r") out[index] = " ";
-        }
-      } else {
-        out[close] = "}";
-      }
+      out[end] = ";";
     } else {
       const directive =
         /^(\s*(?:#if|#each|#await|#key|:else\s+if|:then|:catch|@html|@const|@debug|@render)\s+)/.exec(inner);
       if (directive) {
         copy(at + 1 + directive[0].length, end);
         out[end] = ";";
-      } else if (!/^\s*(?:[#:]|@[A-Za-z]|\/[A-Za-z_][\w-]*\})/.test(inner)) {
+      } else if (!/^\s*(?:[#:]|@[A-Za-z]|\/[A-Za-z_][\w-]*\s*$)/.test(inner)) {
         copy(at + 1, end);
         out[at] = " ";
         out[end] = ";";
@@ -251,22 +278,28 @@ export function extractSvelte(source) {
 /** A CSS view of a Svelte file's `<style>` bodies at the same line numbers. */
 export function extractSvelteStyle(source) {
   const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
-  const ranges = [];
+  const comments = htmlComments(source);
+  const ranges = [...comments];
   let at = 0;
   while (at < source.length) {
     const open = findTag(source, "script", at);
     if (open === -1) break;
+    if (inside(comments, open)) {
+      at = open + 1;
+      continue;
+    }
     const openEnd = source.indexOf(">", open);
     if (openEnd === -1) break;
     const close = findTag(source, "/script", openEnd);
+    if (close === -1) break;
     const bodyStart = openEnd + 1;
-    const bodyEnd = close === -1 ? source.length : close;
+    const bodyEnd = close;
     ranges.push([bodyStart, bodyEnd]);
-    at = close === -1 ? source.length : source.indexOf(">", close) + 1 || source.length;
+    at = source.indexOf(">", close) + 1 || source.length;
   }
   at = 0;
   while (at < source.length) {
-    if (source[at] !== "{" || ranges.some(([a, b]) => at >= a && at < b)) {
+    if (source[at] !== "{" || inside(ranges, at)) {
       at += 1;
       continue;
     }
@@ -275,15 +308,7 @@ export function extractSvelteStyle(source) {
     ranges.push([at, end]);
     at = end + 1;
   }
-  at = 0;
-  while (at < source.length) {
-    const open = source.indexOf("<!--", at);
-    if (open === -1) break;
-    const close = source.indexOf("-->", open + 4);
-    ranges.push([open, close === -1 ? source.length : close + 3]);
-    at = close === -1 ? source.length : close + 3;
-  }
-  const blocked = (index) => ranges.some(([a, b]) => index >= a && index < b);
+  const blocked = (index) => inside(ranges, index);
   let found = false;
   at = 0;
   while (at < source.length) {
@@ -297,11 +322,12 @@ export function extractSvelteStyle(source) {
     const openEnd = source.indexOf(">", open);
     if (openEnd === -1) break;
     const close = findTag(source, "/style", openEnd);
+    if (close === -1) break;
     const bodyStart = openEnd + 1;
-    const bodyEnd = close === -1 ? source.length : close;
+    const bodyEnd = close;
     for (let index = bodyStart; index < bodyEnd; index += 1) out[index] = source[index];
     found = true;
-    at = close === -1 ? source.length : source.indexOf(">", close) + 1 || source.length;
+    at = source.indexOf(">", close) + 1 || source.length;
   }
   return found ? out.join("") : null;
 }

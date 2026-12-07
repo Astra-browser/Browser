@@ -4,9 +4,13 @@ valid:
     // this explains the code
   - |
     const note = "// const old = 1;";
+  - |
+    // import data, then validate the schema.
 invalid:
   - |
     // const old = 1;
+  - |
+    // var old = 1;
   - |
     // await first();
   - |

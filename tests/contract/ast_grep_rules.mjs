@@ -273,4 +273,54 @@ check(
   JSON.stringify(offsetFindings),
 );
 
+const custom = fixture("src/Custom.svelte", "<script-card>\n  const value: any = 1;\n</script-card>\n");
+check(
+  "a custom element whose name starts with script is not a script body",
+  scanFiles({ files: [custom], rules: ["adr-0001-"] }).length === 0,
+);
+
+const terminal = fixture(
+  "src/Terminal.svelte",
+  '<script lang="ts">const value = 1; // setup</script><p>{value as any}</p>\n',
+);
+check(
+  "a terminal script line comment does not consume a markup expression",
+  scanFiles({ files: [terminal], rules: ["adr-0001-"] }).some((finding) => finding.rule === "any"),
+);
+
+const terminator = fixture("src/Terminator.svelte", "<!-- TODO: close */ then more -->\n");
+check(
+  "an internal comment terminator does not hide the marker",
+  scanFiles({ files: [terminator], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker",
+  ),
+);
+
+const newlineSnippet = fixture("src/NewlineSnippet.svelte", "{#snippet cell(item: any)}\n<p>{item}</p>\n");
+check(
+  "a snippet followed by a newline still exposes its parameter type",
+  scanFiles({ files: [newlineSnippet], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 1,
+  ),
+);
+
+const closingMarker = fixture(
+  "src/ClosingMarker.svelte",
+  "{#if ok}{/if}<p>{value /* TODO: remove this */}</p>\n",
+);
+check(
+  "a closing directive does not hide a following marker",
+  scanFiles({ files: [closingMarker], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker",
+  ),
+);
+
+const commentStyle = fixture("src/CommentStyle.svelte", "<!-- <style> -->\n<p>{value as any}</p>\n");
+check(
+  "a style tag mentioned in a comment does not swallow later markup",
+  scanFiles({ files: [commentStyle], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 2,
+  ),
+);
+
 finish("ast_grep_rules");
