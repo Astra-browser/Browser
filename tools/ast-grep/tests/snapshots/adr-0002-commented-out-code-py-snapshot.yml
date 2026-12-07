@@ -1,0 +1,74 @@
+id: adr-0002-commented-out-code-py
+snapshots:
+  "# def old():\n":
+    labels:
+    - source: "# def old():"
+      style: primary
+      start: 0
+      end: 12
+  "# except ValueError:\n":
+    labels:
+    - source: "# except ValueError:"
+      style: primary
+      start: 0
+      end: 20
+  "# for item in items:\n":
+    labels:
+    - source: "# for item in items:"
+      style: primary
+      start: 0
+      end: 20
+  "# from pathlib import Path;\n":
+    labels:
+    - source: "# from pathlib import Path;"
+      style: primary
+      start: 0
+      end: 27
+  "# if ready:\n#     return value\n":
+    labels:
+    - source: "# if ready:"
+      style: primary
+      start: 0
+      end: 11
+  "# if x > 1:\n":
+    labels:
+    - source: "# if x > 1:"
+      style: primary
+      start: 0
+      end: 11
+  "# import os;\n":
+    labels:
+    - source: "# import os;"
+      style: primary
+      start: 0
+      end: 12
+  "# import sys;\n":
+    labels:
+    - source: "# import sys;"
+      style: primary
+      start: 0
+      end: 13
+  "# return value;\n":
+    labels:
+    - source: "# return value;"
+      style: primary
+      start: 0
+      end: 15
+  "# self.ready = True\n":
+    labels:
+    - source: "# self.ready = True"
+      style: primary
+      start: 0
+      end: 19
+  "# try:\n":
+    labels:
+    - source: "# try:"
+      style: primary
+      start: 0
+      end: 6
+  "# with open(path) as handle:\n":
+    labels:
+    - source: "# with open(path) as handle:"
+      style: primary
+      start: 0
+      end: 28

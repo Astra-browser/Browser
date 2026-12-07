@@ -1,0 +1,6 @@
+id: any-type-tsx
+language: Tsx
+rule:
+  all:
+    - kind: predefined_type
+    - regex: ^any$

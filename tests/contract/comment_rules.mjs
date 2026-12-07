@@ -6,7 +6,7 @@
 // mistake the gate must keep catching; the fixtures are written to a temporary
 // root so the real tree is never the input.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,8 +18,13 @@ import {
 
 const TOOL = join(ROOT, "tools", "comment-rules.mjs");
 
+const roots = [];
+process.on("exit", () => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
 function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), "comment-rules-"));
+  roots.push(root);
   for (const [path, text] of Object.entries(files)) {
     const full = join(root, path);
     mkdirSync(join(full, ".."), { recursive: true });
@@ -223,6 +228,32 @@ check("a harmless trailing shell note passes", shellString.status === 0, report(
 
 const unknown = spawnSync(process.execPath, [TOOL, "--nope"], { encoding: "utf8" });
 check("an unknown flag is a usage error", unknown.status !== 0, report(unknown));
+
+const relativeParent = mkdtempSync(join(tmpdir(), "comment-rules-cwd-"));
+roots.push(relativeParent);
+mkdirSync(join(relativeParent, "tree", "src"), { recursive: true });
+writeFileSync(join(relativeParent, "tree", "src", "a.ts"), "// TODO: unreferenced\n");
+const relativeRoot = spawnSync(process.execPath, [TOOL, "--root", "tree", "--density", "off"], {
+  cwd: relativeParent,
+  encoding: "utf8",
+});
+check(
+  "a relative --root is resolved from the caller's cwd",
+  relativeRoot.status === 1 && /src\/a\.ts:1\s+unreferenced fix comment/.test(report(relativeRoot)),
+  report(relativeRoot),
+);
+mkdirSync(join(relativeParent, "clean", "src"), { recursive: true });
+writeFileSync(join(relativeParent, "clean", "src", "a.ts"), "export const a = 1;\n");
+const relativeClean = spawnSync(process.execPath, [TOOL, "--root", "clean", "--density", "off"], {
+  cwd: relativeParent,
+  encoding: "utf8",
+});
+check("a clean relative --root succeeds", relativeClean.status === 0, report(relativeClean));
+
+const shapesOff = run(fixture({ "src/a.ts": "// TODO: unreferenced\n" }), ["--density", "off", "--shapes", "off"]);
+check("--shapes off skips the ast-grep scanner", shapesOff.status === 0, report(shapesOff));
+
+for (const root of roots) rmSync(root, { recursive: true, force: true });
 
 summary("comment_rules");
 process.exitCode = exitCode();

@@ -1,0 +1,9 @@
+id: adr-0002-unreferenced-marker-js
+valid:
+  - |
+    // this explains the code
+invalid:
+  - |
+    // TODO(#125): tracked
+  - |
+    // TODO: untracked

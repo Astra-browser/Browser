@@ -1,0 +1,6 @@
+id: adr-0001-no-any-tsx
+language: Tsx
+severity: error
+message: '`any` is banned by ADR-0001; use `unknown` and narrow it at the boundary.'
+rule:
+  matches: any-type-tsx

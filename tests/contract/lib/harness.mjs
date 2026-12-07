@@ -8,7 +8,7 @@
 //
 // A suite imports what it uses:
 //
-//   import { check, passed, failed } from "./lib/harness.mjs";
+//   `import { check, passed, failed } from "./lib/harness.mjs";`
 //
 // `check` is the truthy form every suite used. `checkEqual` is the deep-equal
 // form (it replaces a suite's `check(name, actual, expected)`); the two stay

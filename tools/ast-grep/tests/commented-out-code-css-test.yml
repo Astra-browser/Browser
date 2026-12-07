@@ -1,0 +1,11 @@
+id: adr-0002-commented-out-code-css
+valid:
+  - |
+    /* this explains the code */
+invalid:
+  - |
+    /* const old = 1; */
+  - |
+    /* return first; */
+  - |
+    /* first(); */

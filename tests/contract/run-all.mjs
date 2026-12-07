@@ -18,6 +18,7 @@
 // timeout or a signal.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,12 +77,18 @@ const started = Date.now();
 for (const file of suites) {
   const name = file.replace(/\.mjs$/, "");
   const suiteStarted = Date.now();
-  const run = spawnSync(process.execPath, [path.join(DIR, file)], {
-    cwd: ROOT,
-    encoding: "utf8",
-    timeout,
-    env: { ...process.env, FORCE_COLOR: "0" },
-  });
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "contract-suite-"));
+  let run;
+  try {
+    run = spawnSync(process.execPath, [path.join(DIR, file)], {
+      cwd: ROOT,
+      encoding: "utf8",
+      timeout,
+      env: { ...process.env, FORCE_COLOR: "0", TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+    });
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
   const seconds = (Date.now() - suiteStarted) / 1000;
   const output = `${run.stdout || ""}${run.stderr || ""}`;
   const passes = countPasses(run.stdout || "");

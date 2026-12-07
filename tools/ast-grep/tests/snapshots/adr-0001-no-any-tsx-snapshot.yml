@@ -1,0 +1,14 @@
+id: adr-0001-no-any-tsx
+snapshots:
+  "const el = <div>{value as any}</div>;\n":
+    labels:
+    - source: any
+      style: primary
+      start: 26
+      end: 29
+  "const value: any = 1;\n":
+    labels:
+    - source: any
+      style: primary
+      start: 13
+      end: 16

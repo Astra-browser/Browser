@@ -1,0 +1,11 @@
+id: adr-0001-ts-ignore-ts
+valid:
+  - |
+    // @ts-expect-error
+  - |
+    const note = "@ts-ignore";
+invalid:
+  - |
+    // @ts-ignore
+  - |
+    /* @ts-ignore */

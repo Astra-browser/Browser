@@ -1,0 +1,26 @@
+id: adr-0002-commented-out-code-sh
+snapshots:
+  "# export RETRIES=3\n":
+    labels:
+    - source: "# export RETRIES=3"
+      style: primary
+      start: 0
+      end: 18
+  "# export TIMEOUT=5\n":
+    labels:
+    - source: "# export TIMEOUT=5"
+      style: primary
+      start: 0
+      end: 18
+  "# if true; then echo yes;\n":
+    labels:
+    - source: "# if true; then echo yes;"
+      style: primary
+      start: 0
+      end: 25
+  "# return 1;\n":
+    labels:
+    - source: "# return 1;"
+      style: primary
+      start: 0
+      end: 11

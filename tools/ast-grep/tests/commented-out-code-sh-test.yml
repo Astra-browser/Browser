@@ -1,0 +1,15 @@
+id: adr-0002-commented-out-code-sh
+valid:
+  - |
+    # this explains the code
+  - |
+    # export reports after the build
+invalid:
+  - |
+    # return 1;
+  - |
+    # export RETRIES=3
+  - |
+    # export TIMEOUT=5
+  - |
+    # if true; then echo yes;

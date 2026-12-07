@@ -1,0 +1,40 @@
+id: adr-0002-commented-out-code-py
+valid:
+  - |
+    # this explains the code
+  - |
+    # if you want to know more:
+  - |
+    # for the record:
+  - |
+    # while the items:
+  - |
+    # with the flow:
+  - |
+    # self.ready == True
+invalid:
+  - |
+    # def old():
+  - |
+    # return value;
+  - |
+    # if ready:
+    #     return value
+  - |
+    # if x > 1:
+  - |
+    # for item in items:
+  - |
+    # with open(path) as handle:
+  - |
+    # try:
+  - |
+    # except ValueError:
+  - |
+    # import os;
+  - |
+    # import sys;
+  - |
+    # from pathlib import Path;
+  - |
+    # self.ready = True
