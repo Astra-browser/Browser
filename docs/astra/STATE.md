@@ -56,20 +56,21 @@ field and the `estimated_saved_kb` metric are deleted; `SLEEPING.md` describes
 the measured input instead. The Settings Performance page renders the rows
 (`PerformanceUsage.svelte`).
 
-**Verification.** `node tests/contract/performance_attribution.mjs` **55/55**
+**Verification.** `node tests/contract/performance_attribution.mjs` **60/60**
 (including a late completion after release, a superseded request, a slow read
 that must not be overlapped, a restart that keeps one read in flight, a stale
 sample, an orphaned lease, an unknown subscription, unequal frame weights,
 private-row redaction, the top-window `gBrowser` fallback, fail-closed privacy
-classification and a shared measurement from another window);
-full contracts **88 passed / 1 skipped / 0 failed** (5498 checks);
+classification, a shared measurement from another window, a failed process read
+and a slow read that cannot extend the shared lifetime);
+full contracts **88 passed / 1 skipped / 0 failed** (5503 checks);
 `node tools/promises.mjs` clean; `cargo clippy -p astra-core --all-targets
 -- -D warnings` clean; `cargo fmt --all --check` clean; `node
 tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
 `wire_coverage` 67/67; `cargo test -p astra-core` 120 + 10 + 6 passed;
 `svelte-check` 0 errors / 0 warnings; `eslint` and `stylelint` clean on the
 touched files; Prettier clean on the two new UI files; component tests for the
-readout **7/7**; `no-any` clean; `state-check` clean (94 rows, 2 locked).
+readout **9/9**; `no-any` clean; `state-check` clean (94 rows, 2 locked).
 `corrections.mjs` is red only on the base's 213 report-only comment-density
 files and one pre-existing marker; `comment-rules` is red only on pre-existing
 markers in `ci-fast.yml` and `corrections.mjs`; `knip` reports only the

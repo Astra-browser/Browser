@@ -246,6 +246,7 @@ export interface PerformanceTabUsage {
 /** The current window's measured usage. */
 export interface PerformanceUsageView {
   running: boolean;
+  failure: string | null;
   sampled_at: number | null;
   cpu_count: number;
   total_content_bytes: number;

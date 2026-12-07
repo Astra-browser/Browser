@@ -133,6 +133,34 @@ test("reacquires a subscription the host expired", async () => {
   expect(view.stop).toHaveBeenCalledWith("sub-7");
 });
 
+test("keeps the loading state before the first sample", async () => {
+  view.nextUsage = () => Promise.resolve({ ...view.usage, running: true, sampled_at: null });
+
+  const screen = await render(PerformanceUsage);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Measuring tabs"));
+  expect(screen.container.textContent).not.toContain(
+    "No tab is using a content process right now.",
+  );
+  await screen.unmount();
+});
+
+test("reports a failed process read", async () => {
+  view.nextUsage = () =>
+    Promise.resolve({
+      ...view.usage,
+      running: true,
+      failure: "process_read_failed",
+      sampled_at: null,
+    });
+
+  const screen = await render(PerformanceUsage);
+  await vi.waitFor(() =>
+    expect(screen.container.textContent).toContain("This build cannot read per-tab usage."),
+  );
+  expect(screen.container.textContent).toContain("Try again");
+  await screen.unmount();
+});
+
 test("ignores a stale running:false response after re-acquiring", async () => {
   vi.useFakeTimers();
   const pending: { resolve: (value: unknown) => void; subscription: string }[] = [];

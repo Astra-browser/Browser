@@ -117,6 +117,7 @@ const sampler = {
   generation: 0,
   lastRequest: 0,
   inFlight: null,
+  failure: null,
   latest: null,
   previous: null,
   history: [],
@@ -330,6 +331,7 @@ export async function sampleOnce(nowMs = clock()) {
     byPid: new Map(processes.map((process) => [process.pid, { cpu_time: process.cpu_time }])),
     gpu: gpu ? { cpu_time: gpu.cpu_time } : null,
   };
+  sampler.failure = null;
   sampler.latest = sample;
   sampler.history.push(sample);
   if (sampler.history.length > MAX_SAMPLE_HISTORY) {
@@ -348,6 +350,7 @@ async function samplingTick() {
   try {
     return await sampleOnce();
   } catch {
+    sampler.failure = "process_read_failed";
     return null;
   } finally {
     if (sampler.inFlight === token) sampler.inFlight = null;
@@ -371,7 +374,7 @@ function publishPressure(sample) {
     services.astraPerformancePressure = {
       owner: instanceId,
       bytes: sample.total_content_bytes,
-      expires_at: clock() + SAMPLE_MAX_AGE_MS,
+      expires_at: sample.sampled_at + SAMPLE_MAX_AGE_MS,
     };
   } catch {
     // A frozen Services object; the local sample still serves this window.
@@ -449,6 +452,7 @@ function releaseSampler() {
   sampler.generation += 1;
   clearSharedPressure();
   sampler.subscriptions.clear();
+  sampler.failure = null;
   sampler.latest = null;
   sampler.previous = null;
   sampler.history = [];
@@ -489,6 +493,7 @@ function usageSnapshot({ subscription } = {}) {
   const latest = sampler.latest;
   return {
     running: sampler.timer !== null,
+    failure: sampler.failure,
     sampled_at: latest?.sampled_at ?? null,
     cpu_count: latest?.cpu_count ?? 1,
     total_content_bytes: latest?.total_content_bytes ?? 0,
@@ -1003,6 +1008,7 @@ export const Performance = {
     reclaimExpired();
     return {
       running: sampler.timer !== null,
+      failure: sampler.failure,
       subscribers: sampler.subscriptions.size,
       history_length: sampler.history.length,
       sampled_at: sampler.latest?.sampled_at ?? null,

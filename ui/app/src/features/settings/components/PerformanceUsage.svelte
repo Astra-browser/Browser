@@ -55,6 +55,11 @@
       void performanceUsage(asked)
         .then((next) => {
           if (!live || asked !== subscription) return;
+          if (next.failure) {
+            unavailable = true;
+            usage = null;
+            return;
+          }
           if (!next.running) {
             subscription = null;
             usage = null;
@@ -68,6 +73,11 @@
             return;
           }
           recoveryTried = false;
+          if (next.sampled_at === null) {
+            usage = null;
+            unavailable = false;
+            return;
+          }
           usage = next;
           unavailable = false;
         })

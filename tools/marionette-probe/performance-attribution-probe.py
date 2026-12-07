@@ -250,7 +250,7 @@ def main():
         host(m, "Commands.run({id:'browser.return'})")
         released = wait(lambda: (
             lambda status: status if isinstance(status, dict) and status.get("running") is False else None
-        )(host(m, "Performance.samplingStatus()")))
+        )(host(m, "Performance.samplingStatus()")), 5)
         check("closing the page stops sampling", released is not None, released)
         check("closing the page releases the rows", len(host(m, "Performance.usage()").get("tabs", [])) == 0)
 

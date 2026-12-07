@@ -429,6 +429,24 @@ __setCpuCountForTests(4);
   Performance.stopSampling({ subscription: second.subscription });
 }
 
+// === A failed process read is reported and cleared ======================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  __setSampleIntervalForTests(100);
+  __setProcInfoForTests(() => Promise.reject(new Error("probe failed")));
+  const session = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const failed = Performance.usage();
+  check("a failed read is reported", failed.failure === "process_read_failed", failed);
+  check("the failure stays out of the tab rows", failed.tabs.length === 0, failed);
+
+  __setProcInfoForTests(() => Promise.resolve(tree()));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  check("a later successful read clears the failure", Performance.usage().failure === null);
+  Performance.stopSampling({ subscription: session.subscription });
+}
+
 // === Measured pressure feeds the sleeping policy ========================
 {
   __resetPerformanceForTests();
@@ -500,6 +518,44 @@ __setCpuCountForTests(4);
     "an expired shared measurement does not supply pressure",
     readPolicy((_key, fallback) => fallback).pressure === "none",
   );
+  globalThis.Services = originalServices;
+}
+
+// === A slow read does not reset the shared pressure lifetime ============
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  __setSampleIntervalForTests(60_000);
+  const originalServices = globalThis.Services;
+  globalThis.Services = {};
+  const sessionStart = 3_000_000;
+  let now = sessionStart;
+  __setClockForTests(() => now);
+  let release = null;
+  __setProcInfoForTests(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const session = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  now += SAMPLE_MAX_AGE_MS + 1;
+  release(tree({ videoMemory: CRITICAL_MEMORY_BYTES, idleMemory: 100 * MB }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  check(
+    "a slow read does not publish a fresh pressure lifetime",
+    globalThis.Services.astraPerformancePressure?.expires_at ===
+      sessionStart + SAMPLE_MAX_AGE_MS,
+    globalThis.Services.astraPerformancePressure,
+  );
+  check(
+    "the policy ignores the stale shared measurement",
+    measuredPressure() === "none" && readPolicy((_key, fallback) => fallback).pressure === "none",
+  );
+
+  Performance.stopSampling({ subscription: session.subscription });
   globalThis.Services = originalServices;
 }
 
