@@ -104,6 +104,24 @@ try {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 }
 
+let diffFilterChecked = false;
+const fakeRun = (args) => {
+  const command = args.join(" ");
+  if (command === "symbolic-ref -q --short HEAD") {
+    return { status: 0, stdout: "feature\n", stderr: "" };
+  }
+  if (args[0] === "rev-parse") return { status: 0, stdout: "abc\n", stderr: "" };
+  if (args[0] === "merge-base") return { status: 0, stdout: "abc\n", stderr: "" };
+  if (args[0] === "diff") {
+    diffFilterChecked = args.includes("--diff-filter=ACMRT");
+    return { status: 0, stdout: "", stderr: "" };
+  }
+  if (args[0] === "ls-files") return { status: 0, stdout: "", stderr: "" };
+  return { status: 1, stdout: "", stderr: "unexpected command" };
+};
+resolveChangedFiles({ cwd: ".", base: "main", run: fakeRun });
+check("the changed-file diff includes tracked type changes", diffFilterChecked);
+
 checkEqual(
   "changed files come first and the previous run's failures are re-added",
   mergeFailures(["old.ts", "same.ts"], ["same.ts", "new.ts"]),

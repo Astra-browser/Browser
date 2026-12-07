@@ -178,10 +178,9 @@ function main() {
     return;
   }
 
-  const groups = groupFiles(targets);
-  const { refused: refusedTargets } = classifyTargets(ROOT, targets);
-  const refusedSet = new Set(refusedTargets);
-  const correctionsFiles = groups.corrections.filter((file) => !refusedSet.has(file));
+  const { checked, refused: refusedTargets } = classifyTargets(ROOT, targets);
+  const groups = groupFiles(checked);
+  const correctionsFiles = groups.corrections;
   const steps = [
     {
       name: "containment",

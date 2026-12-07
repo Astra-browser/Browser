@@ -85,7 +85,7 @@ export function resolveChangedFiles({ cwd, base, run = defaultRun }) {
   const tracked = gitOrThrow(
     run,
     cwd,
-    ["diff", "--name-only", "-z", "--diff-filter=ACMR", mergeBase, "--"],
+    ["diff", "--name-only", "-z", "--diff-filter=ACMRT", mergeBase, "--"],
     "changed-file diff failed",
   );
   const untracked = gitOrThrow(
