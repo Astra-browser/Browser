@@ -22,7 +22,7 @@
 // Usage: `bun run --filter @astra/frame build:chrome` (builds, then runs this).
 // Stdlib only.
 
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { htmlAssetRefs, jsImportRefs, resolveRelative } from "./bundle-closure.mjs";
@@ -102,6 +102,7 @@ for (const rel of files.filter((f) => f.endsWith(".html"))) {
   }
 }
 if (failures.length) {
+  await rm(appDir, { recursive: true, force: true });
   throw new Error(`stage-chrome: CSP audit failed:\n  - ${failures.join("\n  - ")}`);
 }
 
@@ -117,8 +118,10 @@ if (process.env.VITE_ASTRA_STRICT !== "1") {
     }
   }
   if (found.length) {
+    await rm(appDir, { recursive: true, force: true });
     throw new Error(
-      `stage-chrome: release bundle carries a debug/runtime reference:\n  - ${found.join("\n  - ")}`,
+      `stage-chrome: release bundle carries a debug/runtime reference:\n  - ${found.join("\n  - ")}` +
+        `\nstage-chrome: rejected app tree removed; rebuild before staging or packaging`,
     );
   }
 }
