@@ -54,6 +54,12 @@ snapshots:
       style: primary
       start: 0
       end: 15
+  "# self.ready = True\n":
+    labels:
+    - source: "# self.ready = True"
+      style: primary
+      start: 0
+      end: 19
   "# try:\n":
     labels:
     - source: "# try:"

@@ -10,6 +10,8 @@ valid:
     # while the items:
   - |
     # with the flow:
+  - |
+    # self.ready == True
 invalid:
   - |
     # def old():
@@ -34,3 +36,5 @@ invalid:
     # import sys;
   - |
     # from pathlib import Path;
+  - |
+    # self.ready = True

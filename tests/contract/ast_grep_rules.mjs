@@ -366,4 +366,55 @@ try {
 }
 check("an inline ast-grep suppression is rejected", rejected);
 
+const quotedAttributes = fixture(
+  "src/QuotedAttributes.svelte",
+  '<script lang="ts" generics="T extends Record<string, unknown>">const value: any = 1;</script>\n',
+);
+check(
+  "a tag terminator inside quoted attributes is skipped",
+  scanFiles({ files: [quotedAttributes], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any",
+  ),
+);
+
+const styleInScript = fixture(
+  "src/StyleInScript.svelte",
+  '<script>const text = "<style>";</script><p>{value as any}</p><style>p { color: red }</style>\n',
+);
+check(
+  "a style tag in a script string does not mask later markup",
+  scanFiles({ files: [styleInScript], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 1,
+  ),
+);
+
+check(
+  "a narrower marker prefix still scans Svelte style comments",
+  scanFiles({ files: [styled], rules: ["adr-0002-unreferenced-marker"] }).some(
+    (finding) => finding.rule === "unreferenced-marker" && finding.line === 2,
+  ),
+);
+
+const blockState = fixture(
+  "src/BlockState.svelte",
+  '<script lang="ts">\n/* explanation\n*/ const value: any = 1;</script>\n',
+);
+check(
+  "a block comment opened on a previous line is not rewritten as a line comment",
+  scanFiles({ files: [blockState], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 3,
+  ),
+);
+
+const markupComment = fixture(
+  "src/MarkupComment.svelte",
+  '<script>const s = "<!-- */";</script>\n<!-- TODO: remove -->\n',
+);
+check(
+  "only validated markup comments are emitted",
+  scanFiles({ files: [markupComment], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker" && finding.line === 2,
+  ),
+);
+
 finish("ast_grep_rules");

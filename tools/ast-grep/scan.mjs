@@ -76,13 +76,28 @@ function findTag(source, name, from) {
   return match ? match.index : -1;
 }
 
+function tagEnd(source, open) {
+  let quote = null;
+  for (let at = open; at < source.length; at += 1) {
+    const ch = source[at];
+    if (quote) {
+      if (ch === "\\") at += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+    else if (ch === ">") return at;
+  }
+  return -1;
+}
+
 function htmlComments(source) {
   const scripts = [];
   let at = 0;
   while (at < source.length) {
     const open = findTag(source, "script", at);
     if (open === -1) break;
-    const openEnd = source.indexOf(">", open);
+    const openEnd = tagEnd(source, open);
     if (openEnd === -1) break;
     const close = findTag(source, "/script", openEnd);
     if (close === -1) break;
@@ -253,11 +268,11 @@ export function extractSvelte(source) {
     while (at < source.length) {
       const open = findTag(source, tag, at);
       if (open === -1) break;
-      if (inside(comments, open)) {
+      if (inside(ranges, open)) {
         at = open + 1;
         continue;
       }
-      const openEnd = source.indexOf(">", open);
+      const openEnd = tagEnd(source, open);
       if (openEnd === -1) break;
       const close = findTag(source, `/${tag}`, openEnd);
       if (close === -1) break;
@@ -267,8 +282,8 @@ export function extractSvelte(source) {
       if (tag === "script") {
         copy(bodyStart, bodyEnd);
         const lineStart = source.lastIndexOf("\n", bodyEnd - 1) + 1;
-        const slash = lineCommentStart(source, Math.max(lineStart, bodyStart), bodyEnd);
-        if (slash !== -1 && slash < bodyEnd && bodyEnd + 1 < source.length) {
+        const slash = lineCommentStart(source, bodyStart, bodyEnd);
+        if (slash !== -1 && slash >= lineStart && slash < bodyEnd && bodyEnd + 1 < source.length) {
           out[slash] = "/";
           out[slash + 1] = "*";
           for (let index = slash + 2; index < bodyEnd; index += 1) {
@@ -285,10 +300,7 @@ export function extractSvelte(source) {
       at = source.indexOf(">", close) + 1 || source.length;
     }
   }
-  let at = 0;
-  while (at < source.length) {
-    const open = source.indexOf("<!--", at);
-    if (open === -1) break;
+  for (const [open] of comments) {
     const close = source.indexOf("-->", open + 4);
     const bodyEnd = close === -1 ? source.length : close;
     for (let index = open + 4; index < bodyEnd; index += 1) {
@@ -309,10 +321,9 @@ export function extractSvelte(source) {
       out[close + 1] = "/";
       out[close + 2] = " ";
     }
-    at = close === -1 ? source.length : close + 3;
   }
   const blocked = (index) => ranges.some(([a, b]) => index >= a && index < b);
-  at = 0;
+  let at = 0;
   while (at < source.length) {
     if (source[at] !== "{" || blocked(at)) {
       at += 1;
@@ -358,7 +369,7 @@ export function extractSvelteStyle(source) {
       at = open + 1;
       continue;
     }
-    const openEnd = source.indexOf(">", open);
+    const openEnd = tagEnd(source, open);
     if (openEnd === -1) break;
     const close = findTag(source, "/script", openEnd);
     if (close === -1) break;
@@ -389,7 +400,7 @@ export function extractSvelteStyle(source) {
       at = cover ? cover[1] : open + 1;
       continue;
     }
-    const openEnd = source.indexOf(">", open);
+    const openEnd = tagEnd(source, open);
     if (openEnd === -1) break;
     const close = findTag(source, "/style", openEnd);
     if (close === -1) break;
@@ -415,20 +426,26 @@ function chunks(items, size) {
 export function scanFiles({ files, rules, root = ROOT }) {
   const sg = binaryName();
   const base = join(ROOT, "sgconfig.yml");
-  const work = mkdtempSync(join(tmpdir(), "astra-ast-grep-"));
   const wanted = (ruleId) => rules.some((prefix) => ruleId.startsWith(prefix));
   for (const file of files) {
     if (INLINE_IGNORE.test(readFileSync(file, "utf8"))) {
       throw new Error(`inline suppression is not allowed: ${relative(root, file)}`);
     }
   }
+  const work = mkdtempSync(join(tmpdir(), "astra-ast-grep-"));
   try {
     const targets = files.flatMap((file, index) => {
       if (!file.endsWith(".svelte")) return [{ path: file, original: file }];
       const source = readFileSync(file, "utf8");
       const list = [{ path: join(work, `svelte-${index}.ts`), original: file }];
       writeFileSync(list[0].path, extractSvelte(source));
-      if (rules.some((prefix) => prefix === "adr-0002-" || prefix === "adr-0002")) {
+      if (
+        rules.some((prefix) =>
+          ["adr-0002-unreferenced-marker-css", "adr-0002-commented-out-code-css"].some((id) =>
+            id.startsWith(prefix),
+          ),
+        )
+      ) {
         const css = extractSvelteStyle(source);
         if (css !== null) {
           const path = join(work, `svelte-${index}.css`);

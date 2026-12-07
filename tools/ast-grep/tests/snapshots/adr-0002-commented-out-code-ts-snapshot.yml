@@ -28,6 +28,12 @@ snapshots:
       style: primary
       start: 0
       end: 17
+  "// const $first = 1;\n":
+    labels:
+    - source: // const $first = 1;
+      style: primary
+      start: 0
+      end: 20
   "// const [b] = xs;\n":
     labels:
     - source: // const [b] = xs;
@@ -52,12 +58,30 @@ snapshots:
       style: primary
       start: 0
       end: 20
+  "// if (other) { finish(); }\n":
+    labels:
+    - source: // if (other) { finish(); }
+      style: primary
+      start: 0
+      end: 27
+  "// if (ready) { work(); }\n":
+    labels:
+    - source: // if (ready) { work(); }
+      style: primary
+      start: 0
+      end: 25
   "// import { first } from './first';\n":
     labels:
     - source: // import { first } from './first';
       style: primary
       start: 0
       end: 35
+  "// let $second = 2;\n":
+    labels:
+    - source: // let $second = 2;
+      style: primary
+      start: 0
+      end: 19
   "// return value;\n":
     labels:
     - source: // return value;
@@ -73,6 +97,12 @@ snapshots:
   "// type Count = number;\n":
     labels:
     - source: // type Count = number;
+      style: primary
+      start: 0
+      end: 23
+  "// var first$value = 3;\n":
+    labels:
+    - source: // var first$value = 3;
       style: primary
       start: 0
       end: 23

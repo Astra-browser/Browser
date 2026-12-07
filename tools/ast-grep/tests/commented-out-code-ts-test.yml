@@ -7,6 +7,8 @@ valid:
   - |
     // import data, then validate the schema.
   - |
+    // this.ready == True
+  - |
     /**
      * @example
      * const example = 1;
@@ -32,6 +34,16 @@ invalid:
     // const { a } = obj;
   - |
     // const [b] = xs;
+  - |
+    // const $first = 1;
+  - |
+    // let $second = 2;
+  - |
+    // var first$value = 3;
+  - |
+    // if (ready) { work(); }
+  - |
+    // if (other) { finish(); }
   - |
     /* return first; */
   - |
