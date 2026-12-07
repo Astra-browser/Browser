@@ -195,6 +195,7 @@ def main():
 
         started = host(m, "Performance.startSampling()")
         check("the sampler starts", isinstance(started, dict) and started.get("running") is True, started)
+        subscription = started.get("subscription") if isinstance(started, dict) else None
 
         usage = None
         for _ in range(12):
@@ -224,8 +225,10 @@ def main():
         exhausted = host(m, "Performance.startSampling()")
         check("a second subscription reuses the sampler",
               isinstance(exhausted, dict) and exhausted.get("subscribers") == 2, exhausted)
-        host(m, "Performance.stopSampling()")
-        host(m, "Performance.stopSampling()")
+        if isinstance(exhausted, dict):
+            host(m, "Performance.stopSampling({subscription:"
+                  + json.dumps(exhausted.get("subscription")) + "})")
+        host(m, "Performance.stopSampling({subscription:" + json.dumps(subscription) + "})")
         check("the probe's own subscription is released",
               host(m, "Performance.samplingStatus()").get("running") is False)
 
@@ -233,7 +236,10 @@ def main():
         host(m, "Commands.run({id:'settings.performance'})")
         rendered = wait(lambda: m.js(js(
             "const u=d.querySelector('[data-perf-usage]');"
-            "return u ? u.textContent : '';")))
+            "if(!u) return '';"
+            "const t=u.textContent||'';"
+            "return t.includes('CPU') && t.includes('Memory')"
+            " && (t.includes('Busy video') || t.includes('Idle page')) ? t : '';")))
         check("the Settings Performance page draws the readout",
               isinstance(rendered, str) and "CPU" in rendered and "Memory" in rendered, rendered)
         check("the readout lists the measured tabs",
@@ -262,7 +268,6 @@ def main():
             proc.kill()
         server.shutdown()
         log.close()
-        results["pass"] = all(item["ok"] for item in results["checks"])
         with open(os.path.join(OUT, "report.json"), "w", encoding="utf-8") as handle:
             json.dump(results, handle, indent=2)
         print(json.dumps(results, indent=2), flush=True)

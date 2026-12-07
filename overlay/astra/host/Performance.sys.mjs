@@ -68,6 +68,10 @@ export const SAMPLE_INTERVAL_MS = 2_000;
 /** Samples kept in memory; older ones are dropped so the readout stays bounded. */
 export const MAX_SAMPLE_HISTORY = 30;
 
+/** A sample older than this stops influencing sleep pressure, so a failed
+ *  refresh cannot keep a stale critical reading in force. */
+export const SAMPLE_MAX_AGE_MS = 3 * SAMPLE_INTERVAL_MS;
+
 /** Measured content memory that raises sleep pressure, in bytes. */
 export const MODERATE_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
 export const CRITICAL_MEMORY_BYTES = 4 * 1024 * 1024 * 1024;
@@ -93,7 +97,9 @@ let tabsProvider = collectBrowserTabs;
 let cpuCountProvider = defaultCpuCount;
 const sampler = {
   timer: null,
-  subscribers: 0,
+  subscriptions: new Set(),
+  nextSubscription: 1,
+  generation: 0,
   latest: null,
   previous: null,
   history: [],
@@ -275,8 +281,12 @@ function collectBrowserTabs() {
   return tabs;
 }
 
-/** Read one process snapshot and attribute it to the current window's tabs. */
+/** Read one process snapshot and attribute it to the current window's tabs.
+ *  A request that completes after the sampler was released or restarted is
+ *  computed but never committed, so it cannot repopulate a closed readout or
+ *  leak into a newer run. */
 export async function sampleOnce(nowMs = clock()) {
+  const generation = sampler.generation;
   const info = await procInfoProvider();
   const processes = contentProcesses(info);
   const gpu = gpuProcess(info);
@@ -288,6 +298,7 @@ export async function sampleOnce(nowMs = clock()) {
     nowMs,
     cpuCount: cpuCountProvider(),
   });
+  if (generation !== sampler.generation) return sample;
   sampler.previous = {
     at: nowMs,
     byPid: new Map(processes.map((process) => [process.pid, { cpu_time: process.cpu_time }])),
@@ -303,9 +314,14 @@ export async function sampleOnce(nowMs = clock()) {
 
 const PRESSURE_RANK = Object.freeze({ none: 0, moderate: 1, critical: 2 });
 
-/** Sleep pressure the latest measured content memory implies. */
-export function measuredPressure(sample = sampler.latest) {
-  if (!sample) return "none";
+/** Sleep pressure the latest measured content memory implies. A reading is
+ *  valid only while a surface is sampling and the sample is recent; otherwise
+ *  the configured resource preference governs. */
+export function measuredPressure(sample = sampler.latest, nowMs = clock()) {
+  if (!sample || sampler.timer === null) return "none";
+  if (!Number.isFinite(sample.sampled_at) || nowMs - sample.sampled_at > SAMPLE_MAX_AGE_MS) {
+    return "none";
+  }
   if (sample.total_content_bytes >= CRITICAL_MEMORY_BYTES) return "critical";
   if (sample.total_content_bytes >= MODERATE_MEMORY_BYTES) return "moderate";
   return "none";
@@ -320,27 +336,36 @@ function releaseSampler() {
     clearInterval(sampler.timer);
     sampler.timer = null;
   }
-  sampler.subscribers = 0;
+  sampler.generation += 1;
+  sampler.subscriptions.clear();
   sampler.latest = null;
   sampler.previous = null;
   sampler.history = [];
 }
 
 function startSampling() {
-  sampler.subscribers += 1;
+  const subscription = sampler.nextSubscription;
+  sampler.nextSubscription += 1;
+  sampler.subscriptions.add(subscription);
   if (sampler.timer === null) {
     sampler.timer = setInterval(() => {
       void sampleOnce().catch(() => {});
     }, Math.max(100, sampleIntervalMs));
     void sampleOnce().catch(() => {});
   }
-  return { running: true, subscribers: sampler.subscribers };
+  return {
+    running: true,
+    subscribers: sampler.subscriptions.size,
+    subscription,
+  };
 }
 
-function stopSampling() {
-  sampler.subscribers = Math.max(0, sampler.subscribers - 1);
-  if (sampler.subscribers === 0) releaseSampler();
-  return { running: sampler.timer !== null, subscribers: sampler.subscribers };
+function stopSampling({ subscription } = {}) {
+  if (!Number.isInteger(subscription) || !sampler.subscriptions.delete(subscription)) {
+    return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: false };
+  }
+  if (sampler.subscriptions.size === 0) releaseSampler();
+  return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: true };
 }
 
 function usageSnapshot() {
@@ -761,14 +786,15 @@ export const Performance = {
   },
 
   /** Begin sampling for one surface. Safe to call twice; one interval serves
-   *  every subscriber and stops when the last one releases it. */
+   *  every subscription and stops when the last one releases it. */
   startSampling() {
     return startSampling();
   },
 
-  /** Release one surface's subscription; the last one frees all sampler state. */
-  stopSampling() {
-    return stopSampling();
+  /** Release the subscription this surface received. An unknown or missing
+   *  handle releases nothing, so one surface cannot clear another's readout. */
+  stopSampling({ subscription } = {}) {
+    return stopSampling({ subscription });
   },
 
   /** The latest measured per-tab usage, or an empty view before the first sample. */
@@ -780,7 +806,7 @@ export const Performance = {
   samplingStatus() {
     return {
       running: sampler.timer !== null,
-      subscribers: sampler.subscribers,
+      subscribers: sampler.subscriptions.size,
       history_length: sampler.history.length,
       sampled_at: sampler.latest?.sampled_at ?? null,
     };

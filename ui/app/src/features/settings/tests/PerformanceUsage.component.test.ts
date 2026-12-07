@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { render } from "vitest-browser-svelte";
 import PerformanceUsage from "../components/PerformanceUsage.svelte";
 
@@ -21,8 +21,8 @@ const view = vi.hoisted(() => ({
     gpu: null as { memory_bytes: number; cpu: number } | null,
     history_length: 1,
   },
-  start: vi.fn().mockResolvedValue({ running: true, subscribers: 1 }),
-  stop: vi.fn().mockResolvedValue({ running: false, subscribers: 0 }),
+  start: vi.fn(),
+  stop: vi.fn(),
 }));
 
 vi.mock("$shared/ipc/bindings", () => ({
@@ -32,6 +32,14 @@ vi.mock("$shared/ipc/bindings", () => ({
     performanceUsage: () => Promise.resolve(view.usage),
   },
 }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  view.start.mockResolvedValue({ running: true, subscribers: 1, subscription: 7 });
+  view.stop.mockResolvedValue({ running: false, subscribers: 0, released: true });
+  view.usage.tabs = [];
+  view.usage.gpu = null;
+});
 
 test("shows measured rows and releases the sampler when it closes", async () => {
   view.usage.tabs = [
@@ -65,15 +73,35 @@ test("shows measured rows and releases the sampler when it closes", async () => 
 
   await screen.unmount();
   expect(view.stop).toHaveBeenCalledTimes(1);
+  expect(view.stop).toHaveBeenCalledWith(7);
 });
 
 test("states the empty case when no tab has a content process", async () => {
-  view.usage.tabs = [];
-  view.usage.gpu = null;
-
   const screen = await render(PerformanceUsage);
   await vi.waitFor(() =>
     expect(screen.container.textContent).toContain("No tab is using a content process right now."),
   );
   await screen.unmount();
+});
+
+test("keeps the GPU row when the tab list is empty", async () => {
+  view.usage.gpu = { memory_bytes: 80 * 1024 * 1024, cpu: 0.01 };
+
+  const screen = await render(PerformanceUsage);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Graphics process"));
+  expect(screen.container.textContent).toContain("No tab is using a content process right now.");
+  await screen.unmount();
+});
+
+test("offers a retry after startup fails", async () => {
+  view.start.mockRejectedValueOnce(new Error("sampler unavailable"));
+  view.usage.gpu = { memory_bytes: 80 * 1024 * 1024, cpu: 0.01 };
+
+  const screen = await render(PerformanceUsage);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Try again"));
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Graphics process"));
+  expect(view.start).toHaveBeenCalledTimes(2);
+  await screen.unmount();
+  expect(view.stop).toHaveBeenCalledWith(7);
 });

@@ -596,6 +596,7 @@
   "perf_usage_empty": "No tab is using a content process right now.",
   "perf_usage_loading": "Measuring tabs…",
   "perf_usage_unavailable": "This build cannot read per-tab usage.",
+  "perf_usage_retry": "Try again",
   "perf_usage_memory": "Memory",
   "perf_usage_cpu": "CPU",
   "perf_usage_gpu": "Graphics process",

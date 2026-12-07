@@ -2,11 +2,14 @@
   import { onMount } from "svelte";
   import * as m from "$shared/i18n/messages";
   import { commands, type PerformanceUsageView } from "$shared/ipc/bindings";
+  import Button from "$shared/ui/Button";
 
   const POLL_MS = 2000;
 
   let usage = $state<PerformanceUsageView | null>(null);
   let unavailable = $state(false);
+  let starting = $state(false);
+  let retry: () => Promise<void> = async () => {};
 
   let rows = $derived(
     [...(usage?.tabs ?? [])].sort((a, b) => b.cpu - a.cpu || b.memory_bytes - a.memory_bytes),
@@ -31,6 +34,14 @@
   onMount(() => {
     let live = true;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let subscription: number | null = null;
+
+    const stopPolling = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
 
     const read = () => {
       void commands
@@ -45,21 +56,40 @@
         });
     };
 
-    void commands
-      .performanceSampleStart()
-      .then(() => {
-        if (!live) return;
+    const begin = async () => {
+      if (!live || starting) return;
+      if (subscription !== null) {
         read();
-        timer = setInterval(read, POLL_MS);
-      })
-      .catch(() => {
+        if (timer === null) timer = setInterval(read, POLL_MS);
+        return;
+      }
+      starting = true;
+      unavailable = false;
+      try {
+        const started = await commands.performanceSampleStart();
+        if (!live) {
+          void commands.performanceSampleStop(started.subscription).catch(() => {});
+          return;
+        }
+        subscription = started.subscription;
+        read();
+        if (timer === null) timer = setInterval(read, POLL_MS);
+      } catch {
         if (live) unavailable = true;
-      });
+      } finally {
+        starting = false;
+      }
+    };
+
+    retry = begin;
+    void begin();
 
     return () => {
       live = false;
-      if (timer !== null) clearInterval(timer);
-      void commands.performanceSampleStop().catch(() => {});
+      stopPolling();
+      if (subscription !== null) {
+        void commands.performanceSampleStop(subscription).catch(() => {});
+      }
     };
   });
 </script>
@@ -67,29 +97,36 @@
 <div class="usage" data-perf-usage>
   {#if unavailable}
     <p class="empty">{m.perf_usage_unavailable()}</p>
+    <div class="actions">
+      <Button size="compact" pending={starting} onclick={() => void retry()}>
+        {m.perf_usage_retry()}
+      </Button>
+    </div>
   {:else if usage === null}
     <p class="empty" aria-busy="true">{m.perf_usage_loading()}</p>
-  {:else if rows.length === 0}
-    <p class="empty">{m.perf_usage_empty()}</p>
   {:else}
-    <div class="row head" aria-hidden="true">
-      <span></span>
-      <span>{m.perf_usage_memory()}</span>
-      <span>{m.perf_usage_cpu()}</span>
-    </div>
-    <ul aria-label={m.perf_usage_title()}>
-      {#each rows as row (row.astra_tab_id || row.url)}
-        <li class="row">
-          <span class="name" title={label(row)}>{label(row)}</span>
-          <span class="value">
-            {row.measured ? formatBytes(row.memory_bytes) : m.perf_usage_unmeasured()}
-          </span>
-          <span class="value">
-            {row.measured ? formatCpu(row.cpu) : "—"}
-          </span>
-        </li>
-      {/each}
-    </ul>
+    {#if rows.length === 0}
+      <p class="empty">{m.perf_usage_empty()}</p>
+    {:else}
+      <div class="row head" aria-hidden="true">
+        <span></span>
+        <span>{m.perf_usage_memory()}</span>
+        <span>{m.perf_usage_cpu()}</span>
+      </div>
+      <ul aria-label={m.perf_usage_title()}>
+        {#each rows as row (row.astra_tab_id || row.url)}
+          <li class="row">
+            <span class="name" title={label(row)}>{label(row)}</span>
+            <span class="value">
+              {row.measured ? formatBytes(row.memory_bytes) : m.perf_usage_unmeasured()}
+            </span>
+            <span class="value">
+              {row.measured ? formatCpu(row.cpu) : "—"}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if usage.gpu}
       <p class="gpu">
         <span>{m.perf_usage_gpu()}</span>
@@ -151,6 +188,11 @@
     padding: 8px 0;
     color: var(--color-muted);
     font-size: var(--text-body);
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
   }
 
   .gpu {

@@ -27,10 +27,12 @@ const {
   MAX_SAMPLE_HISTORY,
   MODERATE_MEMORY_BYTES,
   CRITICAL_MEMORY_BYTES,
+  SAMPLE_MAX_AGE_MS,
   __setProcInfoForTests,
   __setTabsForTests,
   __setCpuCountForTests,
   __setSampleIntervalForTests,
+  __setClockForTests,
   __resetPerformanceForTests,
 } = Perf;
 
@@ -111,7 +113,7 @@ __setCpuCountForTests(4);
         title: "B",
         url: "",
         private: false,
-        frames: [{ pid: 200, weight: 2 }, { pid: 201, weight: 1 }],
+        frames: [{ pid: 200, weight: 1 }, { pid: 201, weight: 2 }],
       },
     ],
     nowMs: 1000,
@@ -119,8 +121,18 @@ __setCpuCountForTests(4);
   });
   const a = sample.tabs.find((tab) => tab.astra_tab_id === "a");
   const b = sample.tabs.find((tab) => tab.astra_tab_id === "b");
-  check("a shared process is split by frame weight", a?.memory_bytes === 200 * MB, a);
-  check("a tab also counts its own subframe process", b?.memory_bytes === 250 * MB, b);
+  const shared = 400 * MB;
+  const own = 50 * MB;
+  check(
+    "a shared process is split by unequal frame weight",
+    Math.abs(a.memory_bytes - (shared * 2) / 3) <= 1,
+    a,
+  );
+  check(
+    "a tab also counts its own subframe process",
+    Math.abs(b.memory_bytes - (shared / 3 + own)) <= 1,
+    b,
+  );
 }
 
 // === CPU follows the process, not the tab label =========================
@@ -201,33 +213,97 @@ __setCpuCountForTests(4);
   __setSampleIntervalForTests(100);
   const started = Performance.startSampling();
   await new Promise((resolve) => setTimeout(resolve, 20));
-  check("start reports the subscription", started.running === true && Performance.samplingStatus().subscribers === 1);
+  check(
+    "start reports the subscription",
+    started.running === true && Performance.samplingStatus().subscribers === 1,
+    started,
+  );
   check("a sample exists while the surface is open", Performance.usage().tabs.length === 3);
-  const stopped = Performance.stopSampling();
-  check("stop clears the sampler", stopped.running === false && Performance.samplingStatus().history_length === 0);
+  const stopped = Performance.stopSampling({ subscription: started.subscription });
+  check(
+    "stop clears the sampler",
+    stopped.running === false && Performance.samplingStatus().history_length === 0,
+    stopped,
+  );
   check("stop releases the tab rows", Performance.usage().tabs.length === 0);
+  check(
+    "an unknown subscription releases nothing",
+    Performance.stopSampling({ subscription: 999 }).released === false,
+  );
+  check(
+    "a duplicate stop does not consume another subscription",
+    Performance.stopSampling({ subscription: started.subscription }).released === false,
+  );
 }
 
 // === Measured pressure feeds the sleeping policy ========================
 {
   __resetPerformanceForTests();
   __setTabsForTests(() => []);
+  __setSampleIntervalForTests(60_000);
+  let now = 1_000_000;
+  __setClockForTests(() => now);
   const read = (_key, fallback) => fallback;
 
   __setProcInfoForTests(() => tree({ videoMemory: 300 * MB, idleMemory: 100 * MB }));
-  await Perf.sampleOnce(1000);
+  const session = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 20));
   check("small content memory keeps pressure at none", readPolicy(read).pressure === "none");
   check("the measured level is reported", readPolicy(read).measured_pressure === "none");
 
   __setProcInfoForTests(() => tree({ videoMemory: MODERATE_MEMORY_BYTES, idleMemory: 100 * MB }));
-  await Perf.sampleOnce(2000);
+  now += 1000;
+  await Perf.sampleOnce(now);
   check("measured memory reaches moderate pressure", readPolicy(read).pressure === "moderate");
   check("the measured level names moderate", measuredPressure() === "moderate");
 
   __setProcInfoForTests(() => tree({ videoMemory: CRITICAL_MEMORY_BYTES, idleMemory: 100 * MB }));
-  await Perf.sampleOnce(3000);
+  now += 1000;
+  await Perf.sampleOnce(now);
   check("measured memory reaches critical pressure", readPolicy(read).pressure === "critical");
   check("the measured level names critical", measuredPressure() === "critical");
+
+  now += SAMPLE_MAX_AGE_MS + 1;
+  check(
+    "a stale measured sample stops governing pressure",
+    readPolicy(read).pressure === "none",
+    readPolicy(read),
+  );
+
+  Performance.stopSampling({ subscription: session.subscription });
+  check("stopping the sampler drops measured pressure", readPolicy(read).pressure === "none");
+
+  __setProcInfoForTests(() => tree({ videoMemory: CRITICAL_MEMORY_BYTES, idleMemory: 100 * MB }));
+  await Perf.sampleOnce(now);
+  check(
+    "a measured sample without an open sampler does not raise pressure",
+    readPolicy(read).pressure === "none",
+  );
+}
+
+// === A late completion cannot repopulate a released sampler =============
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => tabs());
+  let release = null;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  __setProcInfoForTests(() => pending);
+  const late = Perf.sampleOnce(1000);
+  Performance.stop();
+  release(tree());
+  const resolved = await late;
+  check("a late sample is still computed", resolved.tabs.length === 3);
+  check("a late sample does not repopulate usage", Performance.usage().tabs.length === 0);
+  check(
+    "a late sample does not raise pressure",
+    readPolicy((_key, fallback) => fallback).pressure === "none",
+  );
+  check(
+    "a late sample does not enter history",
+    Performance.samplingStatus().history_length === 0,
+  );
 }
 
 // === Window teardown releases the sampler ==============================

@@ -294,9 +294,9 @@ export const commands = {
 	/**  The text for a bug report: version, system and the redacted recent log. */
 	diagnosticsReport: () => __TAURI_INVOKE<string | null>("diagnostics_report"),
 	/**  Starts the bounded per-tab usage sampler for one surface. */
-	performanceSampleStart: () => __TAURI_INVOKE<{ running: boolean; subscribers: number }>("performance_sample_start"),
+	performanceSampleStart: () => __TAURI_INVOKE<{ running: boolean; subscribers: number; subscription: number }>("performance_sample_start"),
 	/**  Releases one surface's sampler subscription; the last one frees state. */
-	performanceSampleStop: () => __TAURI_INVOKE<{ running: boolean; subscribers: number }>("performance_sample_stop"),
+	performanceSampleStop: (subscription: number) => __TAURI_INVOKE<{ running: boolean; subscribers: number; released: boolean }>("performance_sample_stop", { subscription }),
 	/**  The latest measured per-tab CPU and memory for the current window. */
 	performanceUsage: () => __TAURI_INVOKE<PerformanceUsageView>("performance_usage"),
 	tabsBack: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_back", { id }),
