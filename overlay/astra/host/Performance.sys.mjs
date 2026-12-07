@@ -70,6 +70,440 @@ export const MEMORY_PRESSURE = Object.freeze({
   "keep-ready": "keep-ready",
 });
 
+/** How often the usage sampler reads the process tree while a surface is open. */
+export const SAMPLE_INTERVAL_MS = 2_000;
+
+/** Samples kept in memory; older ones are dropped so the readout stays bounded. */
+export const MAX_SAMPLE_HISTORY = 30;
+
+/** A sample older than this stops influencing sleep pressure, so a failed
+ *  refresh cannot keep a stale critical reading in force. */
+export const SAMPLE_MAX_AGE_MS = 3 * SAMPLE_INTERVAL_MS;
+
+/** A subscription that is not renewed by a read expires, so a surface that
+ *  disappears before receiving its handle cannot leave an orphan sampler. */
+export const SAMPLE_LEASE_MS = 5 * SAMPLE_INTERVAL_MS;
+
+/** Measured content memory that raises sleep pressure, in bytes. */
+export const MODERATE_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
+export const CRITICAL_MEMORY_BYTES = 4 * 1024 * 1024 * 1024;
+
+const TOP_LEVEL_FRAME_WEIGHT = 2;
+const SUBFRAME_WEIGHT = 1;
+
+/** Process types a tab can own. Extension, GPU, utility and the browser
+ *  process are deliberately absent: they are not a tab's content. */
+const CONTENT_PROCESS_TYPES = new Set([
+  "web",
+  "webIsolated",
+  "webServiceWorker",
+  "file",
+  "privilegedabout",
+  "privilegedmozilla",
+  "withCoopCoep",
+]);
+
+let sampleIntervalMs = SAMPLE_INTERVAL_MS;
+let procInfoProvider = defaultProcInfo;
+let tabsProvider = collectBrowserTabs;
+let cpuCountProvider = defaultCpuCount;
+const instanceId =
+  typeof crypto?.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `perf-${Math.random().toString(36).slice(2)}`;
+const sampler = {
+  timer: null,
+  subscriptions: new Map(),
+  generation: 0,
+  lastRequest: 0,
+  inFlight: null,
+  failure: null,
+  latest: null,
+  previous: null,
+  history: [],
+};
+
+function defaultProcInfo() {
+  return ChromeUtils.requestProcInfo();
+}
+
+function defaultCpuCount() {
+  try {
+    return Math.max(1, Number(globalThis.window?.navigator?.hardwareConcurrency) || 1);
+  } catch {
+    return 1;
+  }
+}
+
+/** Flatten a `ProcInfo` tree into the content processes a tab can own. */
+export function contentProcesses(procInfo) {
+  const out = [];
+  const walk = (node) => {
+    if (!node) return;
+    const type = String(node.type ?? "");
+    if (CONTENT_PROCESS_TYPES.has(type)) {
+      out.push({
+        pid: Number(node.pid),
+        type,
+        origin: String(node.origin ?? ""),
+        memory: Math.max(0, Number(node.memory) || 0),
+        cpu_time: Math.max(0, Number(node.cpuTime) || 0),
+      });
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(procInfo);
+  return out;
+}
+
+/** The GPU process, reported beside the per-tab rows rather than attributed. */
+export function gpuProcess(procInfo) {
+  let found = null;
+  const walk = (node) => {
+    if (!node) return;
+    if (String(node.type ?? "") === "gpu") {
+      found = {
+        pid: Number(node.pid),
+        memory: Math.max(0, Number(node.memory) || 0),
+        cpu_time: Math.max(0, Number(node.cpuTime) || 0),
+      };
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(procInfo);
+  return found;
+}
+
+/** Map each tab's browsing-context frames onto the process ids they use. */
+export function tabFrames(rootBrowsingContext) {
+  const frames = [];
+  const walk = (context) => {
+    if (!context) return;
+    const pid = Number(context.currentWindowGlobal?.osPid);
+    if (Number.isFinite(pid) && pid > 0) {
+      frames.push({ pid, weight: context === rootBrowsingContext ? TOP_LEVEL_FRAME_WEIGHT : SUBFRAME_WEIGHT });
+    }
+    for (const child of context.children ?? []) walk(child);
+  };
+  walk(rootBrowsingContext);
+  return frames;
+}
+
+function processCpu(process, previous, elapsed, cpuCount) {
+  const prev = previous?.byPid?.get(process.pid);
+  if (!prev || elapsed <= 0) return 0;
+  const deltaNs = Math.max(0, process.cpu_time - prev.cpu_time);
+  return deltaNs / 1e6 / (elapsed * cpuCount);
+}
+
+/** Attribute each content process's memory and CPU to the tabs sharing it,
+ *  weighted by top-level and subframe count. Pure: the test feeds the tree. */
+export function attributeProcesses({
+  processes = [],
+  gpu = null,
+  tabs = [],
+  previous = null,
+  nowMs = 0,
+  cpuCount = 1,
+} = {}) {
+  const cores = Math.max(1, Number(cpuCount) || 1);
+  const elapsed = previous ? Math.max(0, nowMs - previous.at) : 0;
+  const byPid = new Map();
+  for (const process of processes) {
+    byPid.set(process.pid, {
+      memory: process.memory,
+      cpu: processCpu(process, previous, elapsed, cores),
+    });
+  }
+
+  const weightByPid = new Map();
+  for (const tab of tabs) {
+    for (const frame of tab.frames ?? []) {
+      weightByPid.set(frame.pid, (weightByPid.get(frame.pid) ?? 0) + frame.weight);
+    }
+  }
+
+  const rows = tabs.map((tab) => {
+    let memory = 0;
+    let cpu = 0;
+    let measured = false;
+    for (const frame of tab.frames ?? []) {
+      const total = weightByPid.get(frame.pid);
+      const process = byPid.get(frame.pid);
+      if (!total || !process) continue;
+      measured = true;
+      const share = frame.weight / total;
+      memory += process.memory * share;
+      cpu += process.cpu * share;
+    }
+    const isPrivate = tab.private === true;
+    return {
+      astra_tab_id: tab.astra_tab_id,
+      title: isPrivate ? "" : tab.title,
+      url: isPrivate ? "" : tab.url,
+      private: isPrivate,
+      memory_bytes: Math.round(memory),
+      cpu,
+      measured,
+    };
+  });
+
+  let gpuRow = null;
+  if (gpu) {
+    const prev = previous?.gpu;
+    const gpuCpu =
+      prev && elapsed > 0
+        ? Math.max(0, gpu.cpu_time - prev.cpu_time) / 1e6 / (elapsed * cores)
+        : 0;
+    gpuRow = { memory_bytes: Math.round(gpu.memory), cpu: gpuCpu };
+  }
+
+  return {
+    sampled_at: nowMs,
+    cpu_count: cores,
+    total_content_bytes: processes.reduce((sum, process) => sum + process.memory, 0),
+    tabs: rows,
+    gpu: gpuRow,
+  };
+}
+
+export function collectBrowserTabs() {
+  const win = globalThis.window;
+  const gb = win?.gBrowser ?? win?.top?.gBrowser;
+  if (!gb || !gb.tabs) return [];
+  let privateUtils = null;
+  try {
+    privateUtils = ChromeUtils.importESModule(
+      "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    ).PrivateBrowsingUtils;
+  } catch {
+    privateUtils = null;
+  }
+  const tabs = [];
+  for (const tab of gb.tabs) {
+    const browser = tab.linkedBrowser;
+    if (!browser) continue;
+    // Fail closed: if the build cannot classify the browser, treat it as
+    // private so its title and URL never cross the host boundary.
+    let isPrivate = true;
+    try {
+      if (typeof privateUtils?.isBrowserPrivate === "function") {
+        isPrivate = privateUtils.isBrowserPrivate(browser) === true;
+      }
+    } catch {
+      isPrivate = true;
+    }
+    tabs.push({
+      astra_tab_id: String(tab.getAttribute("astra-tab-id") ?? ""),
+      title: String(tab.label || browser.contentTitle || ""),
+      url: String(browser.currentURI?.spec ?? ""),
+      private: isPrivate,
+      frames: tabFrames(browser.browsingContext),
+    });
+  }
+  return tabs;
+}
+
+/** Read one process snapshot and attribute it to the current window's tabs.
+ *  A request that completes after the sampler was released or restarted is
+ *  computed but never committed, so it cannot repopulate a closed readout or
+ *  leak into a newer run. */
+export async function sampleOnce(nowMs = clock()) {
+  const generation = sampler.generation;
+  const request = sampler.lastRequest + 1;
+  sampler.lastRequest = request;
+  const info = await procInfoProvider();
+  const processes = contentProcesses(info);
+  const gpu = gpuProcess(info);
+  const sample = attributeProcesses({
+    processes,
+    gpu,
+    tabs: tabsProvider(),
+    previous: sampler.previous,
+    nowMs,
+    cpuCount: cpuCountProvider(),
+  });
+  if (generation !== sampler.generation || request !== sampler.lastRequest) {
+    return sample;
+  }
+  sampler.previous = {
+    at: nowMs,
+    byPid: new Map(processes.map((process) => [process.pid, { cpu_time: process.cpu_time }])),
+    gpu: gpu ? { cpu_time: gpu.cpu_time } : null,
+  };
+  sampler.failure = null;
+  sampler.latest = sample;
+  sampler.history.push(sample);
+  if (sampler.history.length > MAX_SAMPLE_HISTORY) {
+    sampler.history.splice(0, sampler.history.length - MAX_SAMPLE_HISTORY);
+  }
+  publishPressure(sample);
+  return sample;
+}
+
+/** The timer path: one process read at a time. A read slower than the cadence
+ *  is allowed to finish instead of being superseded by the next tick. */
+async function samplingTick() {
+  if (sampler.inFlight !== null) return null;
+  const token = {};
+  sampler.inFlight = token;
+  try {
+    return await sampleOnce();
+  } catch {
+    sampler.failure = "process_read_failed";
+    return null;
+  } finally {
+    if (sampler.inFlight === token) sampler.inFlight = null;
+  }
+}
+
+const PRESSURE_RANK = Object.freeze({ none: 0, moderate: 1, critical: 2 });
+
+function servicesObject() {
+  try {
+    return globalThis.window?.Services ?? globalThis.Services ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function publishPressure(sample) {
+  const services = servicesObject();
+  if (!services) return;
+  try {
+    services.astraPerformancePressure = {
+      owner: instanceId,
+      bytes: sample.total_content_bytes,
+      expires_at: sample.sampled_at + SAMPLE_MAX_AGE_MS,
+    };
+  } catch {
+    // A frozen Services object; the local sample still serves this window.
+  }
+}
+
+function clearSharedPressure() {
+  const services = servicesObject();
+  if (!services) return;
+  try {
+    if (services.astraPerformancePressure?.owner === instanceId) {
+      delete services.astraPerformancePressure;
+    }
+  } catch {
+    // Already gone.
+  }
+}
+
+function sharedPressureBytes(nowMs) {
+  const services = servicesObject();
+  if (!services) return null;
+  try {
+    const record = services.astraPerformancePressure;
+    if (record && Number.isFinite(record.expires_at) && record.expires_at > nowMs) {
+      return Math.max(0, Number(record.bytes) || 0);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Sleep pressure the latest measured content memory implies. A reading is
+ *  valid only while a surface is sampling and the sample is recent. A sampler
+ *  in another window publishes its total through `Services`, so the single
+ *  process-wide sleep driver reads the same measured input. */
+export function measuredPressure(sample = sampler.latest, nowMs = clock()) {
+  reclaimExpired();
+  let bytes = null;
+  if (
+    sample &&
+    sampler.timer !== null &&
+    Number.isFinite(sample.sampled_at) &&
+    nowMs - sample.sampled_at <= SAMPLE_MAX_AGE_MS
+  ) {
+    bytes = sample.total_content_bytes;
+  } else {
+    bytes = sharedPressureBytes(nowMs);
+  }
+  if (bytes === null) return "none";
+  if (bytes >= CRITICAL_MEMORY_BYTES) return "critical";
+  if (bytes >= MODERATE_MEMORY_BYTES) return "moderate";
+  return "none";
+}
+
+function strongerPressure(a, b) {
+  return (PRESSURE_RANK[a] ?? 0) >= (PRESSURE_RANK[b] ?? 0) ? a : b;
+}
+
+/** Drop subscriptions whose surface stopped renewing them. */
+function reclaimExpired() {
+  if (sampler.subscriptions.size === 0) return;
+  const now = clock();
+  for (const [token, expires] of sampler.subscriptions) {
+    if (now >= expires) sampler.subscriptions.delete(token);
+  }
+  if (sampler.subscriptions.size === 0) releaseSampler();
+}
+
+function releaseSampler() {
+  if (sampler.timer !== null) {
+    clearInterval(sampler.timer);
+    sampler.timer = null;
+  }
+  sampler.generation += 1;
+  clearSharedPressure();
+  sampler.subscriptions.clear();
+  sampler.failure = null;
+  sampler.latest = null;
+  sampler.previous = null;
+  sampler.history = [];
+}
+
+function startSampling() {
+  reclaimExpired();
+  const subscription = crypto.randomUUID();
+  sampler.subscriptions.set(subscription, clock() + SAMPLE_LEASE_MS);
+  if (sampler.timer === null) {
+    sampler.timer = setInterval(() => {
+      reclaimExpired();
+      if (sampler.timer !== null) void samplingTick();
+    }, Math.max(100, sampleIntervalMs));
+    void samplingTick();
+  }
+  return {
+    running: true,
+    subscribers: sampler.subscriptions.size,
+    subscription,
+  };
+}
+
+function stopSampling({ subscription } = {}) {
+  reclaimExpired();
+  if (typeof subscription !== "string" || !sampler.subscriptions.delete(subscription)) {
+    return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: false };
+  }
+  if (sampler.subscriptions.size === 0) releaseSampler();
+  return { running: sampler.timer !== null, subscribers: sampler.subscriptions.size, released: true };
+}
+
+function usageSnapshot({ subscription } = {}) {
+  reclaimExpired();
+  if (typeof subscription === "string" && sampler.subscriptions.has(subscription)) {
+    sampler.subscriptions.set(subscription, clock() + SAMPLE_LEASE_MS);
+  }
+  const latest = sampler.latest;
+  return {
+    running: sampler.timer !== null,
+    failure: sampler.failure,
+    sampled_at: latest?.sampled_at ?? null,
+    cpu_count: latest?.cpu_count ?? 1,
+    total_content_bytes: latest?.total_content_bytes ?? 0,
+    pressure: measuredPressure(latest),
+    tabs: latest?.tabs ?? [],
+    gpu: latest?.gpu ?? null,
+    history_length: sampler.history.length,
+  };
+}
+
 /** Effective idle timeout under pressure (Rust `effective_timeout_ms`).
  *  A negative delay reads as 0, so the rounded half cannot differ between the
  *  two mirrors (Rust truncates, JS `Math.floor` does not). */
@@ -162,11 +596,16 @@ export function readPolicy(setting = (key, fallback) => Settings.current(key) ??
   const memory = String(setting("performance.memory", "balanced"));
   const pressure = MEMORY_PRESSURE[memory] ?? "none";
   const exceptions = parseExceptions(setting("performance.exceptions", ""));
+  const configured = pressure === "keep-ready" ? "none" : pressure;
+  const measured = measuredPressure();
   return {
     enabled,
     idleMs: AFTER_MINUTES[after] ?? DEFAULT_IDLE_TIMEOUT_MS,
     keep_warm_count: DEFAULT_KEEP_WARM_COUNT,
-    pressure: pressure === "keep-ready" ? "none" : pressure,
+    // The measured content footprint and the person's resource preference
+    // both raise pressure; the stronger one wins.
+    pressure: strongerPressure(configured, measured),
+    measured_pressure: measured,
     // "keep-ready" means do not unload in the background at all.
     background: pressure !== "keep-ready",
     exceptions,
@@ -546,6 +985,36 @@ export const Performance = {
     }
   },
 
+  /** Begin sampling for one surface. Safe to call twice; one interval serves
+   *  every subscription and stops when the last one releases it. */
+  startSampling() {
+    return startSampling();
+  },
+
+  /** Release the subscription this surface received. An unknown or missing
+   *  handle releases nothing, so one surface cannot clear another's readout. */
+  stopSampling({ subscription } = {}) {
+    return stopSampling({ subscription });
+  },
+
+  /** The latest measured per-tab usage. Passing the surface's handle renews
+   *  its lease; a surface that stops reading is reclaimed by the sampler. */
+  usage({ subscription } = {}) {
+    return usageSnapshot({ subscription });
+  },
+
+  /** Sampler lifetime and bounded-history size, for the probe and diagnostics. */
+  samplingStatus() {
+    reclaimExpired();
+    return {
+      running: sampler.timer !== null,
+      failure: sampler.failure,
+      subscribers: sampler.subscriptions.size,
+      history_length: sampler.history.length,
+      sampled_at: sampler.latest?.sampled_at ?? null,
+    };
+  },
+
   /** One group-unload action over a Space. */
   async unloadGroup(scope = {}) {
     return unloadGroup(scope);
@@ -554,6 +1023,7 @@ export const Performance = {
   /** Release the interval, the listener and the process-wide guard. */
   stop() {
     unscheduled();
+    releaseSampler();
     if (autoRetry !== null) {
       clearInterval(autoRetry);
       autoRetry = null;
@@ -584,6 +1054,7 @@ export const Performance = {
       last_tick_at: lastTickAt || null,
       slept: [...lastSlept],
       policy: readPolicy(),
+      sampling: this.samplingStatus(),
     };
   },
 };
@@ -632,9 +1103,34 @@ export function __setClockForTests(fn) {
   clock = typeof fn === "function" ? fn : () => Date.now();
 }
 
+/** Test seam: the process tree the sampler reads. */
+export function __setProcInfoForTests(fn) {
+  procInfoProvider = typeof fn === "function" ? fn : defaultProcInfo;
+}
+
+/** Test seam: the window's tabs, already reduced to ids and frame pids. */
+export function __setTabsForTests(fn) {
+  tabsProvider = typeof fn === "function" ? fn : collectBrowserTabs;
+}
+
+/** Test seam: the CPU core count used to normalise the CPU fraction. */
+export function __setCpuCountForTests(value) {
+  cpuCountProvider = () => Math.max(1, Number(value) || 1);
+}
+
+/** Test seam: the sampler cadence. */
+export function __setSampleIntervalForTests(ms) {
+  sampleIntervalMs = Math.max(100, Number(ms) || SAMPLE_INTERVAL_MS);
+}
+
 /** Test-only teardown. */
 export function __resetPerformanceForTests() {
   Performance.stop();
+  releaseSampler();
   resolveBrowserOverride = null;
   clock = () => Date.now();
+  sampleIntervalMs = SAMPLE_INTERVAL_MS;
+  procInfoProvider = defaultProcInfo;
+  tabsProvider = collectBrowserTabs;
+  cpuCountProvider = defaultCpuCount;
 }

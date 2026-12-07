@@ -60,6 +60,7 @@ export interface HostModules {
   Blocker: HostModuleMethods;
   Privacy: HostModuleMethods;
   Operations: HostModuleMethods;
+  Performance: HostModuleMethods;
   addEventListener: (fn: (event: { event_seq: number; type: string; data: unknown }) => void) => () => void;
   eventSeq: () => number;
 }
