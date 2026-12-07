@@ -428,5 +428,17 @@ check(
   ),
 );
 
+const expressionStyle = fixture(
+  "src/ExpressionStyle.svelte",
+  "<p>{'<style>'}</p><p>{value as any}</p><style>p { color: red }</style>\n",
+);
+check(
+  "a style wrapper in an expression does not hide intervening markup",
+  scanFiles({ files: [expressionStyle], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 1,
+  ),
+);
+
+process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 rmSync(root, { recursive: true, force: true });
 finish("ast_grep_rules");

@@ -19,6 +19,9 @@ import {
 const TOOL = join(ROOT, "tools", "comment-rules.mjs");
 
 const roots = [];
+process.on("exit", () => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
 function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), "comment-rules-"));
   roots.push(root);
