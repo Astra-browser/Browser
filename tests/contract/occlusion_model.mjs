@@ -143,9 +143,22 @@ function fakeWindow({ hidden = false } = {}) {
   release();
   check("release removes every listener", win.listenerCount() === 0);
   check("release clears a pending timer", timers.length === 0);
-  check("release restores a covered window", applied.at(-1) === false);
   win.setCovered(true);
   check("a released binding never applies again", applied.at(-1) === false);
+}
+
+{
+  const { win } = fakeWindow();
+  const applied = [];
+  const release = bindOcclusion(win, {
+    apply: (_target, inert) => applied.push(inert),
+    now: () => win.now,
+  });
+  win.setCovered(true);
+  win.advance(OCCLUSION_SETTLE_MS);
+  check("the binding is inert before release", applied.join(",") === "true");
+  release();
+  check("release restores an inert window", applied.join(",") === "true,false");
 }
 
 finish("occlusion_model");

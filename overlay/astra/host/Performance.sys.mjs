@@ -39,6 +39,7 @@ import {
   __sleepState,
 } from "./Tabs.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
+import { __windowIdFor } from "./Windows.sys.mjs";
 import {
   exclusionReason,
   selectForUnload,
@@ -198,6 +199,18 @@ export function nativeBrowser() {
     if (win?.top?.gBrowser && typeof win.top.gBrowser.discardBrowser === "function") {
       return win.top.gBrowser;
     }
+  } catch {
+    // A torn-down window.
+  }
+  return null;
+}
+
+/** The chrome window that owns this Host API instance, or null. */
+function nativeWindow() {
+  try {
+    const win = globalThis.window;
+    if (win?.gBrowser) return win;
+    if (win?.top?.gBrowser) return win.top;
   } catch {
     // A torn-down window.
   }
@@ -375,36 +388,36 @@ async function runTick(nowMs) {
 }
 
 /**
- * One Host action: unload every eligible tab in a Space or folder. The pure
- * decision is `selectForUnload`; this method only supplies native facts and
- * applies the discard. Ineligible tabs are reported with their reason and are
- * never touched.
+ * One Host action: unload every eligible tab in a Space. The pure decision is
+ * `selectForUnload`; this method supplies native facts, checks the window that
+ * owns the browser, and applies the discard. Ineligible tabs are reported with
+ * their reason and are never touched.
  */
-async function unloadGroup({ space_id = null, folder_id = null } = {}) {
-  const scope = { space_id, folder_id };
+async function unloadGroup({ space_id = null, window_id = "" } = {}) {
   const gb = nativeBrowser();
+  const ambient = __windowIdFor(nativeWindow());
   const result = {
-    scope,
+    scope: { space_id, window_id: window_id || ambient || "" },
     considered: 0,
     unloaded: [],
     kept: [],
     unavailable: false,
   };
-  if (!gb) {
+  if (!gb || (window_id !== "" && ambient !== "" && window_id !== ambient)) {
     result.unavailable = true;
     return result;
   }
+  const owner = window_id || ambient || "";
   const natives = nativeTabs(gb);
   const states = __sleepState()
     .filter((tab) => natives.has(tab.id))
+    .filter((tab) => owner === "" || tab.window_id === owner)
     .map((tab) => enrich(tab, natives.get(tab.id)))
     .map((tab) => tabState(tab));
   result.considered = states.filter(
-    (tab) =>
-      (space_id !== null && space_id !== "" && tab.space_id === space_id) ||
-      (folder_id !== null && folder_id !== "" && tab.folder_id === folder_id),
+    (tab) => space_id !== null && space_id !== "" && tab.space_id === space_id,
   ).length;
-  const decision = selectForUnload(states, scope);
+  const decision = selectForUnload(states, { space_id });
   result.kept = decision.kept;
   for (const id of decision.unload) {
     const before = await Tabs.discard({ astra_tab_id: id });
@@ -489,7 +502,7 @@ export const Performance = {
     }
   },
 
-  /** One group-unload action over a Space or a folder. */
+  /** One group-unload action over a Space. */
   async unloadGroup(scope = {}) {
     return unloadGroup(scope);
   },

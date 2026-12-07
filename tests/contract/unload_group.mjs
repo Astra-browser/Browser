@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Group unload contract: one pure decision over a Space or folder, applied by
-// the host through the same per-tab discard path. Ineligible tabs are left
-// untouched and named in the result.
+// Group unload contract: one pure decision over a Space, applied by the host
+// through the same per-tab discard path. Ineligible tabs are left untouched
+// and named in the result.
 //
 // Usage: node tests/contract/unload_group.mjs
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
@@ -23,29 +23,27 @@ const { Performance, __setBrowserForTests, __resetPerformanceForTests } = PerfMo
 // --- pure decision ---------------------------------------------------------
 {
   const tabs = [
-    { id: "a", space_id: "s1", folder_id: "f1", active: false },
-    { id: "b", space_id: "s1", folder_id: "f1", active: true },
-    { id: "c", space_id: "s1", folder_id: "f1", audible: true },
-    { id: "d", space_id: "s1", folder_id: "f1", pinned: true },
-    { id: "e", space_id: "s1", folder_id: "f1", devtools_open: true },
-    { id: "f", space_id: "s1", folder_id: "f1", discarded: true },
-    { id: "g", space_id: "s1", folder_id: null, active: false },
-    { id: "h", space_id: "s2", folder_id: null, active: false },
+    { id: "a", space_id: "s1", active: false },
+    { id: "b", space_id: "s1", active: true },
+    { id: "c", space_id: "s1", audible: true },
+    { id: "d", space_id: "s1", pinned: true },
+    { id: "e", space_id: "s1", devtools_open: true },
+    { id: "f", space_id: "s1", discarded: true },
+    { id: "g", space_id: "s1", unsaved: true, active: false },
+    { id: "h", space_id: "s2", active: false },
   ];
   const space = selectForUnload(tabs, { space_id: "s1" });
-  check("a Space decision takes every eligible tab", space.unload.join(",") === "a,g");
+  check("a Space decision takes every eligible tab", space.unload.join(",") === "a");
   check(
     "a Space decision names each exclusion",
     space.kept.map((entry) => `${entry.id}:${entry.reason}`).join(",") ===
-      "b:active,c:audible,d:pinned,e:devtools,f:already-discarded",
+      "b:active,c:audible,d:pinned,e:devtools,f:already-discarded,g:unsaved",
   );
   check("tabs outside the Space are not part of the decision", !space.unload.includes("h"));
-  const folder = selectForUnload(tabs, { folder_id: "f1" });
-  check("a folder decision takes only that folder's eligible tabs", folder.unload.join(",") === "a");
-  check("a folder decision leaves a sibling root tab alone", !folder.unload.includes("g"));
   check("an empty scope unloads nothing", selectForUnload(tabs, {}).unload.length === 0);
   check("no scope reports nothing kept", selectForUnload(tabs, {}).kept.length === 0);
   check("the exclusion order is the sleeping policy's", exclusionReason({ active: true, discarded: true }) === "active");
+  check("an unsaved tab is excluded after DevTools", exclusionReason({ devtools_open: true, unsaved: true }) === "devtools");
 }
 
 // --- manifest + host surface ----------------------------------------------
@@ -121,37 +119,44 @@ async function addTab(url, { selected = false } = {}) {
   const two = await addTab("https://two.example/");
   const loud = await addTab("https://audio.example/");
   const kept = await addTab("https://kept.example/");
+  const pending = await addTab("https://pending.example/");
   const other = await addTab("https://other.example/");
   const state = TabsMod.__tabsState().tabs;
-  for (const id of [active, one, two, loud, kept]) {
+  for (const id of [active, one, two, loud, kept, pending]) {
     state.get(id).space_id = "space-a";
-    state.get(id).folder_id = id === one || id === two ? "folder-a" : null;
   }
   state.get(other).space_id = "space-b";
   await Tabs.pin({ astra_tab_id: kept });
-  const all = [active, one, two, loud, kept, other].map(nativeFor);
+  const all = [active, one, two, loud, kept, pending, other].map(nativeFor);
   natives.get(loud).attrs.add("soundplaying");
+  natives.get(pending).attrs.add("attention");
   __setBrowserForTests(() => browser(all));
 
-  const result = await Performance.unloadGroup({ space_id: "space-a" });
-  check("the Space action considered every tab in scope", result.considered === 5);
+  const result = await Performance.unloadGroup({ space_id: "space-a", window_id: "win-1" });
+  check("the Space action considered every tab in scope", result.considered === 6);
   check("the Space action unloaded both eligible tabs in one pass", result.unloaded.join(",") === `${one},${two}`);
   check(
-    "the Space action never touched the active, audible, pinned or other-space tabs",
-    [active, loud, kept, other].every((id) => state.get(id).discarded === false),
+    "the Space action never touched the active, audible, pinned, unsaved or other-space tabs",
+    [active, loud, kept, pending, other].every((id) => state.get(id).discarded === false),
   );
   check(
     "the Space action names each kept tab",
     result.kept.map((entry) => `${entry.id}:${entry.reason}`).sort().join(",") ===
-      [active, kept, loud].map((id) => `${id}:${id === active ? "active" : id === kept ? "pinned" : "audible"}`).sort().join(","),
+      [active, kept, loud, pending].map((id) => `${id}:${id === active ? "active" : id === kept ? "pinned" : id === loud ? "audible" : "unsaved"}`).sort().join(","),
   );
   check("the result has no unavailable flag", result.unavailable === false);
-
-  const folder = await Performance.unloadGroup({ folder_id: "folder-a" });
-  check("the folder action takes only the folder's tabs", folder.unloaded.length === 0);
   check(
-    "the folder action names already-discarded tabs",
-    folder.kept.some((entry) => entry.id === one && entry.reason === "already-discarded"),
+    "the result names the window that owns the action",
+    result.scope.window_id === "win-1",
+  );
+
+  const foreign = await Performance.unloadGroup({ space_id: "space-a", window_id: "win-2" });
+  check("a foreign window id considers no tab", foreign.considered === 0 && foreign.unloaded.length === 0);
+  check(
+    "a foreign window id leaves every tab as it was",
+    [active, loud, kept, pending].every((id) => state.get(id).discarded === false) &&
+      state.get(one).discarded === true &&
+      state.get(two).discarded === true,
   );
 }
 

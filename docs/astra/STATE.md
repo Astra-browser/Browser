@@ -27,12 +27,20 @@ through the existing `reassertSelected` on reveal. State is in memory only, so
 a private window records nothing.
 
 **Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
-exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`) for
-both the sleeping driver and `selectForUnload`, which is pure and reports each
-kept tab with its reason. `Performance.unloadGroup` supplies native facts and
-applies the decision through `Tabs.discard`; an engine refusal reverts the model
-and names the tab. The tab menu offers "Unload This Space" or "Unload This
-Folder" and shows the result line.
+exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
+`unsaved`) for both the sleeping driver and `selectForUnload`, which is pure and
+reports each kept tab with its reason. `Performance.unloadGroup` supplies native
+facts, limits the decision to the window that owns the browser (an explicit
+`window_id` must match the ambient window), and applies the decision through
+`Tabs.discard`; an engine refusal reverts the model and names the tab. The tab
+menu offers "Unload This Space" and shows the result line, naming refused tabs.
+
+**Folder scope deferred.** The sidebar projection emits only tab nodes and no
+tab carries a `folder_id`, so a folder-scoped unload cannot succeed in this
+build. The folder branch and `folder_id` scope are not shipped; folder group
+unload waits for a real folder model in the projection (the existing store
+`folders`/`tabs_org.folder_id` rows are not projected). This is the explicit
+choice the review asked for, not a silent gap.
 
 **Wire record (SCOPE rule 5).** New command `tabs_unload_scope` routes to
 `Performance.unloadGroup` (manifest row, no arg map) with a typed caller in
@@ -48,17 +56,22 @@ bound. The report names the first table that exceeded its bound; a deliberate
 extra tab per session is proven to fail the check naming `tabs_org`.
 
 **Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
-skipped, 0 failed (5342 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
-New: `occlusion_model` 29 checks, `unload_group` 23 checks. `sleep_model`
+skipped, 0 failed (5343 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 30 checks, `unload_group` 23 checks. `sleep_model`
 114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
 `spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
 pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit
 **1427 passed / 2 skipped**; `TabMenu.component` 5/5. `no-any` clean,
-`state-check` clean. `corrections` remains red on pre-existing debt (213
-comment-density files and `tools/comment-rules.mjs:4 TODO`; the two changed
-files it flags, `Performance.sys.mjs` and `Tabs.sys.mjs`, were already over the
-cap on `origin/main`). Live occlusion probe unverified: no packaged dev build
-in this worktree and the ticket forbids an engine build.
+`state-check` clean.
+
+`corrections` and `comment-rules` are red on `origin/main` itself. Compared
+against a clean `origin/main` worktree, this branch adds no hit: `corrections`
+is **origin 215 violations / branch 214** (one fewer because `Content.sys.mjs`
+dropped under the density cap) and `comment-rules --base origin/main` is **5 on
+both**, with the same five `file:line` entries. The only branch-side density
+entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
+`origin/main`. Live occlusion probe unverified: no packaged dev build in this
+worktree and the ticket forbids an engine build.
 
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 

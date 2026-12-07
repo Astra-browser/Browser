@@ -211,15 +211,9 @@ export const isKept = (id: string) =>
     (node) => node.section === "favorites" && node.kind.type === "tab" && node.kind.tab_id === id,
   );
 
-export const folderFor = (id: string): string | null => {
-  const node = state.nodes.find(
-    (candidate) => candidate.kind.type === "tab" && candidate.kind.tab_id === id,
-  );
-  const parent = node?.parent_id;
-  if (!parent) return null;
-  const owner = state.nodes.find((candidate) => candidate.id === parent);
-  return owner?.kind.type === "folder" ? owner.id : null;
-};
+type WindowedState = ItemsState & { window_id?: string };
+/** The window whose projection this document received. */
+export const windowId = () => (state as WindowedState).window_id ?? "";
 
 /** What can be done about one tab; the menu is drawn by the interface. */
 export const reloadTab = (id: string) => fire(commands.tabsReload(id));

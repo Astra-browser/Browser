@@ -1430,6 +1430,7 @@ export const Content = {
         return false;
       }
     };
+    let windowInert = false;
     const selectTab = (id) => {
       const tab = tabOf.get(id);
       if (!tab) return;
@@ -1452,7 +1453,7 @@ export const Content = {
       const active = split
         ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
         : [id];
-      applyTabActivation(browsers, active);
+      if (!windowInert) applyTabActivation(browsers, active);
       // Only a real return to the tab brings the video back. A redundant
       // re-activation (the model re-asserting the tab already in front, which
       // happens while playback and the player update) must leave the player
@@ -1558,7 +1559,7 @@ export const Content = {
         const active = split
           ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
           : [id];
-        applyTabActivation(browsers, active);
+        if (!windowInert) applyTabActivation(browsers, active);
         for (const memberId of active) {
           closeForegroundPip(tabOf.get(memberId)?.linkedBrowser);
         }
@@ -1786,7 +1787,7 @@ export const Content = {
     // panel if the engine's deck drifted during the hidden period.
     const reassertSelected = () => {
       try {
-        if (win.document.hidden) return;
+        if (win.document.hidden || windowInert) return;
         const tab = gb.selectedTab;
         const id = idOfTab(tab);
         if (!id) return;
@@ -1807,6 +1808,7 @@ export const Content = {
     // lives only in this binding, so a private window records nothing.
     const setWindowInert = (_target, inert) => {
       try {
+        windowInert = inert;
         if (inert) applyTabActivation(browsers, new Set());
         for (const entry of browsers.values()) {
           const browser = entry?.browser ?? entry;
