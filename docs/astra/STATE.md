@@ -86,6 +86,12 @@ entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
 `origin/main`. Live occlusion probe unverified: no packaged dev build in this
 worktree and the ticket forbids an engine build.
 
+## Fast check tier for the dev loop (#121, T-121) — 2026-12-07, branch `chore/check-fast`
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-121 | `check:fast`: frame rules over changed files plus the previous run's failures, no vitest/knip/i18n | doing | orchestrator-lane | chore/check-fast | Verification results land in this section before handback |
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a

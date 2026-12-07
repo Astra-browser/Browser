@@ -6,15 +6,16 @@
 // `unknown`); do not widen the scan, add a baseline or suppress a line.
 //
 // Scan (§ADR-0001): `ui/**/*.{ts,tsx,svelte}`, minus build output and
-// dependencies. Comments and string literals are blanked before the `any` and
-// `as unknown as` match so prose cannot trip it; `@ts-ignore` is matched in the
-// comment view because it only exists there.
+// dependencies, or only the paths given on the command line (`check:fast`
+// passes its changed set). Comments and string literals are blanked before the
+// `any` and `as unknown as` match so prose cannot trip it; `@ts-ignore` is
+// matched in the comment view because it only exists there.
 //
 // Generated-file exceptions, by exact path, all generated and never edited:
 // - `bindings.ts` is Tauri Specta output (see ui/app/AGENTS.md, brand-lint).
 // - `shared/i18n/*.d.ts` is emitted by `paraglide-js compile` (gitignored).
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -311,7 +312,29 @@ const RULES = [
 ];
 
 const findings = [];
-for (const file of walk(SCAN_ROOT)) {
+const arguments_ = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
+let targets;
+if (arguments_.length) {
+  targets = [];
+  for (const argument of arguments_) {
+    const target = isAbsolute(argument) ? argument : join(ROOT, argument);
+    let info;
+    try {
+      info = statSync(target);
+    } catch {
+      continue;
+    }
+    if (info.isFile()) {
+      const dot = target.lastIndexOf(".");
+      if (dot !== -1 && EXTENSIONS.has(target.slice(dot))) targets.push(target);
+    } else if (info.isDirectory()) {
+      targets.push(...walk(target));
+    }
+  }
+} else {
+  targets = walk(SCAN_ROOT);
+}
+for (const file of targets) {
   const path = relative(ROOT, file).split(sep).join("/");
   if (GENERATED.has(path)) continue;
   const source = readFileSync(file, "utf8");
