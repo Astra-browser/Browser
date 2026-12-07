@@ -47,6 +47,28 @@ if (-not $Version) {
 
 $name = "Astra-$Version-windows-x86_64"
 $release = New-Item -ItemType Directory -Force -Path $Out
+$fullOut = $release.FullName
+$Out = if ($fullOut -match '^[A-Za-z]:[\\/]$') { $fullOut } else { $fullOut.TrimEnd('\', '/') }
+$mutexName = 'AstraPackage-' + ($Out.ToLowerInvariant() -replace '[\\/:*?"<>|]', '_')
+$mutex = New-Object System.Threading.Mutex($false, $mutexName)
+$mutexOwned = $false
+try {
+    $mutexOwned = $mutex.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+    $mutexOwned = $true
+}
+if (-not $mutexOwned) {
+    $mutex.Dispose()
+    throw "package-windows: another run is packaging $Out"
+}
+trap {
+    if ($mutexOwned) { $mutex.ReleaseMutex(); $mutex.Dispose() }
+    break
+}
+$manifest = Join-Path $Out 'windows-package.json'
+if (Test-Path $manifest) {
+    Remove-Item $manifest -Force -ErrorAction Stop
+}
 $stageRoot = Join-Path $Out 'stage-windows'
 $app = Join-Path $stageRoot 'Astra'
 if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
@@ -68,6 +90,15 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" 
 # any name and this keeps Windows' Applications\firefox.exe identity (shared
 # with a real Firefox install) untouched. firefox.exe stays for compatibility.
 Copy-Item (Join-Path $app 'firefox.exe') (Join-Path $app 'astra.exe') -Force
+
+$node = Get-Command node -ErrorAction SilentlyContinue
+if (-not $node) { throw 'package-windows: node is required for the release absence audit' }
+Write-Host "== release absence audit"
+& $node.Source (Join-Path $root 'tools\strict-absence.mjs') $app
+if ($LASTEXITCODE -ne 0) {
+    Remove-Item $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    throw 'package-windows: staged release payload carries a debug or Tauri runtime reference'
+}
 
 $gitCommit = (git -C $root rev-parse --short HEAD 2>$null)
 $gitBranch = (git -C $root rev-parse --abbrev-ref HEAD 2>$null)
@@ -230,3 +261,4 @@ if (-not $KeepStage) {
     Remove-Item $stageRoot -Recurse -Force
 }
 Write-Host "== package $name in $Out"
+if ($mutexOwned) { $mutex.ReleaseMutex(); $mutex.Dispose() }

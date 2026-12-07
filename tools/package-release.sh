@@ -37,6 +37,14 @@ MOZCONFIG="$ROOT/out/mozconfig.linux"
 RELEASE="$ROOT/out/release"
 BRAND="$ROOT/overlay/astra/branding"
 
+command -v flock >/dev/null 2>&1 || {
+  echo "package-release.sh: flock (util-linux) is required to serialize stage replacement" >&2
+  exit 1
+}
+mkdir -p "$RELEASE"
+exec 9>"$RELEASE/.stage.lock"
+flock -x 9
+
 # Astra's own build version, from the single source of truth. This is what
 # testers see; the engine pin (`VERSION` below) stays the Firefox version.
 ASTRA_VERSION="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"?([^"#]+)"?[[:space:]]*$/\1/p' "$ROOT/branding/astra.toml" | head -n1 | tr -d '[:space:]')"
@@ -61,9 +69,17 @@ if [ "$with_build" = 1 ]; then
 fi
 
 [ -x "$DIST/bin/firefox" ] || {
-  echo "no build at $DIST/bin — run: tools/package-release.sh --with-build" >&2
+  echo "no build at $DIST/bin - run: tools/package-release.sh --with-build" >&2
   exit 1
 }
+
+command -v node >/dev/null 2>&1 || {
+  echo "package-release.sh: node is required for the release absence audit" >&2
+  exit 1
+}
+echo "== release absence audit"
+rm -rf "$RELEASE/stage"
+node "$ROOT/tools/strict-absence.mjs" "$DIST/bin"
 
 echo "== packaging manifest fixes"
 "$PYTHON" - "$ROOT" <<'PY'
@@ -118,6 +134,12 @@ mkdir -p "$APP"
 
 echo "== extract $SRC_TARBALL"
 tar -xf "$SRC_TARBALL" -C "$APP" --strip-components=1
+
+echo "== extracted payload absence audit"
+if ! node "$ROOT/tools/strict-absence.mjs" "$APP"; then
+  rm -rf "$STAGE"
+  exit 1
+fi
 
 echo "== icons and launcher"
 mkdir -p "$APP/package/icons"

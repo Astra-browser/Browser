@@ -22,10 +22,11 @@
 // Usage: `bun run --filter @astra/frame build:chrome` (builds, then runs this).
 // Stdlib only.
 
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { htmlAssetRefs, jsImportRefs, resolveRelative } from "./bundle-closure.mjs";
+import { FORBIDDEN_NAME, FORBIDDEN_TOKENS } from "../../../tools/strict-absence.mjs";
 
 const appRoot = new URL(".", import.meta.url);
 const appDir = fileURLToPath(new URL("../../../overlay/astra/chrome/app", appRoot));
@@ -101,7 +102,33 @@ for (const rel of files.filter((f) => f.endsWith(".html"))) {
   }
 }
 if (failures.length) {
+  await rm(appDir, { recursive: true, force: true });
   throw new Error(`stage-chrome: CSP audit failed:\n  - ${failures.join("\n  - ")}`);
+}
+
+// --- release-only absence audit (#120) ---
+// A debug bundle sets VITE_ASTRA_STRICT=1 and intentionally carries the
+// instrument. Every other build is the release/staged bundle and may not.
+if (process.env.VITE_ASTRA_STRICT !== "1") {
+  try {
+    const found = [];
+    for (const rel of files) {
+      if (rel.includes(FORBIDDEN_NAME)) found.push(`${rel}: ${FORBIDDEN_NAME} filename`);
+      const text = await readFile(join(appDir, rel), "utf8");
+      for (const token of FORBIDDEN_TOKENS) {
+        if (text.includes(token)) found.push(`${rel}: ${token}`);
+      }
+    }
+    if (found.length) {
+      throw new Error(
+        `stage-chrome: release bundle carries a debug/runtime reference:\n  - ${found.join("\n  - ")}` +
+          `\nstage-chrome: rejected app tree removed; rebuild before staging or packaging`,
+      );
+    }
+  } catch (error) {
+    await rm(appDir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 // --- jar.mn regeneration ---
