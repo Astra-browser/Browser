@@ -17,8 +17,12 @@ import { emit } from "./Events.sys.mjs";
 import { HOST_API_VERSION, admitted, err, ok } from "./Envelope.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
 import { releaseSpaceContext } from "./Containers.sys.mjs";
+import { dropPicture, isPicture, pictures, pictureFor } from "./TabPictures.sys.mjs";
 
 export { HOST_API_VERSION };
+
+/** Only the host driver may attach a captured picture to an unload. */
+export const UNLOAD_PICTURE_TOKEN = Symbol("astra.unload-picture");
 
 export const DEFAULT_WINDOW_ID = "win-1";
 
@@ -284,6 +288,13 @@ function snapshot(id) {
 
 function selectInternal(id) {
   const target = _tabs.get(id);
+  if (target?.discarded === true) {
+    target.discarded = false;
+    target.unload_pending = false;
+    target.unload_auto = false;
+    target.unload_attempt = (target.unload_attempt ?? 0) + 1;
+    dropPicture(id);
+  }
   for (const tab of _tabs.values()) {
     // Each window owns its selection flag; selecting in one window must not
     // clear the tab in front of every other window.
@@ -478,6 +489,7 @@ export function __closeTabsInWindow(window_id) {
   for (const id of ids) {
     _tabs.delete(id);
     _history.delete(id);
+    dropPicture(id);
     const i = _order.indexOf(id);
     if (i >= 0) {
       _order.splice(i, 1);
@@ -495,6 +507,39 @@ export function __closeTabsInWindow(window_id) {
     }
   }
   return ids;
+}
+
+/** The current unload attempt for a tab; a navigation or wake changes it. */
+export function __unloadAttempt(astra_tab_id) {
+  return _tabs.get(astra_tab_id)?.unload_attempt ?? 0;
+}
+
+/** Invalidate a pending unload because the document is being replaced. */
+export function __cancelUnload(astra_tab_id) {
+  const tab = _tabs.get(astra_tab_id);
+  if (!tab) return false;
+  tab.unload_attempt = (tab.unload_attempt ?? 0) + 1;
+  tab.discarded = false;
+  tab.unload_pending = false;
+  tab.unload_auto = false;
+  dropPicture(astra_tab_id);
+  return true;
+}
+
+/** Cancel every automatic unload still waiting on native preparation. */
+export function __cancelAutomaticUnloads() {
+  let cancelled = 0;
+  for (const tab of _tabs.values()) {
+    if (tab.unload_pending !== true || tab.unload_auto !== true) continue;
+    tab.unload_attempt = (tab.unload_attempt ?? 0) + 1;
+    tab.discarded = false;
+    tab.unload_pending = false;
+    tab.unload_auto = false;
+    dropPicture(tab.astra_tab_id);
+    cancelled += 1;
+  }
+  if (cancelled > 0) emitItemsChanged();
+  return cancelled;
 }
 
 /** The origin a tab's icon is keyed under, or "" when the URL has none. */
@@ -542,6 +587,9 @@ export function __applyExternalUpdate(id, patch = {}) {
     // document.
     tab.page_request = null;
     tab.failure = null;
+    // A picture belongs to the document it captured, and an external commit
+    // also invalidates any unload attempt still preparing that document.
+    __cancelUnload(id);
     // An accepted bad certificate belongs to the origin it was accepted for.
     if (tab.certificate_exception && originOf(patch.url) !== tab.certificate_exception_origin) {
       tab.certificate_exception = false;
@@ -567,6 +615,11 @@ export function __applyExternalUpdate(id, patch = {}) {
   }
   if (typeof patch.discarded === "boolean") {
     tab.discarded = patch.discarded;
+    tab.unload_pending = false;
+    tab.unload_auto = false;
+    if (!patch.discarded) {
+      dropPicture(id);
+    }
   }
   // A page making sound is a live fact the media rail reads. It is separate
   // from mute: a muted tab can still be playing, and an audible one is
@@ -870,9 +923,14 @@ function tabView(id) {
         ? { muted: tab.muted === true, can_mute: true }
         : null,
     // The rail's sleeping list and the essential tile both read this. It is
-    // the model's own state, set by `Tabs.discard` and cleared by selecting
-    // the tab or by the content binding when the engine refused.
-    availability: tab.discarded === true ? { state: "sleeping" } : null,
+    // the model's own state, set by `Tabs.unload`; a tab is only shown as
+    // sleeping once the content binding confirms the browser was released.
+    availability:
+      tab.discarded === true && tab.unload_pending !== true ? { state: "sleeping" } : null,
+    // Only an unloaded tab carries a picture: a live page renders itself, and
+    // a picture left behind after wake would be a stale copy of the page.
+    picture:
+      tab.discarded === true && tab.unload_pending !== true ? pictureFor(id) : null,
     group: _groups.get(id) ?? null,
   };
 }
@@ -1021,6 +1079,7 @@ async function finishSpaceDeletion({ request_id, space, removingProfile }) {
     const closedWindowId = _tabs.get(id)?.window_id ?? DEFAULT_WINDOW_ID;
     _tabs.delete(id);
     _history.delete(id);
+    dropPicture(id);
     const i = _order.indexOf(id);
     if (i >= 0) _order.splice(i, 1);
     emit("tab.closed", { astra_tab_id: id, window_id: closedWindowId });
@@ -1187,12 +1246,8 @@ export const Tabs = {
     if (target.space_id !== _activeSpaceId) {
       _activeSpaceId = target.space_id;
     }
-    // Selecting a sleeping tab is how the person wakes it: the tabbrowser
-    // restores the discarded page on selection, so clear the model flag here
-    // rather than leaving the row (and the rail) claiming "sleeping".
-    if (target.discarded === true) {
-      target.discarded = false;
-    }
+    // Selecting a sleeping tab is how the person wakes it; `selectInternal`
+    // clears the flag and releases the picture on every selection path.
     const snap = selectInternal(astra_tab_id);
     emitItemsChanged();
     return admitted(request_id, { astra_tab_id, url: snap.url, window_id: snap.window_id });
@@ -1205,6 +1260,7 @@ export const Tabs = {
     const closedAt = orderForWindow(windowId).indexOf(astra_tab_id);
     const strategy = Settings.current("tabs.after-close") ?? "next";
     forgetMru(astra_tab_id, tab?.window_id);
+    dropPicture(astra_tab_id);
     const existed = _tabs.delete(astra_tab_id);
     _history.delete(astra_tab_id);
     const i = _order.indexOf(astra_tab_id);
@@ -1417,6 +1473,9 @@ export const Tabs = {
     const previousSpace = target.space_id;
     target.space_id = space;
     if (previousSpace !== space) {
+      // A moved tab gets a new native binding in the target container; the old
+      // document's picture and sleeping flag no longer describe it.
+      __cancelUnload(tab);
       emit("tab.space-changed", {
         astra_tab_id: tab,
         from_space_id: previousSpace,
@@ -1670,27 +1729,85 @@ export const Tabs = {
     });
   },
 
-  // Sleep a tab (live: `gBrowser.discardBrowser`). Keeps history +
-  // selection model intact; the content process may be dropped.
-  async discard({ request_id = "", astra_tab_id = "" } = {}) {
+  // Sleep a tab by unloading it: keep the session row (URL, scroll, history),
+  // store the picture, then let the content binding drop the tab's content
+  // browser. `discard` is the no-picture alias the older callers and contract
+  // suites use.
+  async unload({
+    request_id = "",
+    astra_tab_id = "",
+    picture = null,
+    token = null,
+    expected_url = "",
+    automatic = false,
+  } = {}) {
     const tab = _tabs.get(astra_tab_id);
     if (!tab) {
       return err(request_id, "no_such_tab", `unknown tab ${astra_tab_id}`);
     }
+    if (tab.private === true) {
+      return err(request_id, "private_tab", "a private tab records no picture");
+    }
+    // An automatic unload names the document it captured. A navigation that
+    // landed in between invalidates the attempt instead of hibernating the
+    // replacement document under the previous picture.
+    if (expected_url && tab.url !== expected_url) {
+      return err(request_id, "stale_unload", "the tab moved after the capture");
+    }
+    // An explicit repeat does not supersede an unload that is already pending
+    // or complete: the tab stays asleep and keeps the picture it has.
+    if (tab.discarded === true) {
+      const pending = tab.unload_pending === true;
+      return admitted(request_id, {
+        astra_tab_id,
+        discarded: true,
+        unloaded: !pending,
+        pending,
+        picture: pictures.has(astra_tab_id),
+        attempt: tab.unload_attempt ?? 0,
+      });
+    }
     tab.discarded = true;
-    emit("tab.discarded", { astra_tab_id });
+    tab.unload_pending = true;
+    tab.unload_auto = automatic === true;
+    tab.unload_attempt = (tab.unload_attempt ?? 0) + 1;
+    // A caller on the wire cannot supply pixels: only the host driver holds
+    // the token, and `tabs_discard` still routes to the no-picture method.
+    if (token === UNLOAD_PICTURE_TOKEN && isPicture(picture)) {
+      pictures.put(astra_tab_id, picture, { window_id: tab.window_id });
+    } else {
+      dropPicture(astra_tab_id);
+    }
+    emit("tab.discarded", {
+      astra_tab_id,
+      unloaded: true,
+      picture: pictures.has(astra_tab_id),
+    });
     // The sleeping list reads the projection; a discard that never reaches it
     // leaves the rail claiming there is nothing asleep.
     emitItemsChanged();
-    return admitted(request_id, { astra_tab_id, discarded: true });
+    return admitted(request_id, {
+      astra_tab_id,
+      discarded: true,
+      unloaded: false,
+      pending: true,
+      picture: pictures.has(astra_tab_id),
+      attempt: tab.unload_attempt,
+    });
   },
 
+  async discard({ request_id = "", astra_tab_id = "" } = {}) {
+    return Tabs.unload({ request_id, astra_tab_id });
+  },
   async wakeup({ request_id = "", astra_tab_id = "" } = {}) {
     const tab = _tabs.get(astra_tab_id);
     if (!tab) {
       return err(request_id, "no_such_tab", `unknown tab ${astra_tab_id}`);
     }
+    dropPicture(astra_tab_id);
     tab.discarded = false;
+    tab.unload_pending = false;
+    tab.unload_attempt = (tab.unload_attempt ?? 0) + 1;
     // A freshly restored tab starts its idle clock now; otherwise the next
     // pass would immediately discard it again.
     tab.last_active_ms = Date.now();
@@ -2017,4 +2134,5 @@ export function __resetTabsForTests() {
   _profileNames.set(DEFAULT_PROFILE_ID, "Personal");
   _nextSpaceId = 2;
   _projection = 0;
+  pictures.clear();
 }

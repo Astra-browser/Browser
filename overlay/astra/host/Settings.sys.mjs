@@ -376,28 +376,57 @@ const NATIVE = {
   },
 
   "performance.sleep": {
-    prefs: ["browser.tabs.unloadOnLowMemory"],
+    prefs: [],
     read: (prefs) => {
-      // Firefox turns its low-memory unloader off by default on Linux, while
-      // Astra ships "put inactive tabs to sleep" on. A pref the person has
-      // never chosen therefore reads as Astra's default; an explicit choice
-      // (including off) always wins.
-      let chosen = true;
+      const stored = readAstra(prefs, "performance.sleep");
+      if (stored !== null) return flag(stored !== "false");
+      // An upgraded profile may hold the retired native switch as an explicit
+      // off choice. Migrate it once, before the default turns sleeping on.
+      let legacy = null;
       try {
-        chosen =
-          typeof prefs.prefHasUserValue === "function"
-            ? prefs.prefHasUserValue("browser.tabs.unloadOnLowMemory")
-            : true;
+        if (typeof prefs.prefHasUserValue === "function" &&
+            prefs.prefHasUserValue("browser.tabs.unloadOnLowMemory")) {
+          legacy = prefs.getBoolPref("browser.tabs.unloadOnLowMemory", true);
+        }
       } catch {
-        chosen = false;
+        legacy = null;
       }
-      const stored = boolPref(prefs, "browser.tabs.unloadOnLowMemory", false);
-      return flag(chosen ? stored : true);
+      if (legacy !== null) {
+        const value = legacy === false ? "false" : "true";
+        try {
+          prefs.setStringPref(astraPrefName("performance.sleep"), value);
+          prefs.setStringPref(astraPrefName("performance.native-choice"), value);
+        } catch {
+          // A read-only prefs double still reports the migrated value.
+        }
+        return value;
+      }
+      return "true";
     },
     write: (prefs, value) => {
       const enabled = parseFlag(value);
       if (enabled === null) return false;
-      prefs.setBoolPref("browser.tabs.unloadOnLowMemory", enabled);
+      prefs.setStringPref(astraPrefName("performance.sleep"), enabled ? "true" : "false");
+      // Off must stop both paths: the Astra driver and the engine fallback on
+      // profiles that kept an explicit native true. On keeps an explicit
+      // native choice in step so a merge-base rollback reads the same value.
+      if (enabled === false) {
+        try {
+          prefs.setBoolPref("browser.tabs.unloadOnLowMemory", false);
+        } catch {
+          // A read-only prefs double still stores the Astra choice.
+        }
+      } else {
+        // Only a choice inherited from the retired native switch is restored;
+        // a fresh profile's Off→On must not enable the engine fallback.
+        try {
+          if (prefs.getStringPref(astraPrefName("performance.native-choice"), "") === "true") {
+            prefs.setBoolPref("browser.tabs.unloadOnLowMemory", true);
+          }
+        } catch {
+          // A read-only prefs double still stores the Astra choice.
+        }
+      }
       return true;
     },
   },

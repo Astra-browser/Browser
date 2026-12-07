@@ -31,6 +31,7 @@
     class: className = "",
     splitCandidate,
     autoPeek = false,
+    pictureAllowed = true,
     onSelect,
     onClose,
     onDetach,
@@ -51,6 +52,8 @@
     splitCandidate: boolean;
     /** A kept (pinned) tab previews itself after the configured hover delay. */
     autoPeek?: boolean;
+    /** The list admits at most PICTURE_LIMIT rows to render a page picture. */
+    pictureAllowed?: boolean;
     onSelect: (id: string, event?: MouseEvent) => void;
     onClose: (id: string) => void;
     /** Takes a split pane out of its split and leaves it as an ordinary tab. */
@@ -79,6 +82,11 @@
   // positions itself with.
   let steps = $derived(grouped ? 0 : Math.min(depth, 8) * 13);
   let indent = $derived(8 + steps);
+  // An unloaded tab has no live page, so the row draws the picture the host
+  // kept at unload time. The list admits only a bounded number of rows.
+  let picture = $derived(
+    pictureAllowed && tab.availability?.state === "sleeping" ? (tab.picture ?? null) : null,
+  );
 
   // Automatic hover preview, only for a kept tab and only while the setting
   // asks for it. One timer per row; leaving cancels it and closes only a card
@@ -145,16 +153,20 @@
     onclick={(event) => onSelect(tab.id, event)}
     {...closable ? closeOnMiddleClick(() => onClose(tab.id)) : {}}
   >
-    <FavIcon
-      image={favicons.image(tab.icon)}
-      tone={favicons.tone(tab.icon)}
-      loading={tab.loading}
-      size={16}
-      lit={active}
-      {fallback}
-      notched={!!tab.audio}
-      sleeping={tab.availability?.state === "sleeping"}
-    />
+    {#if picture}
+      <img class="tab-picture" data-astra-tab-picture src={picture} alt="" draggable="false" />
+    {:else}
+      <FavIcon
+        image={favicons.image(tab.icon)}
+        tone={favicons.tone(tab.icon)}
+        loading={tab.loading}
+        size={16}
+        lit={active}
+        {fallback}
+        notched={!!tab.audio}
+        sleeping={tab.availability?.state === "sleeping"}
+      />
+    {/if}
     <span data-astra-tab-label class="tab-label">{name}</span>
   </button>
   {#if tab.audio}
@@ -285,6 +297,16 @@
     white-space: nowrap;
     mask-image: var(--mask-fade-end);
     transition: margin-inline-end var(--motion-fast) var(--ease-out);
+  }
+
+  .tab-picture {
+    flex: none;
+    inline-size: 18px;
+    block-size: 18px;
+    border-radius: 5px;
+    object-fit: cover;
+    object-position: top center;
+    background: var(--color-surface);
   }
 
   .tab-label:dir(rtl) {
