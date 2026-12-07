@@ -384,6 +384,7 @@ impl NoteLibrary {
         let conflicted = current
             .as_ref()
             .is_some_and(|bytes| hash_bytes(bytes) != baseline.hash);
+        let mut conflict_copy: Option<String> = None;
         if conflicted {
             let displaced = current.unwrap_or_default();
             let copy_rel = self.unique_conflict_rel(&normalized)?;
@@ -396,6 +397,7 @@ impl NoteLibrary {
                 copy_meta.mtime,
                 &copy_meta.title,
             )?;
+            conflict_copy = Some(copy_rel);
         }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -403,14 +405,12 @@ impl NoteLibrary {
         std::fs::write(&path, body)?;
         let meta = Self::stat(&normalized, &path)?;
         store.note_upsert(&meta.rel, &meta.hash, meta.mtime, &meta.title)?;
-        if conflicted {
-            let copy_rel = self.latest_conflict_rel(&normalized)?;
-            Ok(SaveOutcome::ConflictSaved {
+        match conflict_copy {
+            Some(copy_rel) => Ok(SaveOutcome::ConflictSaved {
                 saved: meta,
                 copy_rel,
-            })
-        } else {
-            Ok(SaveOutcome::Saved(meta))
+            }),
+            None => Ok(SaveOutcome::Saved(meta)),
         }
     }
 
@@ -453,39 +453,6 @@ impl NoteLibrary {
         Err(NotesError::OutsideRoot(format!(
             "no free conflict name for {rel}"
         )))
-    }
-
-    /// The conflict copy `save` just wrote: the newest matching sibling.
-    fn latest_conflict_rel(&self, rel: &str) -> Result<String, NotesError> {
-        let dir = match rel.rfind('/') {
-            Some(i) => self.root.join(&rel[..i]),
-            None => self.root.clone(),
-        };
-        let stem = Path::new(rel)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let prefix = format!("{stem}.conflict-");
-        let mut newest: Option<String> = None;
-        let entries = std::fs::read_dir(&dir)?;
-        for entry in entries {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&prefix)
-                && Path::new(&name)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            {
-                let rel = match rel.rfind('/') {
-                    Some(i) => format!("{}/{name}", &rel[..i]),
-                    None => name.clone(),
-                };
-                if newest.as_ref().is_none_or(|best| rel > *best) {
-                    newest = Some(rel);
-                }
-            }
-        }
-        newest.ok_or_else(|| NotesError::OutsideRoot(format!("conflict copy vanished for {rel}")))
     }
 }
 
@@ -637,6 +604,10 @@ mod tests {
         library.create(&store, "race.md", "# Mine\n").unwrap();
         let stale = library.read("race.md").unwrap();
 
+        // A pre-existing uppercase sibling sorts after the copy we are about
+        // to write; the returned path must name the copy this save made.
+        std::fs::write(dir.path().join("race.conflict-old.MD"), "unrelated").unwrap();
+
         // External edit lands while the editor is open.
         std::fs::write(dir.path().join("race.md"), "# Theirs\n\nExternal.\n").unwrap();
 
@@ -653,6 +624,7 @@ mod tests {
         let copy_body = std::fs::read_to_string(dir.path().join(&copy_rel)).unwrap();
         assert_eq!(copy_body, "# Theirs\n\nExternal.\n");
         assert!(copy_rel.starts_with("race.conflict-"));
+        assert_ne!(copy_rel, "race.conflict-old.MD");
         assert!(Path::new(&copy_rel)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md")));
@@ -674,7 +646,14 @@ mod tests {
         );
         assert_eq!(saved.hash, hash_bytes(b"# Mine\n\nEdited.\n"));
 
-        // Converged: the next sync is quiet.
+        // The sibling was written behind the index: the next sync adopts it
+        // once, then the tree is quiet.
+        let events = library.sync_index(&store).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            NoteEvent::Created(meta) if meta.rel == "race.conflict-old.MD"
+        ));
         assert_eq!(library.sync_index(&store).unwrap(), [] as [NoteEvent; 0]);
     }
 

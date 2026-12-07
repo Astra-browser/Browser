@@ -20,11 +20,8 @@ exclude = [
 ]
 resolver = "2"
 
-# The Rust half of the ADR-0002 gate (#122): the same "a rule is a check, not a
-# review habit" bar TypeScript meets through tools/no-any.mjs. Levels are
-# "warn" here and CI promotes them with `-D warnings`, so a local build hides
-# nothing and a CI run fails on the first warning. `unsafe_code` is a hard deny;
-# the one Win32 FFI module that needs it carries a named, module-scoped allow.
+# ADR-0002: the Rust half of the check gate (#122). Levels are "warn" and CI
+# promotes them with `-D warnings`; `unsafe_code` is denied workspace-wide.
 [workspace.lints.rust]
 unsafe_code = "deny"
 unused = { level = "warn", priority = -1 }
@@ -34,14 +31,7 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
-# Two pedantic rules are off on purpose, both as documentation- and
-# structure-volume rules rather than defect rules (ADR-0002: a generated
-# comment is sediment, not a fix):
-# - `missing_errors_doc` would add a hand-written `# Errors` section to 314
-#   fallible functions. The error type is in every signature and each crate
-#   documents its error enum once.
-# - `too_many_lines` caps a function at 100 lines; the generated protocol table
-#   and the match-heavy package codecs are over that by construction, and
-#   splitting them would hide one decision across several functions.
+# The two allowed pedantic rules are doc/structure volume, not defects: a
+# hand-written `# Errors` per fallible fn and an arbitrary 100-line cap.
 missing_errors_doc = "allow"
 too_many_lines = "allow"

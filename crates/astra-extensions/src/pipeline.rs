@@ -282,13 +282,19 @@ fn walk(
         if name == "manifest.json" {
             continue;
         }
-        let extension = Path::new(name).extension().and_then(|ext| ext.to_str());
-        let candidate = extension.is_some_and(|ext| {
-            ["js", "mjs", "cjs", "html", "htm"]
-                .iter()
-                .any(|want| ext.eq_ignore_ascii_case(want))
-        });
-        let rule = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        // Suffix matching (not `Path::extension`) so a name made only of a
+        // recognized suffix, such as `.js`, is still scanned.
+        let has_suffix = |want: &str| {
+            name.len() > want.len()
+                && name.as_bytes()[name.len() - want.len() - 1] == b'.'
+                && name
+                    .get(name.len() - want.len()..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(want))
+        };
+        let candidate = ["js", "mjs", "cjs", "html", "htm"]
+            .iter()
+            .any(|want| has_suffix(want));
+        let rule = has_suffix("json");
         if !candidate && !rule {
             continue;
         }
@@ -502,8 +508,7 @@ fn resolve_import(from: &str, import: &str) -> Option<String> {
         Vec::new()
     } else {
         from.rsplit_once('/')
-            .map(|(dir, _)| dir.split('/').filter(|part| !part.is_empty()).collect())
-            .unwrap_or_default()
+            .map_or_default(|(dir, _)| dir.split('/').filter(|part| !part.is_empty()).collect())
     };
     for part in import.split('/') {
         match part {
@@ -979,6 +984,36 @@ mod tests {
         let rewritten = String::from_utf8(rewrites["sw.js"].clone()).unwrap();
         assert!(!rewritten.contains("importScripts"));
         assert!(rewritten.contains("console.log('sw')"));
+        assert_eq!(notes, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_dotfile_script_is_scanned_and_its_import_expanded() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        std::fs::write(
+            root.join("manifest.json"),
+            r#"{"manifest_version":3,"name":"Dot","version":"1.0","permissions":["storage"]}"#,
+        )
+        .expect("manifest");
+        std::fs::write(root.join("bg.js"), "console.log('bg');").expect("control script");
+        std::fs::write(root.join(".js"), "importScripts('lib.js');").expect("dotfile script");
+        std::fs::write(root.join("lib.js"), "console.log('lib');").expect("imported script");
+
+        let scan = scan_directory(root).expect("directory scans");
+        assert!(
+            scan.scan.contains_key(".js"),
+            "dotfile script must be scanned"
+        );
+        assert!(
+            scan.scan.contains_key("bg.js"),
+            "control script must be scanned"
+        );
+
+        let mut scripts = vec![".js".to_string()];
+        let (rewrites, notes) = expand_imports(&mut scripts, &scan.scan);
+        assert_eq!(scripts, vec!["lib.js", ".js"]);
+        assert!(rewrites.contains_key(".js"));
         assert_eq!(notes, Vec::<String>::new());
     }
 
