@@ -150,16 +150,70 @@ describe("Host call wrapper", () => {
     await wrapped("window_close");
     expect(calls).toEqual([["window_close", {}]]);
   });
+
+  it("ignores a completion that settles after the instrument stopped", async () => {
+    const deferred: { resolve?: (value: unknown) => void } = {};
+    const pending = new Promise<unknown>((resolve) => {
+      deferred.resolve = resolve;
+    });
+    const invoke: InvokeFn = () => pending as Promise<never>;
+    const recorded: string[] = [];
+    let active = true;
+    const wrapped = wrapInvoke(
+      invoke,
+      (name) => recorded.push(name),
+      () => 0,
+      () => undefined,
+      () => active,
+    );
+
+    const call = wrapped("tabs_bootstrap");
+    active = false;
+    deferred.resolve?.({ ok: true });
+    await expect(call).resolves.toEqual({ ok: true });
+    expect(recorded).toEqual([]);
+  });
 });
 
 describe("report", () => {
-  it("budgets records to the fixed allocation count", () => {
+  it("budgets all four logs inside the fixed allocation count", () => {
     const caps = recordCaps(STRICT_BUDGET);
-    expect(caps.frames + caps.commands + caps.blocking).toBe(STRICT_BUDGET.allocationCount);
-    expect(makeFrameLog(STRICT_BUDGET).size).toBe(0);
-    expect(makeCommandLog(STRICT_BUDGET)).toBeDefined();
-    expect(makeBlockingLog(STRICT_BUDGET)).toBeDefined();
-    expect(makeLongTaskLog(STRICT_BUDGET)).toBeDefined();
+    expect(caps.frames + caps.commands + caps.blocking + caps.longTasks).toBe(
+      STRICT_BUDGET.allocationCount,
+    );
+
+    const frames = makeFrameLog(STRICT_BUDGET);
+    const commands = makeCommandLog(STRICT_BUDGET);
+    const blocking = makeBlockingLog(STRICT_BUDGET);
+    const longTasks = makeLongTaskLog(STRICT_BUDGET);
+    for (let index = 0; index < caps.frames + 2; index += 1) {
+      frames.push({ at: index, busyMs: 1 });
+    }
+    for (let index = 0; index < caps.commands + 2; index += 1) {
+      commands.push({ name: "tabs_bootstrap", durationMs: 1, caller: null, at: index });
+    }
+    for (let index = 0; index < caps.blocking + 2; index += 1) {
+      blocking.push({
+        at: index,
+        kind: "frame",
+        durationMs: 1,
+        budgetMs: 8,
+        command: null,
+        caller: null,
+      });
+    }
+    for (let index = 0; index < caps.longTasks + 2; index += 1) {
+      longTasks.push({ durationMs: 1 });
+    }
+
+    expect(frames.size).toBe(caps.frames);
+    expect(commands.size).toBe(caps.commands);
+    expect(blocking.size).toBe(caps.blocking);
+    expect(longTasks.size).toBe(caps.longTasks);
+    expect(frames.dropped + commands.dropped + blocking.dropped + longTasks.dropped).toBe(8);
+    expect(frames.size + commands.size + blocking.size + longTasks.size).toBe(
+      STRICT_BUDGET.allocationCount,
+    );
   });
 
   it("builds a serialisable report with counts, blocking and the budget", () => {

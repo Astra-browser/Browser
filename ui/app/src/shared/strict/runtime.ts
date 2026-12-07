@@ -30,6 +30,7 @@ export function wrapInvoke(
   record: (name: string, durationMs: number, caller: string | null) => void,
   now: () => number = () => performance.now(),
   captureStack: () => string | undefined = () => new Error().stack,
+  isActive: () => boolean = () => true,
 ): InvokeFn {
   return async <T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
     const started = now();
@@ -37,7 +38,7 @@ export function wrapInvoke(
     try {
       return await invoke<T>(name, args);
     } finally {
-      record(name, now() - started, caller);
+      if (isActive()) record(name, now() - started, caller);
     }
   };
 }
@@ -178,18 +179,21 @@ export function formatReport(report: StrictReport): readonly string[] {
   return lines;
 }
 
-/** Refresh the frame/command caps from one budget without over-allocating. */
+/** Refresh the log caps from one budget without over-allocating. */
 export function recordCaps(budget: StrictBudget): {
   frames: number;
   commands: number;
   blocking: number;
+  longTasks: number;
 } {
   const commands = Math.max(1, Math.floor(budget.allocationCount / 4));
   const blocking = Math.max(1, Math.floor(budget.allocationCount / 16));
+  const longTasks = Math.max(1, Math.floor(budget.allocationCount / 16));
   return {
-    frames: Math.max(1, budget.allocationCount - commands - blocking),
+    frames: Math.max(1, budget.allocationCount - commands - blocking - longTasks),
     commands,
     blocking,
+    longTasks,
   };
 }
 
@@ -206,5 +210,5 @@ export function makeBlockingLog(budget: StrictBudget): BoundedLog<BlockingEvent>
 }
 
 export function makeLongTaskLog(budget: StrictBudget): BoundedLog<LongTaskEntry> {
-  return new BoundedLog<LongTaskEntry>(recordCaps(budget).blocking);
+  return new BoundedLog<LongTaskEntry>(recordCaps(budget).longTasks);
 }

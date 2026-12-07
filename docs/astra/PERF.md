@@ -418,11 +418,11 @@ Host API call that lost time.
 
 | Signal | Definition | Budget |
 |---|---|---|
-| Frame busy | A `requestAnimationFrame` callback start to the task that runs after the browser painted that frame. This covers the chrome document's own script, style, layout and paint work. | 8 ms |
+| Frame busy | A `requestAnimationFrame` callback start to the task that runs after the browser painted that frame. This covers the chrome document's own script, style, layout and paint work. It starts at the callback, so a task that blocked the main thread before the callback is not in that sample; Firefox 160 exposes no `longtask` entry, so that interval has no always-on signal. | 8 ms |
 | Blocking frame | A frame whose busy time is over 8 ms, recorded with the most recent Host API call and its caller when that call landed within 250 ms of the frame. | 8 ms |
 | Host call | Duration and caller of every `invoke` through the bridge, keyed by command name (`tabs_bootstrap`, `setting_get`, ...). | 16 ms |
 | Long task | A `longtask` `PerformanceObserver` entry, when the engine supports that entry type. Firefox 160 does not, so the frame sampler is the detector that always runs; the report says `unsupported` instead of pretending. | 8 ms |
-| Allocation | Fixed record capacity: frames, commands and blocking events share one 1,024-record budget (768 / 256 / 64); the oldest record is dropped and the drop count is reported. The instrument never grows with runtime length. | 1,024 records |
+| Allocation | Fixed record capacity: frames, commands, blocking events and long tasks share one 1,024-record budget (640 / 256 / 64 / 64); the oldest record is dropped and the drop count is reported. The instrument never grows with runtime length. | 1,024 records |
 
 A slow call or a blocked frame names its caller from the first stack frame
 outside the reporter, which is a `chrome://astra/...` file and, when the bundle
@@ -446,8 +446,15 @@ Build a debug bundle and arm it:
 
 ```sh
 VITE_ASTRA_STRICT=1 bun run --filter @astra/frame build:chrome
+(cd forge/astra-forge && cargo run -q -- overlay)
+(cd forge/astra-forge && cargo run -q -- build --faster)
 ASTRA_STRICT=1 ./tools/run-dev.sh          # Windows: .\tools\run-dev.ps1
 ```
+
+`build:chrome` updates the overlay only. The overlay and the incremental
+dist refresh are the two `forge` steps above; without them `run-dev` launches
+the previous release bundle and the detector stays absent. The full rebuild
+loop is in `DEV_SETUP.md` §Rebuild loop.
 
 The console prints `[astra-strict] armed` at boot. Blocking frames and slow
 calls print a throttled summary (at most one every 2 s) while you drive the

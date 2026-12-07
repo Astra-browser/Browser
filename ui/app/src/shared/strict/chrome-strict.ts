@@ -64,7 +64,14 @@ function inPrivateWindow(): boolean {
       // No document to read in this scope.
     }
   }
-  return false;
+  try {
+    const pbu = globalThis.ChromeUtils?.importESModule(
+      "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    )?.PrivateBrowsingUtils;
+    return pbu?.isWindowPrivate(window.parent ?? window) === true;
+  } catch {
+    return false;
+  }
 }
 
 function chromeIo(): {
@@ -121,7 +128,13 @@ export function startChromeStrict(bridge: Bridge): StrictHandle | null {
     }
   };
 
-  const instrumented = wrapInvoke(bridge.invoke.bind(bridge), recordCommand);
+  const instrumented = wrapInvoke(
+    bridge.invoke.bind(bridge),
+    recordCommand,
+    undefined,
+    undefined,
+    () => !stopped,
+  );
   const originalInvoke = bridge.invoke;
   bridge.invoke = instrumented;
 
