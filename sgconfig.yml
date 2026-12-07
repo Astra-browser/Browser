@@ -1,0 +1,40 @@
+# ast-grep project config for the ADR-0001 and ADR-0002 checks.
+# ruleDirs holds one rule per language the gate must cover; utilDirs holds the
+# shared predicates a rule references. testConfigs carries both the fixtures
+# and the committed snapshots.
+ruleDirs:
+  - tools/ast-grep/rules
+utilDirs:
+  - tools/ast-grep/utils
+testConfigs:
+  - testDir: tools/ast-grep/tests
+    snapshotDir: snapshots
+
+# ast-grep detects a language from the extension. These entries map the rest of
+# the first-party set onto a parser that can see its comments and code shapes.
+languageGlobs:
+  typescript:
+    - "*.ts"
+    - "*.mts"
+    - "*.cts"
+  tsx:
+    - "*.tsx"
+  javascript:
+    - "*.js"
+    - "*.mjs"
+    - "*.cjs"
+  python:
+    - "*.py"
+  rust:
+    - "*.rs"
+  bash:
+    - "*.sh"
+    - "*.ps1"
+    - "*.toml"
+    - "*.mk"
+    - "mozconfig*"
+  css:
+    - "*.css"
+  yaml:
+    - "*.yml"
+    - "*.yaml"

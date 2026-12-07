@@ -171,6 +171,11 @@ both**, with the same five `file:line` entries. The only branch-side density
 entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
 `origin/main`. Live occlusion probe unverified: no packaged dev build in this
 worktree and the ticket forbids an engine build.
+## T-125 - ADR-0001/0002 lint rules move to ast-grep (2026-12-07, branch `chore/ast-grep-rules`)
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-125 | Move the ADR-0001/0002 lint rules to ast-grep with tests and snapshots, cover Svelte script and markup, and keep the gate in `bun run check` and CI under the existing job names | doing | orchestrator-lane | chore/ast-grep-rules | GitLab kyoiske/astra#125, GitHub mirror #213 |
 
 ## Fast check tier for the dev loop (#121, T-121) — 2026-12-07, branch `chore/check-fast`
 

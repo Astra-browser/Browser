@@ -1,0 +1,59 @@
+id: adr-0002-commented-out-code-ts
+valid:
+  - |
+    // this explains the code
+  - |
+    const note = "// const old = 1;";
+  - |
+    // import data, then validate the schema.
+  - |
+    // this.ready == True
+  - |
+    /**
+     * @example
+     * const example = 1;
+     */
+invalid:
+  - |
+    // const old = 1;
+  - |
+    // var old = 1;
+  - |
+    // return value;
+  - |
+    // await first();
+  - |
+    // throw new Error("x");
+  - |
+    // import { first } from './first';
+  - |
+    // export { first };
+  - |
+    // type Count = number;
+  - |
+    // const { a } = obj;
+  - |
+    // const [b] = xs;
+  - |
+    // const $first = 1;
+  - |
+    // let $second = 2;
+  - |
+    // var first$value = 3;
+  - |
+    // if (ready) { work(); }
+  - |
+    // if (other) { finish(); }
+  - |
+    /* return first; */
+  - |
+    /* first(); */
+  - |
+    /*
+     * This explains the parser.
+     * const old = 1;
+     */
+  - |
+    /* return first; */
+  - |
+    /* first(); */

@@ -1,0 +1,13 @@
+id: adr-0001-as-unknown-as-ts
+valid:
+  - |
+    const el = value as unknown;
+  - |
+    const note = "as unknown as";
+  - |
+    const note = "as unknown as" as const;
+invalid:
+  - |
+    const el = value as unknown as Row;
+  - |
+    const el = value as /* boundary */ unknown as Row;

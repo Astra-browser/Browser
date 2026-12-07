@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // Correction (ADR-0002): a fix is not stored in a comment. This check fails the
 // build on three shapes the ADR forbids in first-party source:
-//   1. `TODO`/`FIXME`/`HACK`/`XXX`, `workaround`, `quick fix` or `for now`
-//      without a reference on the same line (`#123`, an http(s) URL, or a
-//      `*.md` path that tracks the work).
-//   2. a run of commented-out code.
+//   1. an unreferenced fix marker (a fix word without `#123`, an http(s) URL or
+//      a `*.md` path on the same line).
+//   2. commented-out code.
 //   3. a file more than 20% comment by non-blank lines, counting ordinary
 //      comments and code only: documentation and licence lines are not
 //      sediment and are excluded from both sides of the ratio.
-// When it fails, delete the sediment, move the reasoning into a check or an ADR
-// (ADR-0002), and reference the ticket that owns the remaining work. Do not add
-// a baseline, a suppression or a wider scan.
+// Rules 1 and 2 are ast-grep rules under `tools/ast-grep/rules` (ADR-0002
+// group), so a marker or a code shape inside a string, a template literal or
+// markup is never a finding. This file keeps rule 3 because a ratio over a
+// file's comment lines is not an AST shape ast-grep can express; it names that
+// reason here instead of leaving two implementations of rules 1 and 2.
 //
 // Density scope: a new file must not be more comment than code. Files that
 // predate the rule are still measured and printed as debt, because the tree was
@@ -23,11 +24,12 @@
 // String state (including a multi-line template literal) carries across lines,
 // so `//` inside a string is content, and a trailing comment after code is
 // still a comment. Doc comments (`/** */`, `///`, `//!`) and licence headers
-// do not count toward density; both still count for rules 1 and 2.
+// do not count toward density.
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scanFiles } from "./ast-grep/scan.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SKIP_DIRS = new Set([
@@ -35,7 +37,9 @@ const SKIP_DIRS = new Set([
   "third_party", "other-licenses", "nsprpub", "engine", ".git", ".venv",
   "obj-astra-windows", "obj-astra-linux", "golden", ".scratch",
 ]);
-const SKIP_PREFIXES = ["patches/", "tests/golden/"];
+// Rule fixtures and snapshots contain the forbidden shapes by design; they are
+// inputs to the gate, not first-party source.
+const SKIP_PREFIXES = ["patches/", "tests/golden/", "tools/ast-grep/tests/"];
 // The check names the patterns it forbids, so it is exempt from its own scan.
 const SELF = "tools/comment-rules.mjs";
 const GENERATED = new Set([
@@ -49,12 +53,6 @@ const GENERATED = new Set([
 const C_LIKE = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".svelte", ".rs", ".css"]);
 const HASH = new Set([".py", ".sh", ".ps1", ".yml", ".yaml", ".toml", ".mk"]);
 const HASH_NAMES = ["mozconfig"];
-
-const FIX_WORDS = /\b(?:TODO|FIXME|HACK|XXX|workaround|quick[- ]fix|for[- ]now)\b/i;
-const REFERENCE = /(?:#\d+|https?:\/\/\S+|[\w./-]+\.md\b)/;
-const CODE_START =
-  /^(?:(?:const|let|var|function|class|import|export|return|if|for|while|switch|case|try|catch|else|await|new|throw|this\.|window\.|document\.)\b|def |pub fn|fn |use |impl |struct |enum |mod |#\[)/;
-const CODE_END = /[;{}(]$|^[})]+[;,]?$|^\]/;
 
 function language(path) {
   const name = path.slice(path.lastIndexOf("/") + 1);
@@ -286,48 +284,6 @@ export function classify(source, kind) {
   return out;
 }
 
-export function fixComments(path, lines) {
-  const findings = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!line.comment || !FIX_WORDS.test(line.text)) continue;
-    if (REFERENCE.test(line.text)) continue;
-    findings.push({ path, line: index + 1, rule: "unreferenced fix comment", text: line.text });
-  }
-  return findings;
-}
-
-export function commentedOutCode(path, lines) {
-  const findings = [];
-  let run = [];
-  const flush = () => {
-    let sequence = [];
-    const commit = () => {
-      const starts = sequence.filter(item => CODE_START.test(item.text)).length;
-      if (sequence.length >= 2 && starts >= 1) {
-        findings.push({ path, line: sequence[0].index + 1, rule: "commented-out code", text: sequence[0].text });
-      }
-      sequence = [];
-    };
-    for (const item of run) {
-      if (CODE_END.test(item.text)) sequence.push(item);
-      else commit();
-    }
-    commit();
-    run = [];
-  };
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!line.comment || line.doc || line.code || !line.text) {
-      flush();
-      continue;
-    }
-    run.push({ index, text: line.text });
-  }
-  flush();
-  return findings;
-}
-
 export function density(path, lines) {
   let nonBlank = 0;
   let comment = 0;
@@ -375,24 +331,28 @@ function addedFiles(root, base) {
 }
 
 function parseArgs(argv) {
-  const options = { root: ROOT, density: "added", base: "", report: false };
+  const options = { root: ROOT, density: "added", base: "", report: false, shapes: "on" };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === "--root") options.root = argv[++index];
     else if (flag === "--base") options.base = argv[++index];
     else if (flag === "--density") options.density = argv[++index];
+    else if (flag === "--shapes") options.shapes = argv[++index];
     else if (flag === "--report") options.report = true;
     else throw new Error(`comment-rules: unknown argument ${flag}`);
   }
   if (!["added", "all", "off"].includes(options.density)) {
     throw new Error(`comment-rules: --density takes added|all|off, got ${options.density}`);
   }
+  if (!["on", "off"].includes(options.shapes)) {
+    throw new Error(`comment-rules: --shapes takes on|off, got ${options.shapes}`);
+  }
   return options;
 }
 
 function main(argv) {
   const options = parseArgs(argv);
-  const root = options.root;
+  const root = resolve(options.root);
   const files = walk(root).sort();
   const findings = [];
   let added = null;
@@ -416,14 +376,28 @@ function main(argv) {
     scope = options.density === "all" ? "density all" : `density added (base ${base})`;
   }
 
-  for (const file of files) {
-    const path = relativePath(root, file);
-    if (isSkipped(path)) continue;
-    const lines = classify(readFileSync(file, "utf8"), language(path));
-    findings.push(...fixComments(path, lines));
-    findings.push(...commentedOutCode(path, lines));
+  const scanned = files.filter((file) => !isSkipped(relativePath(root, file)));
+  if (options.shapes !== "off") {
+    const labels = {
+      "unreferenced-marker": "unreferenced fix comment",
+      "commented-out-code": "commented-out code",
+    };
+    let shapeFindings;
+    try {
+      shapeFindings = scanFiles({ files: scanned, rules: ["adr-0002-"], root });
+    } catch (error) {
+      console.error(`comment-rules: scanner unavailable: ${error.message}`);
+      process.exit(2);
+    }
+    for (const finding of shapeFindings) {
+      findings.push({ ...finding, rule: labels[finding.rule] ?? finding.rule });
+    }
+  }
+
+  for (const file of scanned) {
     if (options.density === "off") continue;
-    const row = density(path, lines);
+    const path = relativePath(root, file);
+    const row = density(path, classify(readFileSync(file, "utf8"), language(path)));
     if (row.ratio <= 0.2) continue;
     if (options.density === "all" || added.has(path)) {
       findings.push({ path, line: 0, rule: "comment density", text: `${row.comment}/${row.nonBlank} lines (${Math.round(row.ratio * 100)}%)` });

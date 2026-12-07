@@ -1,0 +1,34 @@
+id: adr-0002-commented-out-code-tsx
+valid:
+  - |
+    // this explains the code
+  - |
+    // import data, then validate the schema.
+  - |
+    /**
+     * @example
+     * const example = 1;
+     */
+invalid:
+  - |
+    // const old = 1;
+  - |
+    // var old = 1;
+  - |
+    // await first();
+  - |
+    // throw new Error("x");
+  - |
+    // import { first } from './first';
+  - |
+    // export { first };
+  - |
+    // type Label = string;
+  - |
+    // const { a } = obj;
+  - |
+    // <LegacyPanel />
+  - |
+    /* return first; */
+  - |
+    /* first(); */

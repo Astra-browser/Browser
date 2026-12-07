@@ -1,0 +1,13 @@
+id: adr-0001-as-unknown-as-ts
+language: TypeScript
+severity: error
+message: '`as unknown as` is banned by ADR-0001; parse the value with a schema or type guard.'
+rule:
+  all:
+    - kind: as_expression
+    - has:
+        all:
+          - kind: as_expression
+          - has:
+              kind: predefined_type
+              regex: ^unknown$
