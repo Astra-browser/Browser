@@ -206,19 +206,20 @@ OOM-killed this machine and taken the editor with it (BUILD_TIMES.md).
 `bun run --filter @astra/frame check:fast` is the iteration gate. It applies the
 frame's rules — typecheck (svelte-check over a temporary tsconfig limited to the
 changed sources), eslint, stylelint, prettier, `no-any` and `corrections` — to
-the files changed since the merge base with `origin/main`, plus every file that
-failed the previous run. The failure list lives in
-`out/check-fast/failures.json` (gitignored), is capped, and is deleted the
-moment a run passes. The fast tier does not run vitest, knip or the i18n
-compile, and it refuses a detached HEAD or a missing base ref instead of
-guessing a file set.
+the files changed since the merge base with `origin/main` (or local `main` when
+there is no remote), plus every file that failed the previous run. The failure
+list lives in `out/check-fast/failures.json` (gitignored), is capped only when
+written, and is deleted the moment a run passes. The fast tier does not run
+vitest, knip or the i18n compile, and it refuses a detached HEAD or a missing
+base ref instead of guessing a file set.
 
 Use it while editing. Run the full `bun run --filter @astra/frame check` before
 a commit that lands more than a focused edit, before opening a PR, and whenever
 knip, vitest or i18n could be affected (new or removed exports, test changes,
 message changes). The two tiers never skip a rule, only files: the fast tier is
-narrower, not weaker. CI runs only the full gate (`ui-check` in
-`.github/workflows/ci-fast.yml`); `check:fast` is never a CI job.
+narrower, not weaker. That full check is not a CI job yet: it runs through
+`tools/perf/full-suite.sh|.ps1` and must be run manually before a PR (the CI
+job is deferred as recorded in `STATE.md`). CI never runs `check:fast`.
 
 `node tools/check-fast.mjs --base=<ref>` checks against another base;
 `CHECK_FAST_BASE=<ref>` does the same from the package script.

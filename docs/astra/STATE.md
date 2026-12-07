@@ -93,10 +93,11 @@ worktree and the ticket forbids an engine build.
 | T-121 | `check:fast`: frame rules over files changed since `origin/main` plus the previous run's failures, no vitest/knip/i18n | done | orchestrator-lane | chore/check-fast | Verification below; no wire or product change |
 
 **What it does.** `bun run --filter @astra/frame check:fast` runs
-`tools/check-fast.mjs`. It resolves the changed set from `git merge-base
-origin/main HEAD` plus untracked files, unions in `out/check-fast/failures.json`
-(bounded at 500 entries, dropped when the file is gone, deleted on a passing
-run), and applies the frame's rules to that set: typecheck (svelte-check over a
+`tools/check-fast.mjs`. It resolves the changed set from `git merge-base` with
+`origin/main` (or local `main` when there is no remote) plus untracked files,
+unions in `out/check-fast/failures.json` (the stored list is capped at 500
+entries only when written; every current changed file is always checked), and
+applies the frame's rules to that set: typecheck (svelte-check over a
 temporary tsconfig limited to the changed `ui/app/src` files), eslint,
 stylelint, prettier, `no-any` and `corrections`. It never runs vitest, knip or
 the i18n compile. A detached HEAD or a missing base ref is a hard failure; it
@@ -105,10 +106,11 @@ optional path arguments so the tier can scope it; the default tree-wide scan is
 unchanged. `corrections.mjs` already accepted paths.
 
 **Guard.** `.github/workflows/ci-fast.yml` states that the fast tier is
-local-only, and `tests/contract/check_fast.mjs` fails if `check:fast` appears in
-a workflow or if either `tools/perf/full-suite.*` stops running the full
-`@astra/frame check`. CI has no full UI gate on this base; adding one is
-deferred because `origin/main` already fails it (prettier on
+local-only. `tests/contract/check_fast.mjs` scans every
+`.github/workflows/*.yml` for a `check:fast` command and checks each
+`tools/perf/full-suite.*` runner separately for the exact `@astra/frame check`
+command (a `:fast` suffix fails). CI has no full UI gate on this base; adding
+one is deferred because `origin/main` already fails it (prettier on
 `chrome-entry/browser-chrome.ts` and `src/shared/ipc/surfaces.ts`; knip on the
 unused `SpaceHistoryStatus` export), which is outside this ticket.
 

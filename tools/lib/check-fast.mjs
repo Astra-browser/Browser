@@ -74,19 +74,18 @@ export function resolveChangedFiles({ cwd, base, run = defaultRun }) {
   const tracked = gitOrThrow(
     run,
     cwd,
-    ["diff", "--name-only", "--diff-filter=ACMR", mergeBase, "--"],
+    ["diff", "--name-only", "-z", "--diff-filter=ACMR", mergeBase, "--"],
     "changed-file diff failed",
   );
   const untracked = gitOrThrow(
     run,
     cwd,
-    ["ls-files", "--others", "--exclude-standard", "--"],
+    ["ls-files", "-z", "--others", "--exclude-standard", "--"],
     "untracked-file listing failed",
   );
   const files = new Set();
-  for (const line of [...tracked.split(/\r?\n/), ...untracked.split(/\r?\n/)]) {
-    const file = line.trim();
-    if (file) files.add(file.split("\\").join("/"));
+  for (const file of [...tracked.split("\0"), ...untracked.split("\0")]) {
+    if (file) files.add(file.replace(/\\/g, "/"));
   }
   return {
     branch: branch.stdout.trim(),
@@ -100,16 +99,30 @@ export function resolveChangedFiles({ cwd, base, run = defaultRun }) {
 export const MAX_REMEMBERED_FAILURES = 500;
 
 /**
- * Changed files plus the previous run's failures, in that order, deduped,
- * bounded and limited to files that still exist.
+ * Changed files plus the previous run's failures, in that order, deduped and
+ * limited to files that still exist. Every changed file is kept: the run must
+ * never omit a file because of the remembered-failure budget.
  */
-export function mergeFailures(previous, changed, { max = MAX_REMEMBERED_FAILURES, exists } = {}) {
+export function mergeFailures(previous, changed, { exists } = {}) {
   const kept = [];
   const seen = new Set();
   for (const file of [...changed, ...previous]) {
     const path = typeof file === "string" ? file.trim().replace(/\\/g, "/") : "";
     if (!path || seen.has(path)) continue;
     if (exists && !exists(path)) continue;
+    seen.add(path);
+    kept.push(path);
+  }
+  return kept;
+}
+
+/** The stored failure list, capped so the state file cannot grow forever. */
+export function rememberFailures(files, { max = MAX_REMEMBERED_FAILURES } = {}) {
+  const kept = [];
+  const seen = new Set();
+  for (const file of files) {
+    const path = typeof file === "string" ? file.trim().replace(/\\/g, "/") : "";
+    if (!path || seen.has(path)) continue;
     seen.add(path);
     kept.push(path);
     if (kept.length >= max) break;

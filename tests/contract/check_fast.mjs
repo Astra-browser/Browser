@@ -5,13 +5,14 @@
 //
 // Usage: node tests/contract/check_fast.mjs
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   ChangeSetError,
   groupFiles,
   mergeFailures,
+  rememberFailures,
   resolveChangedFiles,
 } from "../../tools/lib/check-fast.mjs";
 import { ROOT, check, checkEqual, finish } from "./lib/harness.mjs";
@@ -55,12 +56,13 @@ try {
   commit(repo, "committed on the branch");
   writeFileSync(path.join(repo, "a.ts"), "export const a = 2;\n");
   writeFileSync(path.join(repo, "c.ts"), "export const c = 3;\n");
+  writeFileSync(path.join(repo, "café.ts"), "export const cafe = 4;\n");
 
   const changed = resolveChangedFiles({ cwd: repo, base: "main" });
   checkEqual(
     "changed set is committed + modified + untracked since the merge base",
     changed.files,
-    ["a.ts", "b.ts", "c.ts"],
+    ["a.ts", "b.ts", "c.ts", "café.ts"],
   );
   checkEqual("changed set names the current branch", changed.branch, "feature");
   checkEqual("changed set records the base ref", changed.base, "main");
@@ -97,9 +99,15 @@ checkEqual(
   mergeFailures(["gone.ts", "keep.ts"], [], { exists: (file) => file !== "gone.ts" }),
   ["keep.ts"],
 );
+const manyChanged = Array.from({ length: 510 }, (_, index) => `file${index}.ts`);
 checkEqual(
-  "remembered failures are bounded",
-  mergeFailures([], ["a.ts", "b.ts", "c.ts", "d.ts"], { max: 3 }),
+  "every changed file is kept even past the remembered-failure cap",
+  mergeFailures([], manyChanged).length,
+  manyChanged.length,
+);
+checkEqual(
+  "the stored failure list is bounded",
+  rememberFailures(["a.ts", "b.ts", "c.ts", "d.ts"], { max: 3 }),
   ["a.ts", "b.ts", "c.ts"],
 );
 
@@ -142,20 +150,23 @@ checkEqual(
   "node ../../tools/check-fast.mjs",
 );
 
-const workflow = readFileSync(path.join(ROOT, ".github", "workflows", "ci-fast.yml"), "utf8");
-const workflowCommands = workflow.replace(/^\s*#.*$/gm, "");
-check(
-  "CI never runs the fast tier",
-  !/check:fast/.test(workflowCommands),
-  "check:fast must stay a local dev-loop script",
-);
-const fullSuite =
-  readFileSync(path.join(ROOT, "tools", "perf", "full-suite.sh"), "utf8") +
-  readFileSync(path.join(ROOT, "tools", "perf", "full-suite.ps1"), "utf8");
-check(
-  "the full frame check stays registered in both full-suite runners",
-  (fullSuite.match(/@astra\/frame check/g) ?? []).length >= 2,
-  "the fast tier must never replace the full gate",
-);
+const workflowDir = path.join(ROOT, ".github", "workflows");
+for (const name of readdirSync(workflowDir).filter((file) => /\.ya?ml$/.test(file))) {
+  const commands = readFileSync(path.join(workflowDir, name), "utf8").replace(/^\s*#.*$/gm, "");
+  check(
+    `workflow ${name} never runs the fast tier`,
+    !/check:fast/.test(commands),
+    "check:fast must stay a local dev-loop script",
+  );
+}
+const fullCheck = /@astra\/frame\s+check(?![\w:-])/;
+for (const runner of ["full-suite.sh", "full-suite.ps1"]) {
+  const text = readFileSync(path.join(ROOT, "tools", "perf", runner), "utf8");
+  check(
+    `the exact full frame check stays registered in ${runner}`,
+    fullCheck.test(text),
+    "the fast tier must never replace the full gate",
+  );
+}
 
 finish("check_fast");

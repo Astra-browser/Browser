@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // `check:fast` — the dev-loop tier: the same rules as `bun run --filter
 // @astra/frame check`, applied only to the files changed since the merge base
-// with origin/main, plus the files that failed the previous run.
+// with `origin/main` (or local `main` when there is no remote), plus the files
+// that failed the previous run.
 //
-// This tier never replaces the full gate. It is never wired into CI: `.github/
-// workflows/ci-fast.yml` runs the full `@astra/frame check` (typecheck, lint,
-// stylelint, prettier, knip, unit tests), so a local narrow run cannot turn CI
+// This tier never replaces the full gate. It is never wired into CI; the full
+// `@astra/frame check` (typecheck, lint, stylelint, prettier, knip, unit tests)
+// is not a CI job yet: it runs through tools/perf/full-suite.sh|.ps1 and must
+// be run manually before a PR. A local narrow run can therefore never turn CI
 // green. Use `check:fast` while iterating; run the full check before a commit
 // that touches more than one file, before a PR, and whenever a check here
 // cannot express itself per file (knip, vitest, i18n compile).
@@ -13,28 +15,36 @@
 // A changed set that cannot be resolved (detached HEAD, missing base ref) is a
 // hard failure, never "check everything" and never "check nothing". The rules
 // are unchanged; only the file list shrinks. Previous failures live in
-// out/check-fast/failures.json (gitignored), are capped, and are cleared the
-// moment a run passes.
+// out/check-fast/failures.json (gitignored), are capped only when stored, and
+// are cleared the moment a run passes.
 //
 // Usage:
 //   bun run --filter @astra/frame check:fast
-//   node tools/check-fast.mjs [--base=<ref>]
+//   node tools/check-fast.mjs [--base=<ref>]     # or CHECK_FAST_BASE=<ref>
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ChangeSetError,
-  MAX_REMEMBERED_FAILURES,
   groupFiles,
   mergeFailures,
+  rememberFailures,
   resolveChangedFiles,
 } from "./lib/check-fast.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const APP = join(ROOT, "ui", "app");
 const STATE = join(ROOT, "out", "check-fast", "failures.json");
-const TEMP_TSCONFIG = join(APP, "tsconfig.check-fast.json");
 
 const BIN = {
   eslint: join(APP, "node_modules", "eslint", "bin", "eslint.js"),
@@ -45,7 +55,7 @@ const BIN = {
 };
 
 function parseArgs(argv) {
-  let base;
+  let base = process.env.CHECK_FAST_BASE || undefined;
   for (const arg of argv) {
     if (arg.startsWith("--base=")) base = arg.slice("--base=".length);
   }
@@ -64,8 +74,10 @@ function readPreviousFailures() {
 
 function writeFailures(files) {
   mkdirSync(dirname(STATE), { recursive: true });
-  const bounded = files.slice(0, MAX_REMEMBERED_FAILURES);
-  writeFileSync(STATE, `${JSON.stringify({ version: 1, failures: bounded }, null, 2)}\n`);
+  const bounded = rememberFailures(files);
+  const temporary = `${STATE}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ version: 1, failures: bounded }, null, 2)}\n`);
+  renameSync(temporary, STATE);
 }
 
 function clearFailures() {
@@ -89,25 +101,22 @@ function appRelative(files) {
   return files.map((file) => file.slice("ui/app/".length));
 }
 
-function writeSubsetTsconfig(typecheckFiles) {
+function typecheckSubset(typecheckFiles) {
+  const temporary = join(APP, `tsconfig.check-fast.${process.pid}.${randomUUID()}.json`);
   const include = new Set(["globals.d.ts", "src/vite-env.d.ts"]);
   for (const file of typecheckFiles) include.add(file.slice("ui/app/".length));
   writeFileSync(
-    TEMP_TSCONFIG,
+    temporary,
     `${JSON.stringify({ extends: "./tsconfig.json", include: [...include] }, null, 2)}\n`,
   );
-}
-
-function typecheckSubset(typecheckFiles) {
-  writeSubsetTsconfig(typecheckFiles);
   try {
     return runNode(
       BIN.svelteCheck,
-      ["--tsconfig", "./tsconfig.check-fast.json", "--fail-on-warnings"],
+      ["--tsconfig", `./${basename(temporary)}`, "--fail-on-warnings"],
       APP,
     );
   } finally {
-    unlinkSync(TEMP_TSCONFIG);
+    unlinkSync(temporary);
   }
 }
 
@@ -203,6 +212,7 @@ function main() {
     if (status !== 0) {
       failedGroups += 1;
       for (const file of step.files) failedFiles.add(file);
+      writeFailures([...failedFiles]);
       console.error(`check-fast: ${step.name} FAILED`);
     }
   }

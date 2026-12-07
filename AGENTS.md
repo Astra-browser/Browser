@@ -27,7 +27,9 @@ is in `docs/astra/DECISIONS.md`, as numbered `D-nn` entries.
   frame's rules to the files changed since `origin/main` plus the last run's
   failures. It never replaces the full `bun run --filter @astra/frame check`:
   run that before a commit, a PR, or any change to exports, tests or messages.
-  CI runs only the full gate; `check:fast` is never a CI job.
+  That full check is not a CI job yet; it runs through `tools/perf/full-suite.*`
+  and is required manually (the CI job is deferred in `STATE.md`). CI never
+  runs `check:fast`.
 - Report what works, how it was verified, and what is still deferred.
 
 ## Where to look
