@@ -80,6 +80,7 @@
   import { installTabMenuPresenter } from "./tab-menu";
   import { tabs } from "$domain/tabs";
   import { preferences } from "$domain/preferences";
+  const newLayout = $derived(preferences.value("ui.layout") === "new");
   /** New Note, from the menu or its shortcut: a note starts where notes are open. */
   async function newNote() {
     const profile = tabs.profile()?.id;
@@ -676,15 +677,12 @@
   // A hidden column has no head to carry the field; the floating bar is the
   // only place the address can live while it is away.
   //
-  // The field itself is pinned to the column whenever the column is in its
-  // full shape and in view, on every platform and whatever `ui.main-bar` says.
-  // The page bar's show/hide mode belongs to the page bar: it must never take
-  // the address away from a person working in the column, and a bar revealed
-  // only at the top edge must not be the only way to reach it. A put-away
-  // column that has slid its card out is in view too: the card keeps the
-  // column's head, so the field travels with it instead of waiting in a bar
-  // that is hidden over the page.
-  let sidebarOwnsBar = $derived(!columnCompact && (!isHidden() || sidebarCardShown()));
+  // The new layout puts a pinned bar above the page. An auto or hidden bar
+  // keeps the address reachable in the full sidebar. A peek card always
+  // carries its own address field while it is shown.
+  let sidebarOwnsBar = $derived(
+    !columnCompact && (isHidden() ? sidebarCardShown() : !newLayout || barMode !== "always"),
+  );
   // On Windows the window's own controls live at the page bar's trailing end,
   // so that bar has to exist in the full-column shape too even when it no
   // longer carries the field. Elsewhere a pinned bar (`ui.main-bar=always`)
@@ -863,6 +861,29 @@
   </AddressField>
 {/snippet}
 
+{#snippet pinnedSites()}
+  <div
+    class="dock-sites sidebar-pinned-sites"
+    data-essentials-drop
+    data-over={tabDrag.overEssentials()}
+    data-empty={tree.favorites.length === 0}
+  >
+    {#if tree.favorites.length === 0}
+      <span class="dock-sites-hint">{m.essential_drop_hint()}</span>
+    {/if}
+    <TabList
+      entries={tree.favorites}
+      section="favorites"
+      variant="essentials"
+      columns={Math.min(3, dockColumns)}
+      label={m.essentials()}
+      {splitting}
+      onSelect={selectTab}
+      >{#snippet essentialTile(props)}<EssentialTile {...props} />{/snippet}</TabList
+    >
+  </div>
+{/snippet}
+
 <!-- The chrome view starts at the window's corner in every shape and draws
      the gutter itself, which stays a place to drag the window by. -->
 <div
@@ -937,6 +958,7 @@
               {splitting}
               onSelect={selectTab}
               activeId={shownActiveId}
+              favorites={newLayout && !incognito && !inWork ? pinnedSites : undefined}
             >
               {#snippet pageTab()}{#if pageTabRow}<PageTabRow
                     tab={pageTabRow}
@@ -977,7 +999,7 @@
         </Dock>{:else if incognito}
         <!-- A private window keeps nothing, so it has no tools or kept sites;
              its foot names the scope and closes it. -->
-        <PrivateBar />{:else}<Dock>
+        <PrivateBar />{:else if newLayout && !inWork}<Dock />{:else}<Dock>
           {#snippet above()}
             <div
               class="dock-sites"

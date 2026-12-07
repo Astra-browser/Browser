@@ -32,6 +32,7 @@ const defaults = {
   "work.screenshots": "true",
   "ui.language": "system",
   "ui.density": "comfortable",
+  "ui.layout": "old",
   "ui.contrast": "false",
   "search.history": "true",
   "tabs.new-position": "end",
@@ -57,7 +58,7 @@ const defaults = {
   "ui.theme": "astra",
   "ui.theme-custom": "",
   "ui.window-tint": "0",
-  "ui.font": "astra",
+  "ui.font": "layout",
   "ui.font-size": "13",
   // The page bar carries the window's own controls on Windows, so it ships
   // pinned there: the controls have a panel to belong to, and the address

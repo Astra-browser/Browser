@@ -20,6 +20,7 @@
     activeId,
     pageTab,
     extras,
+    favorites,
   }: {
     pinned: SidebarEntry[];
     today: SidebarEntry[];
@@ -31,6 +32,7 @@
     pageTab?: Snippet;
     /** Set beside the way to open a tab: pinned extensions. */
     extras?: Snippet | undefined;
+    favorites?: Snippet | undefined;
   } = $props();
 
   // Private browsing keeps one space, so it has no switcher.
@@ -103,6 +105,7 @@
       class="tab-scroller scroll-edges"
       data-glide-scroller
     >
+      {@render favorites?.()}
       <TabList
         entries={pinned}
         section="pinned"
