@@ -39,24 +39,27 @@ subscription closes or the window tears down. A generation and request fence
 drops a read that completes after release or is superseded by a newer one, each
 surface releases only its own subscription handle, a subscription that stops
 being renewed expires after five intervals, and a sample older than three
-intervals stops feeding pressure. `readPolicy` now takes the stronger of the
-configured and measured pressure (2 GiB moderate, 4 GiB critical). The Rust
+intervals stops feeding pressure. The timer keeps one process read in flight,
+so a read slower than the cadence finishes instead of being superseded forever.
+`readPolicy` now takes the stronger of the configured and measured pressure
+(2 GiB moderate, 4 GiB critical). The Rust
 `DEFAULT_ESTIMATED_SAVED_KB_PER_TAB`, the `estimated_saved_kb_per_tab` config
 field and the `estimated_saved_kb` metric are deleted; `SLEEPING.md` describes
 the measured input instead. The Settings Performance page renders the rows
 (`PerformanceUsage.svelte`).
 
-**Verification.** `node tests/contract/performance_attribution.mjs` **42/42**
-(including a late completion after release, a superseded request, a stale
-sample, an orphaned lease, an unknown subscription and unequal frame weights);
-full contracts **86 passed / 1 skipped / 0 failed** (5416 checks);
+**Verification.** `node tests/contract/performance_attribution.mjs` **44/44**
+(including a late completion after release, a superseded request, a slow read
+that must not be overlapped, a stale sample, an orphaned lease, an unknown
+subscription and unequal frame weights);
+full contracts **86 passed / 1 skipped / 0 failed** (5418 checks);
 `node tools/promises.mjs` clean; `cargo clippy -p astra-core --all-targets
 -- -D warnings` clean; `cargo fmt --all --check` clean; `node
 tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
 `wire_coverage` 67/67; `cargo test -p astra-core` 120 + 10 + 6 passed;
 `svelte-check` 0 errors / 0 warnings; `eslint` and `stylelint` clean on the
 touched files; Prettier clean on the two new UI files; component tests for the
-readout **5/5**; `no-any` clean; `state-check` clean (93 rows, 1 locked).
+readout **6/6**; `no-any` clean; `state-check` clean (94 rows, 2 locked).
 `corrections.mjs` is red only on the base's 213 report-only comment-density
 files and one pre-existing marker; `comment-rules` is red only on pre-existing
 markers in `ci-fast.yml` and `corrections.mjs`; `knip` reports only the

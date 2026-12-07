@@ -23,13 +23,14 @@ const view = vi.hoisted(() => ({
   },
   start: vi.fn(),
   stop: vi.fn(),
+  nextUsage: null as null | (() => Promise<unknown>),
 }));
 
 vi.mock("$shared/ipc/bindings", () => ({
   commands: {
     performanceSampleStart: view.start,
     performanceSampleStop: view.stop,
-    performanceUsage: () => Promise.resolve(view.usage),
+    performanceUsage: () => (view.nextUsage ? view.nextUsage() : Promise.resolve(view.usage)),
   },
 }));
 
@@ -37,6 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   view.start.mockResolvedValue({ running: true, subscribers: 1, subscription: 7 });
   view.stop.mockResolvedValue({ running: false, subscribers: 0, released: true });
+  view.nextUsage = null;
   view.usage.tabs = [];
   view.usage.gpu = null;
 });
@@ -101,6 +103,32 @@ test("offers a retry after startup fails", async () => {
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Try again"));
   await screen.getByRole("button", { name: "Try again" }).click();
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Graphics process"));
+  expect(view.start).toHaveBeenCalledTimes(2);
+  await screen.unmount();
+  expect(view.stop).toHaveBeenCalledWith(7);
+});
+
+test("reacquires a subscription the host expired", async () => {
+  let reads = 0;
+  view.nextUsage = () => {
+    reads += 1;
+    if (reads === 1) return Promise.resolve({ ...view.usage, running: false, tabs: [] });
+    view.usage.tabs = [
+      {
+        astra_tab_id: "tab-video",
+        title: "Video site",
+        url: "https://video.example/",
+        private: false,
+        memory_bytes: 300 * 1024 * 1024,
+        cpu: 0.25,
+        measured: true,
+      },
+    ];
+    return Promise.resolve({ ...view.usage, running: true });
+  };
+
+  const screen = await render(PerformanceUsage);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Video site"));
   expect(view.start).toHaveBeenCalledTimes(2);
   await screen.unmount();
   expect(view.stop).toHaveBeenCalledWith(7);

@@ -80,7 +80,8 @@ rather than caching them.
 `performance.memory` choice with the measured content-process footprint the
 per-tab surface samples: 2 GiB of content memory reads as `moderate` and 4 GiB
 as `critical`, and the stronger of the configured and measured levels wins.
-The sampler is bounded (2 s cadence, 30 samples) and releases its process map
+The sampler is bounded (2 s cadence, 30 samples), keeps one process read in
+flight so a slow read is not superseded forever, and releases its process map
 when the surface closes. A subscription that stops renewing its lease expires
 after five intervals, a superseded or post-release read is discarded, and a
 sample older than three intervals stops governing pressure. No per-tab saving

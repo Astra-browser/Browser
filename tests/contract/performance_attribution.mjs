@@ -293,6 +293,30 @@ __setCpuCountForTests(4);
   );
 }
 
+// === A slow read is not overlapped by the timer ==========================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  __setSampleIntervalForTests(100);
+  let calls = 0;
+  let release = null;
+  __setProcInfoForTests(() => {
+    calls += 1;
+    return calls === 1
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(tree());
+  });
+  const session = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  check("the timer waits for the pending read", calls === 1, calls);
+  release(tree());
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  check("sampling resumes after the slow read", calls >= 2, calls);
+  Performance.stopSampling({ subscription: session.subscription });
+}
+
 // === Measured pressure feeds the sleeping policy ========================
 {
   __resetPerformanceForTests();

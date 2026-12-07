@@ -105,6 +105,7 @@ const sampler = {
   nextSubscription: 1,
   generation: 0,
   lastRequest: 0,
+  inFlight: null,
   latest: null,
   previous: null,
   history: [],
@@ -321,6 +322,21 @@ export async function sampleOnce(nowMs = clock()) {
   return sample;
 }
 
+/** The timer path: one process read at a time. A read slower than the cadence
+ *  is allowed to finish instead of being superseded by the next tick. */
+async function samplingTick() {
+  if (sampler.inFlight !== null) return null;
+  const token = {};
+  sampler.inFlight = token;
+  try {
+    return await sampleOnce();
+  } catch {
+    return null;
+  } finally {
+    if (sampler.inFlight === token) sampler.inFlight = null;
+  }
+}
+
 const PRESSURE_RANK = Object.freeze({ none: 0, moderate: 1, critical: 2 });
 
 /** Sleep pressure the latest measured content memory implies. A reading is
@@ -358,6 +374,7 @@ function releaseSampler() {
     sampler.timer = null;
   }
   sampler.generation += 1;
+  sampler.inFlight = null;
   sampler.subscriptions.clear();
   sampler.latest = null;
   sampler.previous = null;
@@ -372,9 +389,9 @@ function startSampling() {
   if (sampler.timer === null) {
     sampler.timer = setInterval(() => {
       reclaimExpired();
-      if (sampler.timer !== null) void sampleOnce().catch(() => {});
+      if (sampler.timer !== null) void samplingTick();
     }, Math.max(100, sampleIntervalMs));
-    void sampleOnce().catch(() => {});
+    void samplingTick();
   }
   return {
     running: true,

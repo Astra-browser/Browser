@@ -35,6 +35,7 @@
     let live = true;
     let timer: ReturnType<typeof setInterval> | null = null;
     let subscription: number | null = null;
+    let recoveryTried = false;
 
     const stopPolling = () => {
       if (timer !== null) {
@@ -49,6 +50,19 @@
         .performanceUsage(subscription)
         .then((next) => {
           if (!live) return;
+          if (!next.running) {
+            subscription = null;
+            usage = null;
+            stopPolling();
+            if (recoveryTried) {
+              unavailable = true;
+              return;
+            }
+            recoveryTried = true;
+            void begin();
+            return;
+          }
+          recoveryTried = false;
           usage = next;
           unavailable = false;
         })
