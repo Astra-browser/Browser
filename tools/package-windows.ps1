@@ -47,15 +47,20 @@ if (-not $Version) {
 
 $name = "Astra-$Version-windows-x86_64"
 $release = New-Item -ItemType Directory -Force -Path $Out
-$lockDir = Join-Path $Out '.packaging.lock'
-$lockOwned = $false
-if (Test-Path $lockDir) {
-    throw "package-windows: another run is packaging $Out; remove $lockDir if stale"
+$mutexName = 'AstraPackage-' + ($Out -replace '[\\/:*?"<>|]', '_')
+$mutex = New-Object System.Threading.Mutex($false, $mutexName)
+$mutexOwned = $false
+try {
+    $mutexOwned = $mutex.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+    $mutexOwned = $true
 }
-New-Item -ItemType Directory -Path $lockDir | Out-Null
-$lockOwned = $true
+if (-not $mutexOwned) {
+    $mutex.Dispose()
+    throw "package-windows: another run is packaging $Out"
+}
 trap {
-    if ($lockOwned) { Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($mutexOwned) { $mutex.ReleaseMutex(); $mutex.Dispose() }
     break
 }
 $stageRoot = Join-Path $Out 'stage-windows'
@@ -254,4 +259,4 @@ if (-not $KeepStage) {
     Remove-Item $stageRoot -Recurse -Force
 }
 Write-Host "== package $name in $Out"
-if ($lockOwned) { Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
+if ($mutexOwned) { $mutex.ReleaseMutex(); $mutex.Dispose() }

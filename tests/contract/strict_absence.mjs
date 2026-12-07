@@ -145,12 +145,18 @@ check(
     throwIndex > stageCleanupIndex,
 );
 check(
-  "Windows packaging serializes runs per output directory",
-  packagers[1].includes(".packaging.lock") && packagers[1].includes("Remove-Item $lockDir"),
+  "Windows packaging uses a process-held lock",
+  packagers[1].includes("System.Threading.Mutex") &&
+    packagers[1].includes("WaitOne(0)") &&
+    packagers[1].includes("ReleaseMutex"),
 );
+const guardedReleases = (
+  packagers[1].match(/if \(\$mutexOwned\) \{ \$mutex\.ReleaseMutex\(\)/g) || []
+).length;
+const allReleases = (packagers[1].match(/ReleaseMutex/g) || []).length;
 check(
-  "Windows packaging guards lock cleanup with ownership",
-  packagers[1].includes("$lockOwned = $false") && packagers[1].includes("if ($lockOwned)"),
+  "Windows packaging guards both lock releases with ownership",
+  guardedReleases === 2 && allReleases === 2,
 );
 check(
   "Linux packaging audits the extracted payload",
