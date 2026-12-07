@@ -338,6 +338,41 @@ __setCpuCountForTests(4);
   Performance.stopSampling({ subscription: session.subscription });
 }
 
+// === A restart preserves the one-read concurrency limit =================
+{
+  __resetPerformanceForTests();
+  __setTabsForTests(() => []);
+  __setSampleIntervalForTests(100);
+  let calls = 0;
+  let release = null;
+  __setProcInfoForTests(() => {
+    calls += 1;
+    return calls === 1
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(tree());
+  });
+  const first = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  Performance.stopSampling({ subscription: first.subscription });
+  const second = Performance.startSampling();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  check(
+    "a restart does not start a second read while the first is pending",
+    calls === 1,
+    calls,
+  );
+  release(tree());
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  check(
+    "the restarted sampler resumes after the pending read settles",
+    calls >= 2,
+    calls,
+  );
+  Performance.stopSampling({ subscription: second.subscription });
+}
+
 // === Measured pressure feeds the sleeping policy ========================
 {
   __resetPerformanceForTests();

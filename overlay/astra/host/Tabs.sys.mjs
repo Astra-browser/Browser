@@ -1963,6 +1963,8 @@ export function __sleepState() {
       id,
       url: tab.url ?? "",
       title: tab.title ?? "",
+      space_id: tab.space_id ?? null,
+      window_id: tab.window_id ?? "",
       last_active_ms: Number.isFinite(tab.last_active_ms) ? tab.last_active_ms : now,
       active: tab.selected === true || id === selectedForWindow(tab.window_id),
       pinned: tab.pinned === true,

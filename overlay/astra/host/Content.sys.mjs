@@ -54,6 +54,7 @@ import {
 } from "./SplitAdapter.sys.mjs";
 import { __flushSpaceHistory, noteTabTitle, noteTabVisit } from "./SpaceHistory.sys.mjs";
 import { DialogPrompts } from "./DialogPrompts.sys.mjs";
+import { bindOcclusion, restoreFocus } from "./Occlusion.sys.mjs";
 import { userContextForSpace } from "./Containers.sys.mjs";
 import {
   ContentHide,
@@ -627,6 +628,8 @@ export const Content = {
         return "";
       }
     };
+    let windowInert = false;
+    let focusBeforeInert = null;
     const bindTab = (id, tab) => {
       if (!id || !tab) return;
       tab.setAttribute("astra-tab-id", id);
@@ -654,6 +657,10 @@ export const Content = {
       const browser = tab.linkedBrowser ?? null;
       if (browser) {
         browsers.set(id, { browser, tab });
+        if (windowInert) {
+          applyBrowserActivation(browser, false);
+          browser.setAttribute?.("inert", "true");
+        }
         attachMedia(id, browser);
         // A remote browser inherits the chrome window's false
         // useGlobalHistory; the native tab needs the same fix as mount().
@@ -1090,7 +1097,7 @@ export const Content = {
             } catch {
               selected = false;
             }
-            applyBrowserActivation(browser, inPip || selected);
+            applyBrowserActivation(browser, inPip || (selected && !windowInert));
             projectCurrentMedia();
           });
           pipObserver.observe(nativeTab, {
@@ -1451,7 +1458,7 @@ export const Content = {
       const active = split
         ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
         : [id];
-      applyTabActivation(browsers, active);
+      if (!windowInert) applyTabActivation(browsers, active);
       // Only a real return to the tab brings the video back. A redundant
       // re-activation (the model re-asserting the tab already in front, which
       // happens while playback and the player update) must leave the player
@@ -1557,7 +1564,7 @@ export const Content = {
         const active = split
           ? tabList(split).map((member) => idOfTab(member)).filter(Boolean)
           : [id];
-        applyTabActivation(browsers, active);
+        if (!windowInert) applyTabActivation(browsers, active);
         for (const memberId of active) {
           closeForegroundPip(tabOf.get(memberId)?.linkedBrowser);
         }
@@ -1783,9 +1790,9 @@ export const Content = {
     // takes no input until something selects a tab again. Re-assert the tab
     // the model already has in front: activation for its panes, and the deck
     // panel if the engine's deck drifted during the hidden period.
-    const reassertSelected = () => {
+    const reassertSelected = (force = false) => {
       try {
-        if (win.document.hidden) return;
+        if (force !== true && (win.document.hidden || windowInert)) return;
         const tab = gb.selectedTab;
         const id = idOfTab(tab);
         if (!id) return;
@@ -1801,6 +1808,37 @@ export const Content = {
     };
     win.addEventListener("activate", reassertSelected);
     win.document.addEventListener("visibilitychange", reassertSelected);
+
+    // A covered window keeps no frame work, sampling or page input. State
+    // lives only in this binding, so a private window records nothing.
+    const setWindowInert = (_target, inert) => {
+      try {
+        windowInert = inert;
+        if (inert) {
+          focusBeforeInert = win.document?.activeElement ?? null;
+          applyTabActivation(browsers, new Set());
+        }
+        for (const entry of browsers.values()) {
+          const browser = entry?.browser ?? entry;
+          if (!browser) continue;
+          if (inert) browser.setAttribute?.("inert", "true");
+          else browser.removeAttribute?.("inert");
+        }
+        const root = win.document?.documentElement;
+        if (root) root.inert = inert === true;
+        if (inert) root?.setAttribute("data-astra-occluded", "true");
+        else root?.removeAttribute("data-astra-occluded");
+        if (!inert) {
+          const target = focusBeforeInert;
+          focusBeforeInert = null;
+          restoreFocus(target);
+          reassertSelected(true);
+        }
+      } catch {
+        // A window torn down while it was covered.
+      }
+    };
+    const releaseOcclusion = bindOcclusion(win, { apply: setWindowInert });
 
     const off = addEventListener((event) => {
       const id = event.data?.astra_tab_id;
@@ -2186,6 +2224,7 @@ export const Content = {
         try { gb.tabContainer.removeEventListener("TabAttrModified", onAttr); } catch {}
         try { win.removeEventListener("activate", reassertSelected); } catch {}
         try { win.document.removeEventListener("visibilitychange", reassertSelected); } catch {}
+        try { releaseOcclusion(); } catch {}
         for (const type of groupEvents) {
           try { win.removeEventListener(type, projectGroups); } catch {}
         }

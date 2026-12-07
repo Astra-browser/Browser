@@ -39,6 +39,14 @@ import {
   __sleepState,
 } from "./Tabs.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
+import { __windowIdFor } from "./Windows.sys.mjs";
+import {
+  exclusionReason,
+  selectForUnload,
+  tabState,
+} from "./TabPolicy.sys.mjs";
+
+export { exclusionReason, selectForUnload, tabState } from "./TabPolicy.sys.mjs";
 
 /** `crates/astra-core/src/sleeping.rs`. */
 export const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -375,7 +383,6 @@ function releaseSampler() {
     sampler.timer = null;
   }
   sampler.generation += 1;
-  sampler.inFlight = null;
   sampler.subscriptions.clear();
   sampler.latest = null;
   sampler.previous = null;
@@ -428,27 +435,6 @@ function usageSnapshot({ subscription } = {}) {
   };
 }
 
-/** State of one tab the policy reasons over (`TabState`). */
-export function tabState({
-  id = "",
-  last_active_ms = 0,
-  active = false,
-  audible = false,
-  pinned = false,
-  devtools_open = false,
-  discarded = false,
-} = {}) {
-  return {
-    id,
-    last_active_ms,
-    active: active === true,
-    audible: audible === true,
-    pinned: pinned === true,
-    devtools_open: devtools_open === true,
-    discarded: discarded === true,
-  };
-}
-
 /** Effective idle timeout under pressure (Rust `effective_timeout_ms`).
  *  A negative delay reads as 0, so the rounded half cannot differ between the
  *  two mirrors (Rust truncates, JS `Math.floor` does not). */
@@ -457,18 +443,6 @@ export function effectiveTimeoutMs(idleMs, pressure = "none") {
   if (pressure === "moderate") return Math.floor(base / 2) + (base % 2);
   if (pressure === "critical") return 0;
   return base;
-}
-
-/** The exclusion for a tab, or null (`StayReason` in the Rust policy). Shared
- *  by `shouldSleep` and `selectForSleep` so the keep-warm ranking and the
- *  per-tab test cannot drift apart. */
-function exclusionReason(tab) {
-  if (tab.active) return "active";
-  if (tab.discarded) return "already-discarded";
-  if (tab.audible) return "audible";
-  if (tab.pinned) return "pinned";
-  if (tab.devtools_open) return "devtools";
-  return null;
 }
 
 /** Pure policy: should this tab sleep at `nowMs`? (Rust `should_sleep`). */
@@ -595,6 +569,18 @@ export function nativeBrowser() {
     if (win?.top?.gBrowser && typeof win.top.gBrowser.discardBrowser === "function") {
       return win.top.gBrowser;
     }
+  } catch {
+    // A torn-down window.
+  }
+  return null;
+}
+
+/** The chrome window that owns this Host API instance, or null. */
+function nativeWindow() {
+  try {
+    const win = globalThis.window;
+    if (win?.gBrowser) return win;
+    if (win?.top?.gBrowser) return win.top;
   } catch {
     // A torn-down window.
   }
@@ -771,6 +757,105 @@ async function runTick(nowMs) {
   return { considered: states.length, slept, unavailable: false };
 }
 
+/**
+ * One Host action: unload every eligible tab in a Space. The pure decision is
+ * `selectForUnload`; this method supplies native facts, checks the window that
+ * owns the browser, and applies the discard. Ineligible tabs are reported with
+ * their reason and are never touched.
+ */
+async function unloadGroup({ space_id = null, window_id = "" } = {}) {
+  window_id = window_id ?? "";
+  const gb = nativeBrowser();
+  const result = {
+    scope: { space_id, window_id: "" },
+    considered: 0,
+    unloaded: [],
+    kept: [],
+    unavailable: false,
+  };
+  if (!gb) {
+    result.unavailable = true;
+    return result;
+  }
+  const natives = nativeTabs(gb);
+  const model = __sleepState();
+  const modelWindows = new Set();
+  for (const id of natives.keys()) {
+    const tab = model.find((candidate) => candidate.id === id);
+    if (tab?.window_id) modelWindows.add(tab.window_id);
+  }
+  // Ownership is the resolved browser's window, not the caller's claim. Only
+  // when the browser's own tabs name one window is that the owner.
+  const ambient =
+    __windowIdFor(nativeWindow()) || (modelWindows.size === 1 ? [...modelWindows][0] : "");
+  result.scope.window_id = ambient;
+  if (ambient === "" || (window_id !== "" && window_id !== ambient)) {
+    result.unavailable = true;
+    return result;
+  }
+  const owner = ambient;
+  const states = model
+    .filter((tab) => natives.has(tab.id))
+    .filter((tab) => tab.window_id === owner)
+    .map((tab) => enrich(tab, natives.get(tab.id)))
+    .map((tab) => tabState(tab));
+  result.considered = states.filter(
+    (tab) => space_id !== null && space_id !== "" && tab.space_id === space_id,
+  ).length;
+  const decision = selectForUnload(states, { space_id });
+  result.kept = decision.kept;
+  for (const id of decision.unload) {
+    // A discard is awaited, so a later tab can move, close or gain an Astra
+    // exclusion before its turn. Re-read the policy for every id instead of
+    // treating the batch-start snapshot as permission.
+    const current = __sleepState().find((tab) => tab.id === id);
+    const native = current ? nativeTabs(gb).get(id) : null;
+    if (
+      !current ||
+      !native ||
+      (owner !== "" && current.window_id !== owner) ||
+      current.space_id !== space_id
+    ) {
+      result.kept.push({ id, reason: "moved_out_of_scope" });
+      continue;
+    }
+    const reason = exclusionReason(tabState(enrich(current, native)));
+    if (reason !== null) {
+      result.kept.push({ id, reason });
+      continue;
+    }
+    const before = await Tabs.discard({ astra_tab_id: id });
+    if (!before || before.accepted !== true) {
+      result.kept.push({ id, reason: "engine_refused" });
+      continue;
+    }
+    const after = __sleepState().find((tab) => tab.id === id);
+    if (!after) {
+      result.kept.push({ id, reason: "closed" });
+      continue;
+    }
+    // Content's own listener is the native outcome: it clears the model flag
+    // when the engine refuses. The native marker is read from the live element
+    // now, not the batch-start one, so a replaced browser is still checked.
+    let applied = after.discarded === true;
+    if (!applied) {
+      const liveNative = nativeTabs(gb).get(id);
+      try {
+        applied = liveNative?.hasAttribute("discarded") === true;
+      } catch {
+        applied = false;
+      }
+    }
+    if (!applied) {
+      __applyExternalUpdate(id, { discarded: false });
+      result.kept.push({ id, reason: "engine_refused" });
+      continue;
+    }
+    result.unloaded.push(id);
+  }
+  return result;
+}
+
 export const Performance = {
   /**
    * Start the background driver. Safe to call twice; the first window wins
@@ -858,6 +943,11 @@ export const Performance = {
       history_length: sampler.history.length,
       sampled_at: sampler.latest?.sampled_at ?? null,
     };
+  },
+
+  /** One group-unload action over a Space. */
+  async unloadGroup(scope = {}) {
+    return unloadGroup(scope);
   },
 
   /** Release the interval, the listener and the process-wide guard. */

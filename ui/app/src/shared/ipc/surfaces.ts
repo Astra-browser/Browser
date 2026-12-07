@@ -196,6 +196,20 @@ export const cloneTabToSpace = (
     { id, space, includeHistory, background },
   );
 
+// --- Group unload ----------------------------------------------------------
+
+/** The host's answer for one Space unload. */
+export interface GroupUnloadResult {
+  scope: { space_id: string | null; window_id: string };
+  considered: number;
+  unloaded: string[];
+  kept: Array<{ id: string; reason: string }>;
+  unavailable: boolean;
+}
+
+export const unloadGroup = (scope: { spaceId?: string | null; windowId?: string | null }) =>
+  invoke<GroupUnloadResult>("tabs_unload_scope", scope);
+
 // --- Session history -------------------------------------------------------
 
 /** The pages behind and ahead of a tab, as the engine kept them. */
