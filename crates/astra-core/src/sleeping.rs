@@ -15,9 +15,9 @@
 //! proves the discard → wakeup round-trip preserves URL/scroll via the
 //! session snapshot ([`TabSnapshot`][crate::session::TabSnapshot]).
 //!
-//! Benchmark hooks: [`SleepMetrics`] records wake-latency samples and an
-//! estimated memory-savings counter. Live discard/restore timing belongs in
-//! the Host contract suite; the stub measures the policy round-trip here.
+//! Benchmark hooks: [`SleepMetrics`] records wake-latency samples. Live
+//! discard/restore timing belongs in the Host contract suite; the stub measures
+//! the policy round-trip here.
 
 use crate::session::{ScrollState, TabSnapshot};
 use std::collections::HashMap;
@@ -30,10 +30,6 @@ pub const DEFAULT_IDLE_TIMEOUT_MS: i64 = 5 * 60 * 1000;
 /// Default keep-warm window: this many most recently active tabs are never
 /// selected for sleep, so a click on one of them does not reload.
 pub const DEFAULT_KEEP_WARM_COUNT: usize = 6;
-
-/// Default per-discarded-tab memory-saving estimate (50 MiB, Firefox
-/// content-process ballpark; refined by P4-T10 baselines in PERF.md).
-pub const DEFAULT_ESTIMATED_SAVED_KB_PER_TAB: u64 = 50 * 1024;
 
 /// Host memory-pressure level driving sleep aggressiveness.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,8 +121,6 @@ pub struct SleepConfig {
     /// own [`should_sleep`] cannot see its peers, so the window is enforced at
     /// selection.
     pub keep_warm_count: usize,
-    /// Estimated KiB saved per discarded tab (metrics only).
-    pub estimated_saved_kb_per_tab: u64,
 }
 
 impl Default for SleepConfig {
@@ -134,7 +128,6 @@ impl Default for SleepConfig {
         Self {
             idle_timeout_ms: DEFAULT_IDLE_TIMEOUT_MS,
             keep_warm_count: DEFAULT_KEEP_WARM_COUNT,
-            estimated_saved_kb_per_tab: DEFAULT_ESTIMATED_SAVED_KB_PER_TAB,
         }
     }
 }
@@ -329,9 +322,9 @@ pub trait SleepHost {
     fn is_discarded(&self, tab_id: &str) -> Option<bool>;
 }
 
-/// Wake-latency + memory-savings benchmark hooks.
+/// Wake-latency benchmark hooks.
 ///
-/// - `record_discard` bumps the discarded counter and the KiB estimate.
+/// - `record_discard` bumps the discarded counter.
 /// - `record_wakeup` bumps the restored counter and pushes a latency sample.
 /// - [`SleepBench`] times a discard → wakeup round-trip with `Instant` for
 ///   live/contract harnesses; unit tests use the stub's simulated clock.
@@ -339,7 +332,6 @@ pub trait SleepHost {
 pub struct SleepMetrics {
     pub discarded_count: u64,
     pub restored_count: u64,
-    pub estimated_saved_kb: u64,
     pub wake_latency_micros: Vec<u64>,
 }
 
@@ -349,9 +341,8 @@ impl SleepMetrics {
         Self::default()
     }
 
-    pub fn record_discard(&mut self, estimated_kb: u64) {
+    pub fn record_discard(&mut self) {
         self.discarded_count += 1;
-        self.estimated_saved_kb += estimated_kb;
     }
 
     pub fn record_wakeup(&mut self, latency_micros: u64) {
@@ -409,7 +400,6 @@ impl SleepBench {
 pub struct StubSleepHost {
     tabs: HashMap<String, TabSnapshot>,
     pub metrics: SleepMetrics,
-    estimated_kb_per_tab: u64,
 }
 
 impl StubSleepHost {
@@ -418,14 +408,7 @@ impl StubSleepHost {
         Self {
             tabs: HashMap::new(),
             metrics: SleepMetrics::new(),
-            estimated_kb_per_tab: DEFAULT_ESTIMATED_SAVED_KB_PER_TAB,
         }
-    }
-
-    #[must_use]
-    pub fn with_estimate(mut self, kb: u64) -> Self {
-        self.estimated_kb_per_tab = kb;
-        self
     }
 
     /// Register a live tab (discarded = false) for the test.
@@ -464,7 +447,7 @@ impl SleepHost for StubSleepHost {
             Some(tab) if tab.discarded => Err(SleepError::AlreadyDiscarded(tab_id.to_owned())),
             Some(tab) => {
                 tab.discarded = true;
-                self.metrics.record_discard(self.estimated_kb_per_tab);
+                self.metrics.record_discard();
                 Ok(())
             }
         }
@@ -602,7 +585,6 @@ mod tests {
             idle_timeout_ms: 10_000,
             // Ordering/cap in isolation; the keep-warm window has its own test.
             keep_warm_count: 0,
-            ..SleepConfig::default()
         };
         let tabs = vec![
             idle("new-stale", 20_000),
@@ -646,7 +628,6 @@ mod tests {
             // Keep-warm off: this test is about the timeout, and a one-tab
             // population is otherwise all-warm.
             keep_warm_count: 0,
-            ..SleepConfig::default()
         };
         assert_eq!(effective_timeout_ms(&config, MemoryPressure::None), 0);
         assert_eq!(effective_timeout_ms(&config, MemoryPressure::Moderate), 0);
@@ -705,7 +686,6 @@ mod tests {
         let config = SleepConfig {
             idle_timeout_ms: 60_000,
             keep_warm_count: 2,
-            ..SleepConfig::default()
         };
         // The discarded tabs are the newest, so a ranking that forgot to filter
         // exclusions first would hand them both warm slots and select all three
@@ -728,7 +708,6 @@ mod tests {
         let config = SleepConfig {
             idle_timeout_ms: 60_000,
             keep_warm_count: 1,
-            ..SleepConfig::default()
         };
         // Every excluded tab is newer than both live tabs: ranking them would
         // give the one warm slot to the selected tab and leave two candidates.
@@ -911,10 +890,6 @@ mod tests {
         assert_eq!(sleeping.url, before.url);
         assert_eq!(sleeping.scroll, before.scroll);
         assert_eq!(host.metrics.discarded_count, 1);
-        assert_eq!(
-            host.metrics.estimated_saved_kb,
-            DEFAULT_ESTIMATED_SAVED_KB_PER_TAB
-        );
 
         host.wakeup("tab-a", NOW + 5_000).unwrap();
         let restored = host.snapshot("tab-a").unwrap();
@@ -959,7 +934,6 @@ mod tests {
             idle_timeout_ms: 10_000,
             // No keep-warm: the one eligible tab must be the candidate.
             keep_warm_count: 0,
-            ..SleepConfig::default()
         };
         let tabs = vec![idle("old", 60_000), idle("young", 1_000)];
         let candidates = select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, usize::MAX);
@@ -987,13 +961,12 @@ mod tests {
     fn metrics_accumulate_across_tabs() {
         let mut metrics = SleepMetrics::new();
         assert_eq!(metrics.mean_wake_latency_micros(), None);
-        metrics.record_discard(1024);
-        metrics.record_discard(2048);
+        metrics.record_discard();
+        metrics.record_discard();
         metrics.record_wakeup(100);
         metrics.record_wakeup(300);
         assert_eq!(metrics.discarded_count, 2);
         assert_eq!(metrics.restored_count, 2);
-        assert_eq!(metrics.estimated_saved_kb, 3072);
         assert_eq!(metrics.mean_wake_latency_micros(), Some(200.0));
         assert_eq!(metrics.max_wake_latency_micros(), Some(300));
     }

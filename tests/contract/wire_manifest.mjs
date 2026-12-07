@@ -64,14 +64,14 @@ const deferred = byState("deferred");
 const unused = byState("unused");
 const open = byState("open");
 
-// Settled denominators. 318 = the 281 generated command names plus the 37
+// Settled denominators. 321 = the 281 generated command names plus the 40
 // route names no registry ever carried. A new command, or a newly routed one,
-// must update these on purpose, which is the gate. The split of the 140
+// must update these on purpose, which is the gate. The split of the 135
 // unrouted rows (deferred / unused / open) is reported by `--report` rather
 // than pinned here: it moves when a dead caller is deleted, and pinning it
 // would make the gate depend on unrelated branches.
-check(`the manifest counts 318 commands (${entries.length})`, entries.length === 318);
-check(`183 rows are routed (${routed.length})`, routed.length === 183);
+check(`the manifest counts 321 commands (${entries.length})`, entries.length === 321);
+check(`186 rows are routed (${routed.length})`, routed.length === 186);
 check(`135 rows are unrouted (${entries.length - routed.length})`, entries.length - routed.length === 135);
 check(
   "the states partition every row",
