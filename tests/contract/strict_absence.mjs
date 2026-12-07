@@ -12,7 +12,7 @@
 // bundle when a build exists). The stage audit is the same check at the point
 // the bundle is produced.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { findForbidden } from "../../tools/strict-absence.mjs";
@@ -121,6 +121,39 @@ try {
     uninspectableRootFailed = true;
   }
   check("the absence scan fails on a root it cannot inspect", uninspectableRootFailed);
+
+  const realIo = { readdirSync, readFileSync, realpathSync, statSync };
+  const unreadableFileIo = {
+    ...realIo,
+    readFileSync: (file) => {
+      if (String(file).endsWith("clean.js")) throw new Error("EACCES: permission denied");
+      return readFileSync(file);
+    },
+  };
+  let unreadableFileFailed = false;
+  try {
+    findForbidden(fixture, undefined, unreadableFileIo);
+  } catch (error) {
+    unreadableFileFailed =
+      String(error).includes("cannot inspect") && String(error).includes("EACCES");
+  }
+  check("the absence scan fails on an unreadable file", unreadableFileFailed);
+
+  const unreadableDirIo = {
+    ...realIo,
+    readdirSync: (dir, options) => {
+      if (String(dir).endsWith(`${path.sep}assets`)) throw new Error("EACCES: permission denied");
+      return readdirSync(dir, options);
+    },
+  };
+  let unreadableDirFailed = false;
+  try {
+    findForbidden(fixture, undefined, unreadableDirIo);
+  } catch (error) {
+    unreadableDirFailed =
+      String(error).includes("cannot inspect") && String(error).includes("EACCES");
+  }
+  check("the absence scan fails on an unreadable subtree", unreadableDirFailed);
 
   const missingCli = spawnSync(
     process.execPath,

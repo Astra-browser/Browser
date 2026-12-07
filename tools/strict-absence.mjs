@@ -20,22 +20,24 @@ import { fileURLToPath } from "node:url";
 
 export const FORBIDDEN_TOKENS = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
 
+const DEFAULT_IO = { readdirSync, readFileSync, realpathSync, statSync };
+
 function fail(pathname, error) {
   const reason = error instanceof Error ? error.message : String(error);
   throw new Error(`cannot inspect ${pathname}: ${reason}`);
 }
 
-function walk(root, dir, files, seen) {
+function walk(root, dir, files, seen, io) {
   let entries;
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    entries = io.readdirSync(dir, { withFileTypes: true });
   } catch (error) {
     fail(dir, error);
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walk(root, full, files, seen);
+      walk(root, full, files, seen, io);
       continue;
     }
     if (entry.isFile()) {
@@ -45,20 +47,20 @@ function walk(root, dir, files, seen) {
     if (!entry.isSymbolicLink()) continue;
     let real;
     try {
-      real = statSync(full);
+      real = io.statSync(full);
     } catch (error) {
       fail(full, error);
     }
     if (real.isDirectory()) {
       let canonical;
       try {
-        canonical = realpathSync(full);
+        canonical = io.realpathSync(full);
       } catch (error) {
         fail(full, error);
       }
       if (!seen.has(canonical)) {
         seen.add(canonical);
-        walk(root, full, files, seen);
+        walk(root, full, files, seen, io);
       }
     } else if (real.isFile()) {
       files.push(full);
@@ -66,14 +68,14 @@ function walk(root, dir, files, seen) {
   }
 }
 
-export function findForbidden(root, tokens = FORBIDDEN_TOKENS) {
+export function findForbidden(root, tokens = FORBIDDEN_TOKENS, io = DEFAULT_IO) {
   const files = [];
-  walk(root, root, files, new Set());
+  walk(root, root, files, new Set(), io);
   const hits = [];
   for (const file of files) {
     let data;
     try {
-      data = readFileSync(file);
+      data = io.readFileSync(file);
     } catch (error) {
       fail(file, error);
     }
