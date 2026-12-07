@@ -464,8 +464,13 @@ ASTRA_STRICT=1 ./tools/run-dev.sh
 # Windows PowerShell
 $env:VITE_ASTRA_STRICT = "1"
 bun run --filter @astra/frame build:chrome
-(cd forge/astra-forge; cargo run -q -- overlay)
-(cd forge/astra-forge; cargo run -q -- build --faster)
+Push-Location forge/astra-forge
+try {
+    cargo run -q -- overlay
+    cargo run -q -- build --faster
+} finally {
+    Pop-Location
+}
 $env:ASTRA_STRICT = "1"
 .\tools\run-dev.ps1
 ```
