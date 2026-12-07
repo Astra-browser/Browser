@@ -287,7 +287,7 @@ async fn gap_triggers_second_resync() {
 async fn chaos_child_stdio_kill_and_respawn() {
     use tokio::process::Command;
 
-    async fn spawn_cat(cfg: &TransportConfig) -> (Transport, tokio::process::Child) {
+    fn spawn_cat(cfg: &TransportConfig) -> (Transport, tokio::process::Child) {
         let mut child = Command::new("cat")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -307,7 +307,7 @@ async fn chaos_child_stdio_kill_and_respawn() {
     let mut received: Vec<u64> = Vec::new();
     let mut rng = 0x9E37_79B9_7F4A_7C15u64;
 
-    let (mut t, mut child) = spawn_cat(&cfg).await;
+    let (mut t, mut child) = spawn_cat(&cfg);
     // Prime the pump: send everything; the kill lands at an RNG point.
     let kill_at = 1 + rng_next(&mut rng) % total;
     for seq in 0..total {
@@ -344,7 +344,7 @@ async fn chaos_child_stdio_kill_and_respawn() {
     // Respawn (core restart) and replay the missed tail from the snapshot.
     let want = tracker.next_expected().unwrap_or(0);
     assert!(want > 0 && want <= total, "kill must land mid-stream");
-    let (mut t2, mut child2) = spawn_cat(&cfg).await;
+    let (mut t2, mut child2) = spawn_cat(&cfg);
     for seq in want..total {
         t2.send(seq_event(seq)).await.unwrap();
     }
