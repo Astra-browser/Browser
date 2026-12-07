@@ -91,6 +91,24 @@ function tagEnd(source, open) {
   return -1;
 }
 
+function insideAttribute(source, index) {
+  const open = source.lastIndexOf("<", index - 1);
+  if (open === -1) return false;
+  const close = source.indexOf(">", open);
+  if (close !== -1 && close < index) return false;
+  let quote = null;
+  for (let at = open; at < index; at += 1) {
+    const ch = source[at];
+    if (quote) {
+      if (ch === "\\") at += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+  }
+  return quote !== null;
+}
+
 function markupParts(source) {
   const comments = [];
   const scripts = [];
@@ -109,6 +127,10 @@ function markupParts(source) {
       brace === -1 ? source.length : brace,
     );
     if (next === source.length) break;
+    if (insideAttribute(source, next)) {
+      at = next + 1;
+      continue;
+    }
     if (next === comment) {
       const close = source.indexOf("-->", next + 4);
       comments.push([next, close === -1 ? source.length : close + 3]);

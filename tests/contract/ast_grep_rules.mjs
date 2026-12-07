@@ -538,6 +538,17 @@ check(
   scanFiles({ files: [styleScript], rules: ["adr-0001-"] }).length === 0,
 );
 
+const attributeComment = fixture(
+  "src/AttributeComment.svelte",
+  '<div title="<!--"></div><p>{value as any}</p>\n',
+);
+check(
+  "a comment opener inside an attribute is not a comment",
+  scanFiles({ files: [attributeComment], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 1,
+  ),
+);
+
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 rmSync(root, { recursive: true, force: true });
 finish("ast_grep_rules");
