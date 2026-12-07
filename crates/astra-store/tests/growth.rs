@@ -49,7 +49,7 @@ fn simulated_session(
                 &format!("https://site-{index}.example/"),
                 "Tab",
                 false,
-                index as i64,
+                i64::try_from(index).unwrap(),
             )
             .unwrap();
         opened.push(id);
@@ -74,7 +74,7 @@ fn simulated_session(
             .history_add_in_space(
                 &format!("https://site-{}.example/p?n={visit}", visit % 8),
                 "Tab",
-                (session * workload.visits + visit) as i64,
+                i64::try_from(session * workload.visits + visit).unwrap(),
                 Some(space_id),
             )
             .unwrap();
@@ -84,7 +84,7 @@ fn simulated_session(
             .note_upsert(
                 &format!("notes/{note}.md"),
                 &format!("hash-{session}-{note}"),
-                session as i64,
+                i64::try_from(session).unwrap(),
                 "Note",
             )
             .unwrap();
@@ -99,11 +99,18 @@ fn simulated_session(
         .bookmark_add(
             &format!("https://book-{}.example/", session % 4),
             "Bookmark",
-            session as i64,
+            i64::try_from(session).unwrap(),
         )
         .unwrap();
     store
-        .setting_set("theme", if session % 2 == 0 { "dark" } else { "light" })
+        .setting_set(
+            "theme",
+            if session.is_multiple_of(2) {
+                "dark"
+            } else {
+                "light"
+            },
+        )
         .unwrap();
     // Closing a tab soft-deletes it; the row count below includes both halves.
     for id in opened {
@@ -120,7 +127,7 @@ fn table_counts(store: &Store) -> BTreeMap<String, u64> {
         .map(|(name, rows)| {
             (
                 name.clone(),
-                rows.as_array().map_or(0, |rows| rows.len()) as u64,
+                u64::try_from(rows.as_array().map_or(0, Vec::len)).unwrap(),
             )
         })
         .collect()
@@ -128,7 +135,7 @@ fn table_counts(store: &Store) -> BTreeMap<String, u64> {
 
 fn expected_bounds(workload: &Workload) -> BTreeMap<String, u64> {
     let sessions = workload.sessions as u64;
-    let leak = if workload.leak { 1 } else { 0 };
+    let leak = u64::from(workload.leak);
     let mut bounds = BTreeMap::new();
     bounds.insert("profiles".to_owned(), 1);
     bounds.insert("spaces".to_owned(), 1);
@@ -181,9 +188,7 @@ fn measured_file_bytes(dir: &Path, db: &Path) -> u64 {
     let compact = dir.join("compact.db");
     let store = Store::open(db).unwrap();
     store.backup_to(&compact).unwrap();
-    std::fs::metadata(&compact)
-        .map(|meta| meta.len())
-        .unwrap_or(0)
+    std::fs::metadata(&compact).map_or(0, |meta| meta.len())
 }
 
 fn run(workload: &Workload, dir: &Path) -> (BTreeMap<String, u64>, u64) {
