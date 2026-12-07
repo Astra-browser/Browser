@@ -394,6 +394,7 @@ async function runTick(nowMs) {
  * their reason and are never touched.
  */
 async function unloadGroup({ space_id = null, window_id = "" } = {}) {
+  window_id = window_id ?? "";
   const gb = nativeBrowser();
   const ambient = __windowIdFor(nativeWindow());
   const result = {

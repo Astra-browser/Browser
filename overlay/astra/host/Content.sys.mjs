@@ -628,6 +628,7 @@ export const Content = {
         return "";
       }
     };
+    let windowInert = false;
     const bindTab = (id, tab) => {
       if (!id || !tab) return;
       tab.setAttribute("astra-tab-id", id);
@@ -655,6 +656,10 @@ export const Content = {
       const browser = tab.linkedBrowser ?? null;
       if (browser) {
         browsers.set(id, { browser, tab });
+        if (windowInert) {
+          applyBrowserActivation(browser, false);
+          browser.setAttribute?.("inert", "true");
+        }
         attachMedia(id, browser);
         // A remote browser inherits the chrome window's false
         // useGlobalHistory; the native tab needs the same fix as mount().
@@ -1091,7 +1096,7 @@ export const Content = {
             } catch {
               selected = false;
             }
-            applyBrowserActivation(browser, inPip || selected);
+            applyBrowserActivation(browser, inPip || (selected && !windowInert));
             projectCurrentMedia();
           });
           pipObserver.observe(nativeTab, {
@@ -1430,7 +1435,6 @@ export const Content = {
         return false;
       }
     };
-    let windowInert = false;
     const selectTab = (id) => {
       const tab = tabOf.get(id);
       if (!tab) return;

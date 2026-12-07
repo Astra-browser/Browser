@@ -23,8 +23,11 @@ lock it: no other agent may touch that task, its files, or its branch.
 timer, all released together on teardown or `unload`. `Content.mount` binds it
 and parks every page browser (`applyTabActivation` with no active ids), marks
 each browser and the document root `inert`/`data-astra-occluded`, and restores
-through the existing `reassertSelected` on reveal. State is in memory only, so
-a private window records nothing.
+through the existing `reassertSelected` on reveal. Activation paths (`selectTab`,
+`TabSelect`, `reassertSelected`) skip the active write while inert, a browser
+admitted during the covered period is parked and marked on bind, and a closing
+Picture-in-Picture player no longer reactivates its source in a covered window.
+State is in memory only, so a private window records nothing.
 
 **Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
 exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
@@ -61,7 +64,8 @@ New: `occlusion_model` 30 checks, `unload_group` 23 checks. `sleep_model`
 114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
 `spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
 pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit
-**1427 passed / 2 skipped**; `TabMenu.component` 5/5. `no-any` clean,
+**1427 passed / 2 skipped**; `TabMenu.component` 7/7 (refused-tab title and id
+fallback). `no-any` clean,
 `state-check` clean.
 
 `corrections` and `comment-rules` are red on `origin/main` itself. Compared
