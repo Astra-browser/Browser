@@ -1,5 +1,11 @@
 # ci-fast (P0-T08 skeleton): runs on every push/PR. Engine, UI and eval jobs
 # arrive with their phases; this skeleton gates what exists today.
+#
+# This workflow never runs `check:fast`. That tier is a local dev loop over
+# changed files only; the authoritative UI gate is the full
+# `bun run --filter @astra/frame check`, registered in
+# tools/perf/full-suite.sh|.ps1 and required before a PR. tests/contract/
+# check_fast.mjs fails if `check:fast` is wired into a workflow.
 name: ci-fast
 on: [push, pull_request]
 jobs:

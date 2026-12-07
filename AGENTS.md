@@ -23,6 +23,13 @@ is in `docs/astra/DECISIONS.md`, as numbered `D-nn` entries.
   reference.
 - Verify with contract/unit tests plus a live Marionette probe of the packaged
   dev build for anything visual, interactive or engine-backed.
+- Iterate with `bun run --filter @astra/frame check:fast`, which applies the
+  frame's rules to the files changed since `origin/main` plus the last run's
+  failures. It never replaces the full `bun run --filter @astra/frame check`:
+  run that before a commit, a PR, or any change to exports, tests or messages.
+  That full check is not a CI job yet; it runs through `tools/perf/full-suite.*`
+  and is required manually (the CI job is deferred in `STATE.md`). CI never
+  runs `check:fast`.
 - Report what works, how it was verified, and what is still deferred.
 
 ## Where to look

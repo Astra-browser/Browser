@@ -86,6 +86,48 @@ entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
 `origin/main`. Live occlusion probe unverified: no packaged dev build in this
 worktree and the ticket forbids an engine build.
 
+## Fast check tier for the dev loop (#121, T-121) — 2026-12-07, branch `chore/check-fast`
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-121 | `check:fast`: frame rules over files changed since `origin/main` plus the previous run's failures, no vitest/knip/i18n | done | orchestrator-lane | chore/check-fast | Verification below; no wire or product change |
+
+**What it does.** `bun run --filter @astra/frame check:fast` runs
+`tools/check-fast.mjs`. It resolves the changed set from `git merge-base` with
+`origin/main` (or local `main` when there is no remote) plus untracked files,
+unions in `out/check-fast/failures.json` (the stored list is capped at 500
+entries only when written; all changed files remain eligible for grouping, but
+only files with supported paths and extensions are checked), and
+applies the frame's rules to that set: typecheck (svelte-check over a
+temporary tsconfig limited to the changed `ui/app/src` files), eslint,
+stylelint, prettier, `no-any` and `corrections`. It never runs vitest, knip or
+the i18n compile. A detached HEAD or a missing base ref is a hard failure; it
+never falls back to checking everything or nothing. `tools/no-any.mjs` gained
+optional path arguments so the tier can scope it; the default tree-wide scan is
+unchanged. `corrections.mjs` already accepted paths.
+
+**Guard.** `.github/workflows/ci-fast.yml` states that the fast tier is
+local-only. `tests/contract/check_fast.mjs` scans every
+`.github/workflows/*.yml` for a `check:fast` command and checks each
+`tools/perf/full-suite.*` runner separately for the exact `@astra/frame check`
+command (a `:fast` suffix fails). CI has no full UI gate on this base; adding
+one is deferred because the base already fails it (prettier and knip reds
+reproduce on the PR base), which is outside this ticket.
+
+**Verification (2026-12-07).** `check_fast` **52/52**; full contracts **89
+suites: 88 passed, 1 skipped (`sidecar_spike`), 0 failed, 5495 checks** on the
+rebased base (`github/main` `d75d817a`); `no-any` clean; `corrections` clean on
+the changed files (tree-wide it is the CI report-only job's pre-existing debt);
+`state-check` clean (94 rows). Two timed `check:fast` runs with no edits between
+took **0.47 s** and **0.46 s** (with `CHECK_FAST_BASE=github/main`, because the
+local `origin/main` is the GitLab mirror and lagged the PR base). A deliberate
+`number = "string"` failed typecheck in **4.55 s** with exactly one group and one
+remembered file. Remembered-only path proven end to end earlier: after
+committing a lint error, `check-fast --base=HEAD` reported **0 changed, 1 to
+check, 1 remembered** and failed on the untouched file again. The full
+`@astra/frame check` remains red on the base for its prettier and knip reds. No
+browser or engine build: this lane changes no product code.
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
