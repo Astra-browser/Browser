@@ -35,7 +35,7 @@ pub const SESSION_SNAPSHOT_VERSION: u32 = 1;
 /// Default row name in the `sessions` table for the automatic session.
 pub const SESSION_NAME_LAST: &str = "last";
 
-/// Zoom bounds mirrored from the Host `Navigation` module (FullZoom limits
+/// Zoom bounds mirrored from the Host `Navigation` module (`FullZoom` limits
 /// 0.3–3.0); snapshots outside this range are rejected at validation.
 pub const SESSION_MIN_ZOOM: f64 = 0.3;
 pub const SESSION_MAX_ZOOM: f64 = 3.0;
@@ -48,6 +48,7 @@ pub struct ScrollState {
 }
 
 impl ScrollState {
+    #[must_use]
     pub fn new(x: i64, y: i64) -> Self {
         Self { x, y }
     }
@@ -199,6 +200,7 @@ impl SessionSnapshot {
     /// Attach a split view arrangement (P3-T06). Builder form so
     /// [`SessionSnapshot::capture`] keeps its signature — this extends the
     /// P2-T09 snapshot, it does not rewrite it.
+    #[must_use]
     pub fn with_layout(mut self, layout: SplitLayout) -> Self {
         self.layout = Some(layout);
         self
@@ -468,6 +470,7 @@ impl SessionSnapshot {
     /// `(url, space, folder, pinned, scroll, position)` in display order.
     /// Tab ids are intentionally excluded — the host mints fresh ids on
     /// restore, so identity is by content + placement, not by id.
+    #[must_use]
     pub fn organisation_view(&self) -> Vec<OrganisationRow> {
         let mut tabs = self.tabs.clone();
         tabs.sort_by_key(|t| t.position);
@@ -486,11 +489,13 @@ impl SessionSnapshot {
     }
 
     /// Tab lookup by id.
+    #[must_use]
     pub fn tab(&self, id: &str) -> Option<&TabSnapshot> {
         self.tabs.iter().find(|t| t.astra_tab_id == id)
     }
 
     /// Space lookup by uuid.
+    #[must_use]
     pub fn space(&self, uuid: &str) -> Option<&SpaceSnapshot> {
         self.spaces.iter().find(|s| s.uuid == uuid)
     }
@@ -627,7 +632,7 @@ mod tests {
         let snapshot = sample_snapshot();
         let plan = snapshot.reconcile(&[]);
         assert_eq!(plan.to_create_ids, vec!["tab-a", "tab-b", "tab-c"]);
-        assert!(plan.to_keep_ids.is_empty());
+        assert_eq!(plan.to_keep_ids, Vec::<String>::new());
         assert_eq!(plan.final_order, vec!["tab-a", "tab-b", "tab-c"]);
         assert_eq!(plan.active_tab_id.as_deref(), Some("tab-b"));
 
@@ -801,7 +806,7 @@ mod tests {
                 url: entry.url.clone(),
                 title: entry.title.clone(),
                 pinned: entry.essential,
-                position: i as i64,
+                position: i64::try_from(i).unwrap_or(i64::MAX),
                 scroll: None,
                 zoom: None,
                 muted: false,
@@ -822,7 +827,7 @@ mod tests {
                 title: String::new(),
             }],
             tabs,
-            strip.active().map(|id| id.to_string()),
+            strip.active().map(std::string::ToString::to_string),
             &HashSet::new(),
         );
         assert!(snapshot.validate().is_ok());

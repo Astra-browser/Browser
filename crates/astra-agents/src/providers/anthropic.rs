@@ -62,17 +62,16 @@ impl AnthropicProvider {
     }
 
     /// Override the retry policy.
+    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
     }
 
-    fn http_request(&self, req: &ChatRequest, stream: bool) -> Result<HttpRequest, ProviderError> {
-        Ok(
-            HttpRequest::post_json(self.endpoint.clone(), request_body(&req.model, req, stream))
-                .header("x-api-key", self.api_key.expose())
-                .header("anthropic-version", ANTHROPIC_VERSION),
-        )
+    fn http_request(&self, req: &ChatRequest, stream: bool) -> HttpRequest {
+        HttpRequest::post_json(self.endpoint.clone(), request_body(&req.model, req, stream))
+            .header("x-api-key", self.api_key.expose())
+            .header("anthropic-version", ANTHROPIC_VERSION)
     }
 }
 
@@ -101,9 +100,9 @@ impl ModelProvider for AnthropicProvider {
         req: &ChatRequest,
         transport: &dyn HttpTransport,
     ) -> Result<ChatResponse, ProviderError> {
-        let http = self.http_request(req, false)?;
+        let http = self.http_request(req, false);
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay)
+            std::thread::sleep(delay);
         })?;
         response.error_for_status()?;
         parse_response(&response.body)
@@ -118,7 +117,7 @@ impl ModelProvider for AnthropicProvider {
         let mut assembler = SseAssembler::new();
         let mut state = StreamState::new();
         let mut feed_error: Option<ProviderError> = None;
-        let http = self.http_request(req, true)?;
+        let http = self.http_request(req, true);
         let response = transport.post_stream(&http, &mut |bytes| {
             for event in assembler.push(bytes) {
                 if feed_error.is_some() {
@@ -140,11 +139,11 @@ impl ModelProvider for AnthropicProvider {
         if let Some(err) = feed_error {
             return Err(err);
         }
-        let assembled = state.finish()?;
+        let response = state.finish();
         on_chunk(ProviderChunk::Finished {
-            usage: assembled.usage,
+            usage: response.usage,
         });
-        Ok(assembled)
+        Ok(response)
     }
 }
 
@@ -328,7 +327,7 @@ impl StreamState {
                         {
                             self.current_json.push_str(part);
                             on_chunk(ProviderChunk::ToolCallDelta {
-                                index: self.calls.len() as u32,
+                                index: u32::try_from(self.calls.len()).unwrap_or(u32::MAX),
                                 name: self.current_name.clone(),
                                 arguments_fragment: part.to_owned(),
                             });
@@ -370,11 +369,11 @@ impl StreamState {
         Ok(())
     }
 
-    fn finish(self) -> Result<ChatResponse, ProviderError> {
-        Ok(ChatResponse {
+    fn finish(self) -> ChatResponse {
+        ChatResponse {
             text: self.text,
             tool_calls: self.calls,
             usage: self.usage,
-        })
+        }
     }
 }

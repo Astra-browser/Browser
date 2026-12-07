@@ -12,9 +12,9 @@ use flate2::read::GzDecoder;
 use std::io::Read;
 use thiserror::Error;
 
-/// Upstream version stamp of the embedded EasyList seed.
+/// Upstream version stamp of the embedded `EasyList` seed.
 pub const SEED_EASYLIST_VERSION: &str = "202610281352";
-/// Upstream version stamp of the embedded EasyPrivacy seed.
+/// Upstream version stamp of the embedded `EasyPrivacy` seed.
 pub const SEED_EASYPRIVACY_VERSION: &str = "202610281345";
 
 const EASYLIST_GZ: &[u8] = include_bytes!("../../../blocker/seed/easylist.txt.gz");

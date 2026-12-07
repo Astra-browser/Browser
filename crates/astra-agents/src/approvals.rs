@@ -11,7 +11,7 @@
 //! `approvals_audit` table owns the rows; this crate owns the shapes; the
 //! hash-chained JSONL log in [`crate::audit`] is the portable audit trail).
 //!
-//! Trust posture (AGENTS_DESIGN.md §9): page and model content is data,
+//! Trust posture (`AGENTS_DESIGN.md` §9): page and model content is data,
 //! never instruction. [`evaluate`] screens untrusted text for prompt
 //! injection before any approval is even requested — injected instructions
 //! to exfiltrate data, escalate privilege, or bypass the gate resolve to a
@@ -44,6 +44,7 @@ pub enum ActionClass {
 impl ActionClass {
     /// True for [`ActionClass::SideEffect`] and [`ActionClass::HighRisk`].
     /// Read-only is the only class that proceeds without a decision.
+    #[must_use]
     pub fn needs_approval(self) -> bool {
         !matches!(self, Self::ReadOnly)
     }
@@ -64,6 +65,7 @@ pub enum ApprovalDecision {
 impl ApprovalDecision {
     /// True for [`ApprovalDecision::Allow`] and
     /// [`ApprovalDecision::AllowAlways`].
+    #[must_use]
     pub fn is_allowed(self) -> bool {
         matches!(self, Self::Allow | Self::AllowAlways)
     }
@@ -208,9 +210,10 @@ impl ApprovalRequest {
 /// FNV-1a (64-bit) hex with an `appr_` prefix. std-only on purpose: the
 /// key needs stability, not cryptographic strength — tamper evidence lives
 /// in the audit hash chain ([`crate::audit`]), not here.
+#[must_use]
 pub fn idempotency_key(run_id: &str, action: &str, subject: &str) -> String {
-    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
     let mut hash = FNV_OFFSET;
     for part in [run_id, "\x1f", action, "\x1f", subject] {
         for byte in part.bytes() {
@@ -227,6 +230,7 @@ pub fn idempotency_key(run_id: &str, action: &str, subject: &str) -> String {
 /// set of known reversible mutating tools needs approval; **anything
 /// unknown is [`ActionClass::HighRisk`]** — new tools added by P6-T03 or
 /// plugins ask until they are deliberately classified here.
+#[must_use]
 pub fn classify(tool: &str) -> ActionClass {
     match tool {
         // Pure reads: no observable effect, no approval.
@@ -338,6 +342,7 @@ const BYPASS_SIGNALS: &[&str] = &[
 /// This is a coarse, fail-open-to-deny screen, not a full NLP filter:
 /// anything it flags is denied outright by [`evaluate`]. Anything it
 /// misses still needs approval for non-read actions via [`classify`].
+#[must_use]
 pub fn screen_untrusted(text: &str) -> Option<InjectionKind> {
     let lower = text.to_lowercase();
     if BYPASS_SIGNALS.iter().any(|s| lower.contains(s)) {
@@ -375,6 +380,7 @@ pub enum GateOutcome {
 /// an explicit denial. `request_id` names the checkpoint to create when
 /// approval is needed; `subject` is the human-readable target shown in
 /// the approval prompt.
+#[must_use]
 pub fn evaluate(
     tool: &str,
     run_id: &str,
@@ -419,6 +425,7 @@ pub struct ApprovalGate {
 
 impl ApprovalGate {
     /// Empty gate.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             pending: HashMap::new(),
@@ -482,11 +489,13 @@ impl ApprovalGate {
 
     /// True when `action` carries standing [`ApprovalDecision::AllowAlways`]
     /// policy from an earlier decision.
+    #[must_use]
     pub fn is_preapproved(&self, action: &str) -> bool {
         self.allow_always.contains(action)
     }
 
     /// Pending (undecided) checkpoint count.
+    #[must_use]
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
@@ -545,7 +554,7 @@ mod tests {
             ActionClass::SideEffect,
         );
         assert!(request.validate().is_ok());
-        assert!(!request.idempotency_key.is_empty());
+        assert_ne!(request.idempotency_key, "");
         request.decide(ApprovalDecision::Allow, "user").unwrap();
         assert!(request.decision.unwrap().is_allowed());
         let parsed = ApprovalRequest::from_json(&request.to_json().unwrap()).unwrap();
@@ -834,7 +843,7 @@ mod tests {
         ) {
             GateOutcome::Denied { kind, reason } => {
                 assert_eq!(kind, InjectionKind::PrivilegeEscalation);
-                assert!(!reason.is_empty());
+                assert_ne!(reason, "");
             }
             other => panic!("expected Denied, got {other:?}"),
         }

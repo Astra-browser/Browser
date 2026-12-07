@@ -5,7 +5,7 @@
 //! Live watching: `notify` first, polling when the platform refuses.
 //!
 //! Choice of backend: [`notify::recommended_watcher`] (inotify on Linux,
-//! FSEvents on macOS, ReadDirectoryChanges on Windows) delivers external
+//! `FSEvents` on macOS, `ReadDirectoryChanges` on Windows) delivers external
 //! edits in milliseconds with no idle cost, which is what "external edits
 //! appear live" needs. A polling fallback covers the cases native watching
 //! cannot: network mounts that never fire events, sandboxes that deny
@@ -47,6 +47,7 @@ pub enum WatcherMode {
 /// Background watcher keeping one notes folder indexed.
 ///
 /// The thread ends when the handle is shut down or dropped.
+#[derive(Debug)]
 pub struct NoteWatcher {
     mode: WatcherMode,
     stop: Arc<AtomicBool>,
@@ -122,6 +123,7 @@ impl NoteWatcher {
     }
 
     /// Which mechanism is delivering updates.
+    #[must_use]
     pub fn mode(&self) -> WatcherMode {
         self.mode
     }
@@ -238,7 +240,7 @@ mod tests {
         let (watcher, rx) =
             NoteWatcher::spawn(dir.path(), Arc::clone(&store), Duration::from_millis(50)).unwrap();
         // Baseline is indexed already; an immediate quiet sync sends nothing.
-        assert!(watcher.sync_now().unwrap().is_empty());
+        assert_eq!(watcher.sync_now().unwrap(), [] as [NoteEvent; 0]);
 
         // Concurrent external edit: another "process" rewrites the file.
         std::fs::write(dir.path().join("live.md"), "# After\n\nEdited outside.\n").unwrap();

@@ -12,6 +12,7 @@
 
 use rusqlite::{params, Connection, Row};
 use rusqlite_migration::{Migrations, M};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,7 +50,7 @@ CREATE TABLE bookmarks (
 );
 ";
 
-/// v2: core organisation schema (profiles, spaces, folders, tabs_org),
+/// v2: core organisation schema (profiles, spaces, folders, `tabs_org`),
 /// settings/keymap tables, history v2 (with UUIDs + space link, data
 /// migrated from v1), sessions, favicons.
 const MIGRATION_V2: &str = "
@@ -512,14 +513,15 @@ fn sqlite_value_for(
 }
 
 /// Current UTC time in whole seconds.
+#[must_use]
 pub fn now_utc() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// New stable UUID for syncable rows.
+#[must_use]
 pub fn new_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -803,7 +805,7 @@ pub struct OutboxRow {
 
 // Row decoders (positional; keep column order in sync with SELECT lists).
 
-fn decode_profile(row: &Row) -> rusqlite::Result<ProfileRow> {
+fn decode_profile(row: &Row<'_>) -> rusqlite::Result<ProfileRow> {
     Ok(ProfileRow {
         id: row.get(0)?,
         uuid: row.get(1)?,
@@ -814,7 +816,7 @@ fn decode_profile(row: &Row) -> rusqlite::Result<ProfileRow> {
     })
 }
 
-fn decode_space(row: &Row) -> rusqlite::Result<SpaceRow> {
+fn decode_space(row: &Row<'_>) -> rusqlite::Result<SpaceRow> {
     Ok(SpaceRow {
         id: row.get(0)?,
         uuid: row.get(1)?,
@@ -827,7 +829,7 @@ fn decode_space(row: &Row) -> rusqlite::Result<SpaceRow> {
     })
 }
 
-fn decode_folder(row: &Row) -> rusqlite::Result<FolderRow> {
+fn decode_folder(row: &Row<'_>) -> rusqlite::Result<FolderRow> {
     Ok(FolderRow {
         id: row.get(0)?,
         uuid: row.get(1)?,
@@ -838,7 +840,7 @@ fn decode_folder(row: &Row) -> rusqlite::Result<FolderRow> {
     })
 }
 
-fn decode_tab(row: &Row) -> rusqlite::Result<TabOrgRow> {
+fn decode_tab(row: &Row<'_>) -> rusqlite::Result<TabOrgRow> {
     Ok(TabOrgRow {
         id: row.get(0)?,
         uuid: row.get(1)?,
@@ -853,7 +855,7 @@ fn decode_tab(row: &Row) -> rusqlite::Result<TabOrgRow> {
     })
 }
 
-fn decode_history(row: &Row) -> rusqlite::Result<HistoryRow> {
+fn decode_history(row: &Row<'_>) -> rusqlite::Result<HistoryRow> {
     Ok(HistoryRow {
         id: row.get(0)?,
         uuid: row.get(1)?,
@@ -880,10 +882,10 @@ impl std::fmt::Debug for Store {
 }
 
 impl Store {
-    fn new(conn: Connection) -> Result<Self, StoreError> {
-        Ok(Self {
+    fn new(conn: Connection) -> Self {
+        Self {
             conn: Mutex::new(conn),
-        })
+        }
     }
 
     fn configure_file(conn: &Connection) -> Result<(), StoreError> {
@@ -919,7 +921,7 @@ impl Store {
             )),
             other => other,
         })?;
-        Self::new(conn)
+        Ok(Self::new(conn))
     }
 
     /// Open a file-backed database, recovering from corruption: if the
@@ -947,7 +949,7 @@ impl Store {
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
         apply_pragmas(&conn, false)?;
-        Self::new(conn)
+        Ok(Self::new(conn))
     }
 
     /// Apply pending migrations atomically; returns the schema version.
@@ -1039,9 +1041,14 @@ impl Store {
                             Value::Integer(n) => serde_json::Value::from(n),
                             Value::Real(f) => serde_json::json!(f),
                             Value::Text(s) => serde_json::Value::from(s),
-                            Value::Blob(b) => serde_json::Value::from(
-                                b.iter().map(|x| format!("{x:02x}")).collect::<String>(),
-                            ),
+                            Value::Blob(b) => {
+                                let mut hex = String::with_capacity(b.len() * 2);
+                                for x in &b {
+                                    write!(hex, "{x:02x}")
+                                        .expect("writing to a String cannot fail");
+                                }
+                                serde_json::Value::from(hex)
+                            }
                         },
                     );
                 }
@@ -1072,8 +1079,10 @@ impl Store {
             .get("schema_version")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| StoreError::Import("missing schema_version".to_owned()))?;
-        if version as u32 != SCHEMA_VERSION {
-            return Err(StoreError::VersionMismatch(version as u32, SCHEMA_VERSION));
+        let version = u32::try_from(version)
+            .map_err(|_| StoreError::Import("schema_version out of range".to_owned()))?;
+        if version != SCHEMA_VERSION {
+            return Err(StoreError::VersionMismatch(version, SCHEMA_VERSION));
         }
         let tables = value
             .get("tables")
@@ -1579,7 +1588,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let conn = self.conn.lock().map_err(|_| lock_err())?;
         let now = now_utc();
-        let size = blob.map(|b| b.len() as i64);
+        let size = blob.map(|b| i64::try_from(b.len()).unwrap_or(i64::MAX));
         conn.execute(
             "INSERT INTO favicons (page_url, icon_url, blob, size_bytes, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5)
@@ -2443,7 +2452,7 @@ impl Store {
         })
     }
 
-    fn decode_outbox(row: &Row) -> rusqlite::Result<OutboxRow> {
+    fn decode_outbox(row: &Row<'_>) -> rusqlite::Result<OutboxRow> {
         Ok(OutboxRow {
             id: row.get(0)?,
             uuid: row.get(1)?,
@@ -2545,14 +2554,14 @@ mod tests {
         let recent = store.history_recent(10).unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].url, "https://a.example");
-        assert!(!recent[0].uuid.is_empty());
+        assert_ne!(recent[0].uuid, "");
         // bookmarks untouched.
         let marks = store.bookmark_list().unwrap();
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].url, "https://b.example");
         // New tables exist and accept writes.
         let p = store.profile_create("default", true).unwrap();
-        assert!(!p.uuid.is_empty());
+        assert_ne!(p.uuid, "");
     }
 
     #[test]
@@ -2690,7 +2699,7 @@ mod tests {
         assert_eq!(t.space_id, Some(s2.id));
         assert_eq!(store.tab_list(None).unwrap().len(), 1);
         store.tab_remove("tab-1").unwrap();
-        assert!(store.tab_list(None).unwrap().is_empty());
+        assert_eq!(store.tab_list(None).unwrap(), Vec::new());
     }
 
     #[test]
@@ -2724,7 +2733,7 @@ mod tests {
         store.task_link(task.id, "https://a.example", "A").unwrap();
         assert_eq!(store.task_list_open(Some(list.id)).unwrap().len(), 1);
         store.task_complete(task.id).unwrap();
-        assert!(store.task_list_open(Some(list.id)).unwrap().is_empty());
+        assert_eq!(store.task_list_open(Some(list.id)).unwrap(), Vec::new());
         let note = store.note_upsert("notes/a.md", "abc", 5, "A").unwrap();
         assert_eq!(note.title, "A");
         store.note_upsert("notes/a.md", "def", 6, "A2").unwrap();
@@ -2817,7 +2826,7 @@ mod tests {
             .unwrap();
         assert_eq!(store.outbox_pending(10).unwrap().len(), 1);
         store.outbox_claim(item.id).unwrap();
-        assert!(store.outbox_pending(10).unwrap().is_empty());
+        assert_eq!(store.outbox_pending(10).unwrap(), Vec::new());
         store.outbox_ack(item.id).unwrap();
         assert_eq!(
             store.schema_meta_get("schema_version").unwrap(),

@@ -110,7 +110,7 @@ pub(crate) fn parse_pinned(session: &Value) -> Vec<ImportNode> {
         })
         .collect();
 
-    let mut spaces: Vec<(&str, Space)> = Vec::new();
+    let mut spaces: Vec<(&str, Space<'_>)> = Vec::new();
     for tab in tabs(session).filter(|tab| !essential(tab)) {
         let Some((url, title)) = link(tab) else {
             continue;
@@ -119,12 +119,11 @@ pub(crate) fn parse_pinned(session: &Value) -> Vec<ImportNode> {
             .get("zenWorkspace")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let index = match spaces.iter().position(|(id, _)| *id == space) {
-            Some(index) => index,
-            None => {
-                spaces.push((space, Space::default()));
-                spaces.len() - 1
-            }
+        let index = if let Some(index) = spaces.iter().position(|(id, _)| *id == space) {
+            index
+        } else {
+            spaces.push((space, Space::default()));
+            spaces.len() - 1
         };
         let chain = chain(&folders, tab.get("groupId").and_then(Value::as_str));
         spaces[index]

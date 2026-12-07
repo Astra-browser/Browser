@@ -20,6 +20,7 @@
 /// - strips one trailing `.` (FQDN root) and one leading `www.` label
 ///
 /// Returns `""` when nothing host-like remains.
+#[must_use]
 pub fn canonical_host(input: &str) -> String {
     let mut s = input.trim().to_lowercase();
     if s.is_empty() {
