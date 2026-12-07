@@ -1,5 +1,17 @@
 id: adr-0002-commented-out-code-rust
 snapshots:
+  "/* first(); */\n":
+    labels:
+    - source: /* first(); */
+      style: primary
+      start: 0
+      end: 14
+  "/* return first; */\n":
+    labels:
+    - source: /* return first; */
+      style: primary
+      start: 0
+      end: 19
   "// count += 1;\n":
     labels:
     - source: // count += 1;

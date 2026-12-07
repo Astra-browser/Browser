@@ -22,3 +22,7 @@ invalid:
   - |
     // mod old {
     // }
+  - |
+    /* return first; */
+  - |
+    /* first(); */

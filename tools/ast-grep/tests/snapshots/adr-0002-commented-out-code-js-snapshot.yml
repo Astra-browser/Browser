@@ -1,5 +1,17 @@
 id: adr-0002-commented-out-code-js
 snapshots:
+  "/* first(); */\n":
+    labels:
+    - source: /* first(); */
+      style: primary
+      start: 0
+      end: 14
+  "/* return first; */\n":
+    labels:
+    - source: /* return first; */
+      style: primary
+      start: 0
+      end: 19
   "// await first();\n":
     labels:
     - source: // await first();

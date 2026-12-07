@@ -323,4 +323,47 @@ check(
   ),
 );
 
+const regexTerminal = fixture(
+  "src/RegexTerminal.svelte",
+  '<script lang="ts">const re = /https?:\\/\\//; const v: any = 1;</script>\n',
+);
+check(
+  "a // inside a regex on the terminal script line is not a comment",
+  scanFiles({ files: [regexTerminal], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any",
+  ),
+);
+
+const terminatorScript = fixture(
+  "src/TerminatorScript.svelte",
+  "<script>// explanation */ TODO: remove this</script>\n",
+);
+check(
+  "a script line comment with */ still reports the marker",
+  scanFiles({ files: [terminatorScript], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker",
+  ),
+);
+
+const commentString = fixture(
+  "src/CommentString.svelte",
+  '<script>const s = "<!--";</script><style>\n/* TODO: real */\n</style>\n',
+);
+check(
+  "a <!-- inside a script string does not block style extraction",
+  scanFiles({ files: [commentString], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker" && finding.line === 2,
+  ),
+);
+
+const ignoreToken = "ast-grep-" + "ignore";
+const suppressed = fixture("src/suppressed.ts", `// ${ignoreToken}\nconst value: any = 1;\n`);
+let rejected = false;
+try {
+  scanFiles({ files: [suppressed], rules: ["adr-0001-"] });
+} catch {
+  rejected = true;
+}
+check("an inline ast-grep suppression is rejected", rejected);
+
 finish("ast_grep_rules");

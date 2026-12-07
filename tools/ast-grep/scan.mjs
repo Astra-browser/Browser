@@ -17,6 +17,7 @@ export const ROOT = dirname(dirname(TOOL));
 const MARKER = /\b(?:TODO|FIXME|HACK|XXX|workaround|quick[-\s]?fix|for[-\s]now)\b/i;
 const REFERENCE = /#\d+|https?:\/\/\S+|[\w./-]+\.md\b/;
 const REGEX_PRECEDERS = "(,=:[!&|?{};+-*%~^<>";
+const INLINE_IGNORE = new RegExp("ast-grep-" + "ignore", "i");
 const REGEX_KEYWORDS = new Set([
   "return",
   "typeof",
@@ -76,11 +77,28 @@ function findTag(source, name, from) {
 }
 
 function htmlComments(source) {
-  const ranges = [];
+  const scripts = [];
   let at = 0;
+  while (at < source.length) {
+    const open = findTag(source, "script", at);
+    if (open === -1) break;
+    const openEnd = source.indexOf(">", open);
+    if (openEnd === -1) break;
+    const close = findTag(source, "/script", openEnd);
+    if (close === -1) break;
+    scripts.push([openEnd + 1, close]);
+    at = source.indexOf(">", close) + 1 || source.length;
+  }
+  const ranges = [];
+  at = 0;
   while (at < source.length) {
     const open = source.indexOf("<!--", at);
     if (open === -1) break;
+    if (inside(scripts, open)) {
+      const body = scripts.find(([a, b]) => open >= a && open < b);
+      at = body ? body[1] : open + 1;
+      continue;
+    }
     const close = source.indexOf("-->", open + 4);
     ranges.push([open, close === -1 ? source.length : close + 3]);
     at = close === -1 ? source.length : close + 3;
@@ -90,6 +108,51 @@ function htmlComments(source) {
 
 function inside(ranges, index) {
   return ranges.some(([a, b]) => index >= a && index < b);
+}
+
+function lineCommentStart(source, from, to) {
+  let quote = null;
+  let last = "";
+  let lastWord = "";
+  for (let at = from; at < to; at += 1) {
+    const ch = source[at];
+    if (quote) {
+      if (ch === "\\") at += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      last = ch;
+      lastWord = "";
+      continue;
+    }
+    if (ch === "/" && source[at + 1] === "/") return at;
+    if (ch === "/" && source[at + 1] === "*") {
+      const close = source.indexOf("*/", at + 2);
+      at = close === -1 ? to : close + 1;
+      continue;
+    }
+    if (ch === "/" && (last === "" || REGEX_PRECEDERS.includes(last) || REGEX_KEYWORDS.has(lastWord))) {
+      at = skipRegex(source, at) - 1;
+      last = "/";
+      lastWord = "";
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = at + 1;
+      while (end < to && /[\w$]/.test(source[end])) end += 1;
+      lastWord = source.slice(at, end);
+      last = source[end - 1];
+      at = end - 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) {
+      last = ch;
+      lastWord = "";
+    }
+  }
+  return -1;
 }
 
 function skipRegex(source, start) {
@@ -204,10 +267,17 @@ export function extractSvelte(source) {
       if (tag === "script") {
         copy(bodyStart, bodyEnd);
         const lineStart = source.lastIndexOf("\n", bodyEnd - 1) + 1;
-        const slash = source.indexOf("//", Math.max(lineStart, bodyStart));
+        const slash = lineCommentStart(source, Math.max(lineStart, bodyStart), bodyEnd);
         if (slash !== -1 && slash < bodyEnd && bodyEnd + 1 < source.length) {
           out[slash] = "/";
           out[slash + 1] = "*";
+          for (let index = slash + 2; index < bodyEnd; index += 1) {
+            if (source[index] === "*" && source[index + 1] === "/") {
+              out[index] = "*";
+              out[index + 1] = " ";
+              index += 1;
+            }
+          }
           out[bodyEnd] = "*";
           out[bodyEnd + 1] = "/";
         }
@@ -347,6 +417,11 @@ export function scanFiles({ files, rules, root = ROOT }) {
   const base = join(ROOT, "sgconfig.yml");
   const work = mkdtempSync(join(tmpdir(), "astra-ast-grep-"));
   const wanted = (ruleId) => rules.some((prefix) => ruleId.startsWith(prefix));
+  for (const file of files) {
+    if (INLINE_IGNORE.test(readFileSync(file, "utf8"))) {
+      throw new Error(`inline suppression is not allowed: ${relative(root, file)}`);
+    }
+  }
   try {
     const targets = files.flatMap((file, index) => {
       if (!file.endsWith(".svelte")) return [{ path: file, original: file }];

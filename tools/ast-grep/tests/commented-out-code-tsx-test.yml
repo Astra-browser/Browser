@@ -28,3 +28,7 @@ invalid:
     // const { a } = obj;
   - |
     // <LegacyPanel />
+  - |
+    /* return first; */
+  - |
+    /* first(); */

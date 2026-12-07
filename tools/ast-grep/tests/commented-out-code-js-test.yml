@@ -23,3 +23,7 @@ invalid:
     // const { a } = obj;
   - |
     // const [b] = xs;
+  - |
+    /* return first; */
+  - |
+    /* first(); */
