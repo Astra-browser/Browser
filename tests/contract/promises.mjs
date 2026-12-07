@@ -7,7 +7,7 @@
 // stay quiet when only whitespace, comments, trailing commas or quote style
 // change. Every fixture is a throwaway root, removed before the suite exits.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ROOT, check, finish } from "./lib/harness.mjs";
@@ -326,6 +326,15 @@ const unknown = fixture({ "tests/a.mjs": BASE });
 const unknownRun = run(unknown, ["--add", "118", "tests/a.mjs", "no such test"]);
 check("--add refuses a test that does not exist", unknownRun.status === 1, output(unknownRun));
 check("the refusal names the test", /no test named "no such test"/.test(unknownRun.stderr), output(unknownRun));
+
+const noRegistry = fixture({ "tests/a.mjs": BASE });
+rmSync(join(noRegistry, "promises.lock"));
+const noRegistryRun = run(noRegistry, ["--add", "118", "tests/a.mjs", "no such test"]);
+check("a refused --add on a missing registry fails", noRegistryRun.status === 1, output(noRegistryRun));
+check(
+  "a refused --add does not create the registry",
+  !existsSync(join(noRegistry, "promises.lock")),
+);
 
 const repository = spawnSync(process.execPath, [TOOL], { cwd: ROOT, encoding: "utf8" });
 check("the repository lock verifies", repository.status === 0, output(repository));

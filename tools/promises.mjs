@@ -593,8 +593,7 @@ function run() {
     if (!/^\d+$/.test(issue ?? "") || !file || !test) {
       fail("usage: --add <issue> <file> <test>");
     }
-    if (!existsSync(lockFile(root))) writeLock(root, []);
-    const rows = readLock(root);
+    const rows = existsSync(lockFile(root)) ? readLock(root) : [];
     const relative = repoFile(root, file);
     safeField(relative, "file");
     safeField(test, "test name");
