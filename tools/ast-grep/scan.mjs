@@ -129,6 +129,7 @@ function lineCommentStart(source, from, to) {
   let quote = null;
   let last = "";
   let lastWord = "";
+  let lineComment = -1;
   for (let at = from; at < to; at += 1) {
     const ch = source[at];
     if (quote) {
@@ -142,7 +143,15 @@ function lineCommentStart(source, from, to) {
       lastWord = "";
       continue;
     }
-    if (ch === "/" && source[at + 1] === "/") return at;
+    if (ch === "/" && source[at + 1] === "/") {
+      lineComment = at;
+      const newline = source.indexOf("\n", at + 2);
+      if (newline === -1 || newline >= to) break;
+      at = newline;
+      last = "";
+      lastWord = "";
+      continue;
+    }
     if (ch === "/" && source[at + 1] === "*") {
       const close = source.indexOf("*/", at + 2);
       at = close === -1 ? to : close + 1;
@@ -167,7 +176,7 @@ function lineCommentStart(source, from, to) {
       lastWord = "";
     }
   }
-  return -1;
+  return lineComment;
 }
 
 function skipRegex(source, start) {

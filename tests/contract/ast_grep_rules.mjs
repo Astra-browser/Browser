@@ -6,7 +6,7 @@
 // `node tools/ast-grep/test.mjs`; this suite pins the wrapper-level behaviour
 // the fixtures cannot express: the Svelte pre-pass, the language mapping and
 // the finding set.
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { check, finish } from "./lib/harness.mjs";
@@ -417,4 +417,16 @@ check(
   ),
 );
 
+const earlierComment = fixture(
+  "src/EarlierComment.svelte",
+  '<script lang="ts">\n// setup\nconst value = 1; // end\n</script><p>{value as any}</p>\n',
+);
+check(
+  "an earlier line comment does not hide a terminal one",
+  scanFiles({ files: [earlierComment], rules: ["adr-0001-"] }).some(
+    (finding) => finding.rule === "any" && finding.line === 4,
+  ),
+);
+
+rmSync(root, { recursive: true, force: true });
 finish("ast_grep_rules");

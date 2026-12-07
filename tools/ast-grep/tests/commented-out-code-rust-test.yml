@@ -23,6 +23,12 @@ invalid:
     // mod old {
     // }
   - |
+    // use std::fs;
+  - |
+    // use std::{fs, io};
+  - |
+    // use std::{env, path};
+  - |
     /* return first; */
   - |
     /* first(); */

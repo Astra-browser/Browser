@@ -48,3 +48,21 @@ snapshots:
       style: primary
       start: 0
       end: 12
+  "// use std::fs;\n":
+    labels:
+    - source: // use std::fs;
+      style: primary
+      start: 0
+      end: 15
+  "// use std::{env, path};\n":
+    labels:
+    - source: // use std::{env, path};
+      style: primary
+      start: 0
+      end: 24
+  "// use std::{fs, io};\n":
+    labels:
+    - source: // use std::{fs, io};
+      style: primary
+      start: 0
+      end: 21
