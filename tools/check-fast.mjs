@@ -36,6 +36,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ChangeSetError,
+  MAX_REMEMBERED_FAILURES,
   groupFiles,
   mergeFailures,
   rememberFailures,
@@ -78,6 +79,7 @@ function writeFailures(files) {
   const temporary = `${STATE}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${JSON.stringify({ version: 1, failures: bounded }, null, 2)}\n`);
   renameSync(temporary, STATE);
+  return bounded;
 }
 
 function clearFailures() {
@@ -204,24 +206,30 @@ function main() {
   ];
 
   const failedFiles = new Set();
+  const pending = new Set(previous);
   let failedGroups = 0;
   for (const step of steps) {
     if (step.files.length === 0) continue;
     console.log(`\ncheck-fast: ${step.name} (${step.files.length} file${step.files.length === 1 ? "" : "s"})`);
     const status = step.run();
+    for (const file of step.files) pending.delete(file);
     if (status !== 0) {
       failedGroups += 1;
       for (const file of step.files) failedFiles.add(file);
-      writeFailures([...failedFiles]);
+      writeFailures([...failedFiles, ...pending]);
       console.error(`check-fast: ${step.name} FAILED`);
     }
   }
 
   if (failedGroups > 0) {
-    writeFailures([...failedFiles]);
+    const remembered = writeFailures([...failedFiles]);
+    const dropped = failedFiles.size - remembered.length;
+    const stored =
+      dropped > 0
+        ? `${remembered.length} of ${failedFiles.size} failures stored (cap ${MAX_REMEMBERED_FAILURES})`
+        : `${failedFiles.size} file${failedFiles.size === 1 ? "" : "s"} remembered for the next run`;
     console.error(
-      `\ncheck-fast: FAIL (${failedGroups} group${failedGroups === 1 ? "" : "s"}); ` +
-        `${failedFiles.size} file${failedFiles.size === 1 ? "" : "s"} remembered for the next run`,
+      `\ncheck-fast: FAIL (${failedGroups} group${failedGroups === 1 ? "" : "s"}); ${stored}`,
     );
     process.exit(1);
   }

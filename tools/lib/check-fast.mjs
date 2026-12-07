@@ -85,7 +85,7 @@ export function resolveChangedFiles({ cwd, base, run = defaultRun }) {
   );
   const files = new Set();
   for (const file of [...tracked.split("\0"), ...untracked.split("\0")]) {
-    if (file) files.add(file.replace(/\\/g, "/"));
+    if (file) files.add(file);
   }
   return {
     branch: branch.stdout.trim(),
@@ -107,7 +107,7 @@ export function mergeFailures(previous, changed, { exists } = {}) {
   const kept = [];
   const seen = new Set();
   for (const file of [...changed, ...previous]) {
-    const path = typeof file === "string" ? file.trim().replace(/\\/g, "/") : "";
+    const path = typeof file === "string" ? file : "";
     if (!path || seen.has(path)) continue;
     if (exists && !exists(path)) continue;
     seen.add(path);
@@ -121,7 +121,7 @@ export function rememberFailures(files, { max = MAX_REMEMBERED_FAILURES } = {}) 
   const kept = [];
   const seen = new Set();
   for (const file of files) {
-    const path = typeof file === "string" ? file.trim().replace(/\\/g, "/") : "";
+    const path = typeof file === "string" ? file : "";
     if (!path || seen.has(path)) continue;
     seen.add(path);
     kept.push(path);

@@ -110,6 +110,11 @@ checkEqual(
   rememberFailures(["a.ts", "b.ts", "c.ts", "d.ts"], { max: 3 }),
   ["a.ts", "b.ts", "c.ts"],
 );
+checkEqual(
+  "paths keep leading/trailing whitespace and literal backslashes",
+  mergeFailures([], [" spaced.ts", "dir\\file.ts "]),
+  [" spaced.ts", "dir\\file.ts "],
+);
 
 const groups = groupFiles([
   "ui/app/src/x.ts",
