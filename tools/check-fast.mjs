@@ -66,20 +66,27 @@ function parseArgs(argv) {
 function readPreviousFailures() {
   try {
     const parsed = JSON.parse(readFileSync(STATE, "utf8"));
-    if (!Array.isArray(parsed?.failures)) return [];
-    return parsed.failures.filter((file) => typeof file === "string");
+    const failures = Array.isArray(parsed?.failures)
+      ? parsed.failures.filter((file) => typeof file === "string")
+      : [];
+    return { failures, truncated: parsed?.truncated === true };
   } catch {
-    return [];
+    return { failures: [], truncated: false };
   }
 }
 
 function writeFailures(files) {
   mkdirSync(dirname(STATE), { recursive: true });
-  const bounded = rememberFailures(files);
+  const unique = [...new Set(files.filter((file) => typeof file === "string" && file))];
+  const bounded = rememberFailures(unique);
+  const dropped = unique.length - bounded.length;
   const temporary = `${STATE}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ version: 1, failures: bounded }, null, 2)}\n`);
+  writeFileSync(
+    temporary,
+    `${JSON.stringify({ version: 1, failures: bounded, truncated: dropped > 0 }, null, 2)}\n`,
+  );
   renameSync(temporary, STATE);
-  return bounded;
+  return { remembered: bounded, dropped };
 }
 
 function clearFailures() {
@@ -144,7 +151,13 @@ function main() {
     throw error;
   }
 
-  const previous = readPreviousFailures();
+  const previousState = readPreviousFailures();
+  const previous = previousState.failures;
+  if (previousState.truncated) {
+    console.error(
+      "check-fast: WARNING: the previous checkpoint was truncated; some remembered failures were not stored",
+    );
+  }
   const targets = mergeFailures(previous, resolution.files, {
     exists: (file) => existsSync(join(ROOT, file)),
   });
@@ -216,14 +229,18 @@ function main() {
     if (status !== 0) {
       failedGroups += 1;
       for (const file of step.files) failedFiles.add(file);
-      writeFailures([...failedFiles, ...pending]);
+      const checkpoint = writeFailures([...failedFiles, ...pending]);
+      if (checkpoint.dropped > 0) {
+        console.error(
+          `check-fast: checkpoint dropped ${checkpoint.dropped} retr${checkpoint.dropped === 1 ? "y" : "ies"} (cap ${MAX_REMEMBERED_FAILURES})`,
+        );
+      }
       console.error(`check-fast: ${step.name} FAILED`);
     }
   }
 
   if (failedGroups > 0) {
-    const remembered = writeFailures([...failedFiles]);
-    const dropped = failedFiles.size - remembered.length;
+    const { remembered, dropped } = writeFailures([...failedFiles]);
     const stored =
       dropped > 0
         ? `${remembered.length} of ${failedFiles.size} failures stored (cap ${MAX_REMEMBERED_FAILURES})`

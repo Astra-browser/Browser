@@ -14,7 +14,7 @@
 // Generated-file exceptions, by exact path, all generated and never edited:
 // - `bindings.ts` is Tauri Specta output (see ui/app/AGENTS.md, brand-lint).
 // - `shared/i18n/*.d.ts` is emitted by `paraglide-js compile` (gitignored).
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -315,20 +315,24 @@ const findings = [];
 const arguments_ = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 let targets;
 if (arguments_.length) {
+  const scanRoot = realpathSync(SCAN_ROOT);
   targets = [];
   for (const argument of arguments_) {
     const target = isAbsolute(argument) ? argument : join(ROOT, argument);
-    let info;
+    let real;
     try {
-      info = statSync(target);
+      real = realpathSync(target);
     } catch {
       continue;
     }
+    const boundary = relative(scanRoot, real);
+    if (boundary !== "" && (boundary.startsWith("..") || isAbsolute(boundary))) continue;
+    const info = statSync(real);
     if (info.isFile()) {
-      const dot = target.lastIndexOf(".");
-      if (dot !== -1 && EXTENSIONS.has(target.slice(dot))) targets.push(target);
+      const dot = real.lastIndexOf(".");
+      if (dot !== -1 && EXTENSIONS.has(real.slice(dot))) targets.push(real);
     } else if (info.isDirectory()) {
-      targets.push(...walk(target));
+      targets.push(...walk(real));
     }
   }
 } else {
