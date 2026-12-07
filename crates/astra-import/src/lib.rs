@@ -330,9 +330,7 @@ pub fn source(locations: &Locations, browser: Browser) -> Option<Source> {
         Browser::Safari => return safari::source(locations),
         Browser::Arc => arc::profiles(locations),
         browser if browser.is_firefox_family() => firefox::profiles(locations, browser),
-        browser => chromium::installed(locations, browser)
-            .map(|(_, profiles)| profiles)
-            .unwrap_or_default(),
+        browser => chromium::installed(locations, browser).map_or_default(|(_, profiles)| profiles),
     };
     (!profiles.is_empty()).then_some(Source {
         browser,

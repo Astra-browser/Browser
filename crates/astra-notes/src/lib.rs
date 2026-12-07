@@ -208,8 +208,7 @@ impl NoteLibrary {
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         let stem = Path::new(rel)
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|s| s.to_string_lossy().into_owned());
         let body = std::str::from_utf8(&bytes).map_err(|_| NotesError::NotUtf8(rel.to_owned()))?;
         Ok(NoteMeta {
             rel: rel.to_owned(),

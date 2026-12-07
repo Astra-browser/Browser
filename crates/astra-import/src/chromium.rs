@@ -284,8 +284,7 @@ fn children(folder: &Value) -> Vec<ImportNode> {
     folder
         .get("children")
         .and_then(Value::as_array)
-        .map(|nodes| nodes.iter().filter_map(node).collect())
-        .unwrap_or_default()
+        .map_or_default(|nodes| nodes.iter().filter_map(node).collect())
 }
 
 fn node(value: &Value) -> Option<ImportNode> {
