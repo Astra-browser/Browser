@@ -135,6 +135,12 @@ mkdir -p "$APP"
 echo "== extract $SRC_TARBALL"
 tar -xf "$SRC_TARBALL" -C "$APP" --strip-components=1
 
+echo "== extracted payload absence audit"
+if ! node "$ROOT/tools/strict-absence.mjs" "$APP"; then
+  rm -rf "$STAGE"
+  exit 1
+fi
+
 echo "== icons and launcher"
 mkdir -p "$APP/package/icons"
 for size in 16 32 48 64 128; do

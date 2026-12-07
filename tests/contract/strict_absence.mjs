@@ -148,6 +148,14 @@ check(
   "Windows packaging serializes runs per output directory",
   packagers[1].includes(".packaging.lock") && packagers[1].includes("Remove-Item $lockDir"),
 );
+check(
+  "Windows packaging guards lock cleanup with ownership",
+  packagers[1].includes("$lockOwned = $false") && packagers[1].includes("if ($lockOwned)"),
+);
+check(
+  "Linux packaging audits the extracted payload",
+  packagers[0].includes('node "$ROOT/tools/strict-absence.mjs" "$APP"'),
+);
 
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));
 try {

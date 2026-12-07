@@ -48,12 +48,14 @@ if (-not $Version) {
 $name = "Astra-$Version-windows-x86_64"
 $release = New-Item -ItemType Directory -Force -Path $Out
 $lockDir = Join-Path $Out '.packaging.lock'
+$lockOwned = $false
 if (Test-Path $lockDir) {
     throw "package-windows: another run is packaging $Out; remove $lockDir if stale"
 }
 New-Item -ItemType Directory -Path $lockDir | Out-Null
+$lockOwned = $true
 trap {
-    Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($lockOwned) { Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
     break
 }
 $stageRoot = Join-Path $Out 'stage-windows'
@@ -252,4 +254,4 @@ if (-not $KeepStage) {
     Remove-Item $stageRoot -Recurse -Force
 }
 Write-Host "== package $name in $Out"
-Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+if ($lockOwned) { Remove-Item $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
