@@ -90,7 +90,41 @@ worktree and the ticket forbids an engine build.
 
 | Task | Description | State | Agent | Branch | Notes |
 |---|---|---|---|---|---|
-| T-121 | `check:fast`: frame rules over changed files plus the previous run's failures, no vitest/knip/i18n | doing | orchestrator-lane | chore/check-fast | Verification results land in this section before handback |
+| T-121 | `check:fast`: frame rules over files changed since `origin/main` plus the previous run's failures, no vitest/knip/i18n | done | orchestrator-lane | chore/check-fast | Verification below; no wire or product change |
+
+**What it does.** `bun run --filter @astra/frame check:fast` runs
+`tools/check-fast.mjs`. It resolves the changed set from `git merge-base
+origin/main HEAD` plus untracked files, unions in `out/check-fast/failures.json`
+(bounded at 500 entries, dropped when the file is gone, deleted on a passing
+run), and applies the frame's rules to that set: typecheck (svelte-check over a
+temporary tsconfig limited to the changed `ui/app/src` files), eslint,
+stylelint, prettier, `no-any` and `corrections`. It never runs vitest, knip or
+the i18n compile. A detached HEAD or a missing base ref is a hard failure; it
+never falls back to checking everything or nothing. `tools/no-any.mjs` gained
+optional path arguments so the tier can scope it; the default tree-wide scan is
+unchanged. `corrections.mjs` already accepted paths.
+
+**Guard.** `.github/workflows/ci-fast.yml` states that the fast tier is
+local-only, and `tests/contract/check_fast.mjs` fails if `check:fast` appears in
+a workflow or if either `tools/perf/full-suite.*` stops running the full
+`@astra/frame check`. CI has no full UI gate on this base; adding one is
+deferred because `origin/main` already fails it (prettier on
+`chrome-entry/browser-chrome.ts` and `src/shared/ipc/surfaces.ts`; knip on the
+unused `SpaceHistoryStatus` export), which is outside this ticket.
+
+**Verification (2026-12-07).** `check_fast` **19/19**; full contracts **85
+suites: 84 passed, 1 skipped (`sidecar_spike`), 0 failed, 5307 checks**;
+`no-any` clean; `corrections` clean on the changed files (tree-wide it is the
+CI report-only job's pre-existing debt); `state-check` clean. Two timed
+`check:fast` runs with no edits between took **1.23 s** and **1.10 s**. A
+deliberate `no-console` error in `session/sidebar-store.ts` failed eslint in
+**9.64 s**; a deliberate `number = "string"` failed typecheck in **5.67 s** with
+exactly one group and one remembered file. Remembered-only path proven end to
+end: after committing that lint error, `check-fast --base=HEAD` reported **0
+changed, 1 to check, 1 remembered** and failed on the untouched file again.
+The full `@astra/frame check` is red on the base for the two prettier files and
+the knip export; unit tests pass 1427 with 2 skips. No browser or engine build:
+this lane changes no product code.
 
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
