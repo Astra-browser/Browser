@@ -68,8 +68,8 @@ bound. The report names the first table that exceeded its bound; a deliberate
 extra tab per session is proven to fail the check naming `tabs_org`.
 
 **Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
-skipped, 0 failed (5356 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
-New: `occlusion_model` 34 checks, `unload_group` 32 checks. `sleep_model`
+skipped, 0 failed (5357 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 34 checks, `unload_group` 33 checks. `sleep_model`
 114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
 `spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
 pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit

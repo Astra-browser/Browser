@@ -269,18 +269,29 @@ async function addTab(url, { selected = false } = {}) {
   const active = await addTab("https://front.example/", { selected: true });
   const idle = await addTab("https://idle.example/");
   TabsMod.__tabsState().tabs.get(idle).space_id = "space-a";
-  // The element that performed the discard need not be the batch-start one:
-  // the model's post-operation state is the native outcome Content reported.
-  const replaced = {
-    id: idle,
-    getAttribute: (name) => (name === "astra-tab-id" ? idle : null),
-    hasAttribute: () => false,
-    linkedBrowser: {},
-  };
-  __setBrowserForTests(() => browser([active, replaced].map((entry) =>
-    typeof entry === "string" ? nativeFor(entry) : entry,
-  )));
+  const idleElement = nativeFor(idle);
+  const tabs = [nativeFor(active), idleElement];
+  const gb = browser(tabs);
+  __setBrowserForTests(() => gb);
+  // Content discards the initial element, then the tab is rebound under the
+  // same Astra ID. The batch must report the discard, not compare the old
+  // element's marker after the replacement.
+  let nativeDiscarded = false;
+  const stop = Events.addEventListener((event) => {
+    if (event.type !== "tab.discarded" || event.data?.astra_tab_id !== idle) return;
+    nativeDiscarded = idleElement.discarded === true;
+    const replacement = {
+      id: idle,
+      discarded: true,
+      getAttribute: (name) => (name === "astra-tab-id" ? idle : null),
+      hasAttribute: (name) => name === "discarded",
+      linkedBrowser: {},
+    };
+    tabs[tabs.indexOf(idleElement)] = replacement;
+  });
   const result = await Performance.unloadGroup({ space_id: "space-a", window_id: "win-1" });
+  stop();
+  check("the native discard ran before the element was replaced", nativeDiscarded);
   check("a native replacement that Content discarded is not a refusal", result.unloaded.includes(idle));
 }
 
