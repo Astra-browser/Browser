@@ -25,14 +25,19 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const LOCK_NAME = "promises.lock";
 const HEADER = "# issue\thash\tfile\ttest";
 const CALL_KINDS = new Set(["describe", "it", "test", "check"]);
-const WORD = /[A-Za-z0-9_$]/;
 const IDENT_START = /[A-Za-z_$]/;
 const IDENT_PART = /[A-Za-z0-9_$]/;
-const REGEX_PREV_PUNCT = new Set("([{,;:=!&|?+-*%^~<>");
+const REGEX_DISALLOWED_PUNCT = new Set([")", "]", "}", "++", "--"]);
 const REGEX_PREV_WORD = new Set([
-  "return", "typeof", "instanceof", "case", "in", "of", "new", "delete",
+  "return", "typeof", "instanceof", "case", "in", "new", "delete",
   "void", "throw", "do", "else", "yield", "await",
 ]);
+const RESTRICTED = new Set(["return", "throw", "break", "continue", "yield", "await"]);
+const OPERATORS = [
+  ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=",
+  "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=",
+  "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>",
+];
 
 function decodeEscapes(raw) {
   let out = "";
@@ -121,26 +126,35 @@ function skipInterpolation(source, i) {
 
 function readTemplate(source, start) {
   let i = start + 1;
-  let raw = "";
+  const parts = [];
+  let literal = "";
   let dynamic = false;
   while (i < source.length) {
     const ch = source[i];
     if (ch === "\\") {
-      raw += source.slice(i, i + 2);
+      literal += source.slice(i, i + 2);
       i += 2;
       continue;
     }
     if (ch === "`") {
-      return { end: i + 1, value: dynamic ? null : decodeEscapes(raw), raw };
+      parts.push({ literal });
+      return {
+        end: i + 1,
+        parts,
+        value: dynamic ? null : decodeEscapes(parts[0].literal),
+        text: source.slice(start, i + 1),
+      };
     }
     if (ch === "$" && source[i + 1] === "{") {
       dynamic = true;
+      parts.push({ literal });
+      literal = "";
       const end = skipInterpolation(source, i + 2);
-      raw += source.slice(i, end);
+      parts.push({ expr: source.slice(i + 2, end - 1) });
       i = end;
       continue;
     }
-    raw += ch;
+    literal += ch;
     i += 1;
   }
   throw new Error(`unterminated template at offset ${start}`);
@@ -149,9 +163,16 @@ function readTemplate(source, start) {
 function regexAllowed(tokens) {
   const last = tokens[tokens.length - 1];
   if (!last) return true;
-  if (last.type === "punct") return REGEX_PREV_PUNCT.has(last.text);
   if (last.type === "ident") return REGEX_PREV_WORD.has(last.text);
+  if (last.type === "punct") return !REGEX_DISALLOWED_PUNCT.has(last.text);
   return false;
+}
+
+function readOperator(source, start) {
+  for (const operator of OPERATORS) {
+    if (source.startsWith(operator, start)) return operator;
+  }
+  return null;
 }
 
 function readRegex(source, start) {
@@ -177,57 +198,72 @@ function readRegex(source, start) {
 
 function tokenize(source) {
   const tokens = [];
+  let newline = false;
+  const push = (token) => {
+    if (newline) token.newlineBefore = true;
+    newline = false;
+    tokens.push(token);
+  };
   let i = 0;
   while (i < source.length) {
     const ch = source[i];
     if (/\s/.test(ch)) {
+      if (ch === "\n" || ch === "\r") newline = true;
       i += 1;
       continue;
     }
     if (ch === "/" && source[i + 1] === "/") {
-      const newline = source.indexOf("\n", i);
-      i = newline === -1 ? source.length : newline + 1;
+      const end = source.indexOf("\n", i);
+      i = end === -1 ? source.length : end;
+      newline = true;
       continue;
     }
     if (ch === "/" && source[i + 1] === "*") {
       const end = source.indexOf("*/", i + 2);
       if (end === -1) throw new Error(`unterminated comment at offset ${i}`);
+      if (source.slice(i, end).includes("\n")) newline = true;
       i = end + 2;
       continue;
     }
     if (ch === "'" || ch === '"') {
       const literal = readQuoted(source, i);
-      tokens.push({ type: "string", value: literal.value, text: source.slice(i, literal.end) });
+      push({ type: "string", value: literal.value, text: source.slice(i, literal.end) });
       i = literal.end;
       continue;
     }
     if (ch === "`") {
       const literal = readTemplate(source, i);
-      tokens.push({ type: "template", value: literal.value, text: source.slice(i, literal.end) });
+      push({ type: "template", value: literal.value, parts: literal.parts, text: literal.text });
       i = literal.end;
       continue;
     }
     if (ch === "/" && regexAllowed(tokens)) {
       const end = readRegex(source, i);
-      tokens.push({ type: "regex", text: source.slice(i, end) });
+      push({ type: "regex", text: source.slice(i, end) });
       i = end;
       continue;
     }
     if (IDENT_START.test(ch)) {
       let end = i + 1;
       while (end < source.length && IDENT_PART.test(source[end])) end += 1;
-      tokens.push({ type: "ident", text: source.slice(i, end) });
+      push({ type: "ident", text: source.slice(i, end) });
       i = end;
       continue;
     }
     if (/[0-9]/.test(ch)) {
       let end = i + 1;
       while (end < source.length && /[0-9A-Za-z_.]/.test(source[end])) end += 1;
-      tokens.push({ type: "number", text: source.slice(i, end) });
+      push({ type: "number", text: source.slice(i, end) });
       i = end;
       continue;
     }
-    tokens.push({ type: "punct", text: ch });
+    const operator = readOperator(source, i);
+    if (operator) {
+      push({ type: "punct", text: operator });
+      i += operator.length;
+      continue;
+    }
+    push({ type: "punct", text: ch });
     i += 1;
   }
   return tokens;
@@ -250,8 +286,46 @@ function matchParen(tokens, open) {
 function tokenLabel(token) {
   if (!token) return "(missing)";
   if (token.type === "string") return JSON.stringify(token.value);
-  if (token.type === "template") return token.text;
+  if (token.type === "template") return canonicalTemplate(token);
   return token.text;
+}
+
+function canonicalTemplate(token) {
+  let out = "`";
+  for (const part of token.parts) {
+    if (part.literal !== undefined) {
+      out += part.literal;
+      continue;
+    }
+    const inner = tokenize(part.expr);
+    out += "${" + canonical(inner, 0, inner.length - 1) + "}";
+  }
+  return out + "`";
+}
+
+function tokenText(token) {
+  if (token.type === "string") return JSON.stringify(token.value);
+  if (token.type === "template") return canonicalTemplate(token);
+  return token.text;
+}
+
+function canonical(tokens, from, to) {
+  const parts = [];
+  let previous = null;
+  for (let i = from; i <= to; i += 1) {
+    const token = tokens[i];
+    if (token.newlineBefore && previous && RESTRICTED.has(previous.text)) parts.push("\n");
+    if (token.type === "punct" && token.text === ",") {
+      const elision =
+        previous === null ||
+        (previous.type === "punct" && (previous.text === "[" || previous.text === ","));
+      const next = tokens[i + 1];
+      if (!elision && next && next.type === "punct" && ")]}".includes(next.text)) continue;
+    }
+    parts.push(tokenText(token));
+    previous = token;
+  }
+  return parts.join(" ");
 }
 
 function collect(tokens, from, to, parents, out) {
@@ -259,6 +333,11 @@ function collect(tokens, from, to, parents, out) {
   while (i < to) {
     const token = tokens[i];
     if (token.type !== "ident" || !CALL_KINDS.has(token.text)) {
+      i += 1;
+      continue;
+    }
+    const receiver = tokens[i - 1];
+    if (receiver && receiver.type === "punct" && (receiver.text === "." || receiver.text === "?.")) {
       i += 1;
       continue;
     }
@@ -287,25 +366,6 @@ function collect(tokens, from, to, parents, out) {
     collect(tokens, open + 1, close, innerParents, out);
     i = close + 1;
   }
-}
-
-function canonical(tokens, from, to) {
-  const parts = [];
-  for (let i = from; i <= to; i += 1) {
-    const token = tokens[i];
-    if (token.type === "punct" && token.text === ",") {
-      const next = tokens[i + 1];
-      if (next && next.type === "punct" && ")]}".includes(next.text)) continue;
-    }
-    parts.push(token.type === "string" ? JSON.stringify(token.value) : token.text);
-  }
-  let text = "";
-  for (const part of parts) {
-    if (part === "") continue;
-    if (text && WORD.test(text[text.length - 1]) && WORD.test(part[0])) text += " ";
-    text += part;
-  }
-  return text;
 }
 
 function promiseText(source, test) {
@@ -345,6 +405,12 @@ function lockFile(root) {
   return path.join(root, LOCK_NAME);
 }
 
+function safeField(value, label) {
+  if (!value || /[\t\r\n]/.test(value)) {
+    fail(`${label} must be non-empty and contain no tab or newline`);
+  }
+}
+
 function readLock(root) {
   const file = lockFile(root);
   if (!existsSync(file)) fail(`${LOCK_NAME} is missing at ${file}`);
@@ -363,6 +429,8 @@ function readLock(root) {
     const [issue, digest, filePath, test] = parts;
     if (!/^\d+$/.test(issue)) fail(`${LOCK_NAME}:${i + 1}: issue must be a number`);
     if (!/^[0-9a-f]{64}$/.test(digest)) fail(`${LOCK_NAME}:${i + 1}: hash must be 64 lowercase hex characters`);
+    safeField(filePath, `${LOCK_NAME}:${i + 1}: file`);
+    safeField(test, `${LOCK_NAME}:${i + 1}: test`);
     repoFile(root, filePath);
     rows.push({ issue, hash: digest, file: filePath, test });
   }
@@ -424,7 +492,8 @@ function verify(root, rows) {
     }
     if (text === null) {
       problems.push(
-        `#${row.issue}: "${row.test}" is missing from ${row.file} (deleted, renamed or moved)`,
+        `#${row.issue}: "${row.test}" is missing from ${row.file} (deleted, renamed or moved); ` +
+          `for a deliberate rename or move, delete this row and --add the new identity`,
       );
       continue;
     }
@@ -473,6 +542,8 @@ function run() {
     if (!existsSync(lockFile(root))) writeLock(root, []);
     const rows = readLock(root);
     const relative = repoFile(root, file);
+    safeField(relative, "file");
+    safeField(test, "test name");
     const digest = computeHash(root, relative, test);
     const conflict = rows.find((row) => row.file === relative && row.test === test);
     if (conflict && conflict.issue !== issue) {

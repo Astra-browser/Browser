@@ -3347,9 +3347,11 @@ regression test is deleted, renamed or changed. Each row is
 `issue / hash / file / test`; the hash covers the test call and the titles of its
 enclosing `describe` blocks, with whitespace, comments, trailing commas and quote
 style normalised away, so a reformat passes while a loosened assertion fails.
-The lock ships empty and is never retro-filled. A deliberate move or rename is
-repaired with `--add`/`--update` in the same PR, naming the reason. There is no
-suppression flag; deleting the check is an ADR-level decision.
+The lock ships empty and is never retro-filled. A deliberate assertion change
+is repaired with `--update <issue>`; a rename or move changes the test's
+identity, so delete the stale row and `--add` the new name/path in the same PR,
+naming the reason. There is no suppression flag; deleting the check is an
+ADR-level decision.
 
 | Task | Description | State | Agent | Branch | Notes |
 |---|---|---|---|---|---|

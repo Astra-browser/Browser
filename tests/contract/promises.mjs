@@ -74,9 +74,9 @@ describe("bookmarks", () => {
 });
 `;
 
-function locked() {
-  const root = fixture({ "tests/a.mjs": BASE });
-  const added = run(root, ["--add", "118", "tests/a.mjs", "renames a bookmark"]);
+function locked(source = BASE, name = "renames a bookmark") {
+  const root = fixture({ "tests/a.mjs": source });
+  const added = run(root, ["--add", "118", "tests/a.mjs", name]);
   return { root, added };
 }
 
@@ -99,10 +99,103 @@ const clean = run(first.root);
 check("one recorded promise verifies", clean.status === 0, output(clean));
 check("the clean run counts the promise", /1 locked test/.test(clean.stdout), output(clean.stdout));
 
-const reformat = fixture({ "tests/a.mjs": REFORMATTED });
-run(reformat, ["--add", "118", "tests/a.mjs", "renames a bookmark"]);
-const reformatted = run(reformat);
+const reformat = locked();
+writeFileSync(join(reformat.root, "tests/a.mjs"), REFORMATTED);
+const reformatted = run(reformat.root);
 check("a reformat keeps the promise", reformatted.status === 0, output(reformatted));
+
+const TEMPLATE = [
+  'describe("templates", () => {',
+  '  it("adds one", () => {',
+  '    check("template value", `${value + 1}` === "2");',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const TEMPLATE_REFORMATTED = TEMPLATE.replace("${value + 1}", "${value  +  1}");
+const template = locked(TEMPLATE, "adds one");
+check("a template promise locks", template.added.status === 0, output(template.added));
+writeFileSync(join(template.root, "tests/a.mjs"), TEMPLATE_REFORMATTED);
+const templateRun = run(template.root);
+check("a reformat inside a template substitution keeps the promise", templateRun.status === 0, output(templateRun));
+
+function operatorSource(condition) {
+  return [
+    'describe("operators", () => {',
+    '  it("bounded", () => {',
+    `    ${condition}`,
+    "  });",
+    "});",
+    "",
+  ].join("\n");
+}
+
+const operators = locked(
+  operatorSource('check("operator bound", n + ++m <= limit);'),
+  "bounded",
+);
+check("an operator-bound promise locks", operators.added.status === 0, output(operators.added));
+const operatorSample = run(operators.root);
+check("the operator-bound promise verifies", operatorSample.status === 0, output(operatorSample));
+writeFileSync(
+  join(operators.root, "tests/a.mjs"),
+  operatorSource('check("operator bound", n++ + m <= limit);'),
+);
+const operatorRun = run(operators.root);
+check("re-bound operators change the promise", operatorRun.status === 1, output(operatorRun));
+
+const elision = locked(
+  operatorSource('check("operator bound", actual.length <= [].length);'),
+  "bounded",
+);
+writeFileSync(
+  join(elision.root, "tests/a.mjs"),
+  operatorSource('check("operator bound", actual.length <= [,].length);'),
+);
+const elisionRun = run(elision.root);
+check("an array elision changes the promise", elisionRun.status === 1, output(elisionRun));
+
+const RETURNS = [
+  'describe("returns", () => {',
+  '  it("returns", () => { return check("valid", valid); });',
+  "});",
+  "",
+].join("\n");
+const RETURNS_SPLIT = RETURNS.replace("return check", "return\n    check");
+const asi = locked(RETURNS, "returns");
+writeFileSync(join(asi.root, "tests/a.mjs"), RETURNS_SPLIT);
+const asiRun = run(asi.root);
+check("a line break after return changes the promise", asiRun.status === 1, output(asiRun));
+
+const DIVISION = [
+  'describe("division", () => {',
+  '  it("halves", () => {',
+  "    const of = 4;",
+  '    check("ratio", of / 2 === 2);',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const division = locked(DIVISION, "halves");
+check("a division after an identifier named of locks", division.added.status === 0, output(division.added));
+const divisionRun = run(division.root);
+check("the division promise verifies", divisionRun.status === 0, output(divisionRun));
+
+const member = locked();
+writeFileSync(
+  join(member.root, "tests/a.mjs"),
+  BASE.replace('it("renames a bookmark"', 'disabled.it("renames a bookmark"'),
+);
+const memberRun = run(member.root);
+check("a member callee no longer counts as the locked test", memberRun.status === 1, output(memberRun));
+
+const unsafeName = fixture({ "tests/a.mjs": BASE });
+const unsafeRun = run(unsafeName, ["--add", "118", "tests/a.mjs", "line\nbreak"]);
+check("--add refuses a test name with a newline", unsafeRun.status === 1, output(unsafeRun));
+check(
+  "a refused --add leaves the lock untouched",
+  readFileSync(join(unsafeName, "promises.lock"), "utf8") === HEADER,
+);
 
 const loosened = locked();
 writeFileSync(join(loosened.root, "tests/a.mjs"), LOOSENED);
