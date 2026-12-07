@@ -29,7 +29,6 @@ impl Caller {
 }
 
 /// Returns true when `caller` may act in `expected_profile`.
-#[must_use]
 pub fn authorize(caller: &Caller, expected_profile: &ProfileId) -> bool {
     !caller.label.is_empty() && &caller.profile == expected_profile
 }

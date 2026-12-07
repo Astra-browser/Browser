@@ -102,7 +102,6 @@ fn fold_case(text: &str) -> FoldedText {
 /// [`mask_marker`], this returns only a decision and never maps a folded
 /// offset back to the source, so full Unicode lowercasing is safe here and
 /// keeps the keys the base already treated as secret.
-#[must_use]
 pub fn is_secret_key(key: &str) -> bool {
     let lower = key.to_lowercase();
     let bytes = lower.as_bytes();
@@ -128,7 +127,6 @@ pub fn is_secret_key(key: &str) -> bool {
 }
 
 /// Redact the value when `key` is secret, otherwise return it unchanged.
-#[must_use]
 pub fn redact_pair(key: &str, value: &str) -> String {
     if is_secret_key(key) {
         REDACTED.to_owned()
@@ -311,7 +309,6 @@ fn mask_marker(text: &str, marker: &str) -> (String, usize) {
 /// Handles `key=value`, `key: value`, JSON `"key": "value"`, and
 /// `Bearer <token>` shapes, case-insensitively. Idempotent: applying it to
 /// already-redacted text changes nothing.
-#[must_use]
 pub fn redact_text(input: &str) -> String {
     let mut current = input.to_owned();
     // Longest markers first so `refresh_token` wins over `token` (same masking
@@ -326,32 +323,30 @@ pub fn redact_text(input: &str) -> String {
 }
 
 /// File name for today's log: `{prefix}.YYYY-MM-DD.log`.
-#[must_use]
 pub fn log_path_for_today(dir: &Path, prefix: &str, days_since_epoch: u64) -> PathBuf {
     // Gregorian civil-date from days-since-epoch (Howard Hinnant's algorithm).
-    let z = days_since_epoch.cast_signed() + 719_468;
+    let z = days_since_epoch as i64 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097).cast_unsigned();
+    let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut y = yoe.cast_signed() + era * 400;
+    let mut y = yoe as i64 + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1).cast_signed();
-    let m = (if mp < 10 { mp + 3 } else { mp - 9 }).cast_signed();
+    let d = (doy - (153 * mp + 2) / 5 + 1) as i64;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as i64;
     y += i64::from(m <= 2);
     dir.join(format!("{prefix}.{y:04}-{m:02}-{d:02}.log"))
 }
 
 /// Today's log path for `dir`/`prefix` using the system clock.
-#[must_use]
 pub fn today_log_path(dir: &Path, prefix: &str) -> PathBuf {
     let days = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() / 86_400);
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0);
     log_path_for_today(dir, prefix, days)
 }
 
-#[derive(Debug)]
 struct SharedLog {
     dir: PathBuf,
     prefix: String,
@@ -363,14 +358,14 @@ impl SharedLog {
     fn open(dir: &Path, prefix: &str) -> Result<Self, LoggingError> {
         fs::create_dir_all(dir).map_err(|e| LoggingError::Directory(dir.to_owned(), e))?;
         let mut path = today_log_path(dir, prefix);
-        let mut bytes_written = fs::metadata(&path).map_or(0, |m| m.len());
+        let mut bytes_written = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         // Size-based roll: if today's file is already over budget, move to a
         // numbered sibling (`....log.1`, `.2`, ...) and start fresh.
         if bytes_written >= MAX_LOG_BYTES {
             let mut n = 1u32;
             loop {
                 let sibling = path.with_extension(format!("log.{n}"));
-                let size = fs::metadata(&sibling).map_or(0, |m| m.len());
+                let size = fs::metadata(&sibling).map(|m| m.len()).unwrap_or(0);
                 if size < MAX_LOG_BYTES {
                     path = sibling;
                     bytes_written = size;
@@ -399,7 +394,8 @@ impl SharedLog {
             // Roll mid-stream: rename current file aside, open a fresh one.
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             let done = today_log_path(&self.dir, &self.prefix);
             let sibling = done.with_extension(format!("log.{stamp}"));
             let _ = fs::rename(&done, &sibling);
@@ -413,7 +409,7 @@ impl SharedLog {
 }
 
 /// Writer factory handed to `tracing_subscriber::fmt`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RedactingFileWriter {
     shared: Arc<Mutex<SharedLog>>,
 }
@@ -437,7 +433,6 @@ impl<'a> MakeWriter<'a> for RedactingFileWriter {
 }
 
 /// A `tracing` writer that redacts secret material before touching disk.
-#[derive(Debug)]
 pub struct RedactingSink {
     shared: Arc<Mutex<SharedLog>>,
 }
@@ -466,12 +461,6 @@ pub struct LoggingGuard {
     _writer: RedactingFileWriter,
 }
 
-impl std::fmt::Debug for LoggingGuard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LoggingGuard").finish_non_exhaustive()
-    }
-}
-
 impl Drop for LoggingGuard {
     fn drop(&mut self) {
         LOGGING_INITIALISED.with(|flag| flag.set(false));
@@ -484,7 +473,7 @@ impl Drop for LoggingGuard {
 /// One guard per thread: calling it twice on the same thread returns
 /// [`LoggingError::AlreadyInitialised`] instead of stacking subscribers.
 pub fn init_logging(dir: &Path, prefix: &str) -> Result<LoggingGuard, LoggingError> {
-    if LOGGING_INITIALISED.with(std::cell::Cell::get) {
+    if LOGGING_INITIALISED.with(|flag| flag.get()) {
         return Err(LoggingError::AlreadyInitialised);
     }
     let writer = RedactingFileWriter::open(dir, prefix)?;
@@ -566,11 +555,11 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let guard = init_logging(&dir, "astra").unwrap();
+        let _guard = init_logging(&dir, "astra").unwrap();
         let secret = "hunter2-super-secret-value";
         tracing::info!(api_key = secret, theme = "dark", "settings applied");
         tracing::info!("raw message with password={secret}");
-        drop(guard);
+        drop(_guard);
 
         let path = today_log_path(&dir, "astra");
         let content = fs::read_to_string(&path).unwrap();

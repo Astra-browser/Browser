@@ -125,7 +125,6 @@ pub enum HelperStatus {
 
 impl HelperStatus {
     /// True once the helper reached a terminal state.
-    #[must_use]
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -134,7 +133,6 @@ impl HelperStatus {
     }
 
     /// True while the helper holds a live container.
-    #[must_use]
     pub fn is_live(self) -> bool {
         matches!(self, Self::Pending | Self::Running)
     }
@@ -195,7 +193,6 @@ pub struct HelperRun {
 }
 
 /// Source pane id for a helper: `helper-pane-<helper_id>`.
-#[must_use]
 pub fn pane_id_for(helper_id: &str) -> String {
     format!("helper-pane-{helper_id}")
 }
@@ -284,13 +281,11 @@ impl HelperRun {
     }
 
     /// True once the helper reached a terminal state.
-    #[must_use]
     pub fn is_terminal(&self) -> bool {
         self.status.is_terminal()
     }
 
     /// True while the helper holds a live container.
-    #[must_use]
     pub fn is_live(&self) -> bool {
         self.status.is_live()
     }
@@ -300,10 +295,9 @@ impl HelperRun {
     /// run shape. `BudgetExhausted` maps to `Cancelled` — the loop's
     /// vocabulary has no budget state, and both mean "stopped by the
     /// watchdog, not by the user task".
-    #[must_use]
     pub fn as_agent_run(&self) -> crate::run::AgentRun {
         use crate::run::{AgentRun, RunStatus};
-        let started = i64::try_from(self.started_at_ms.unwrap_or(0)).unwrap_or(i64::MAX);
+        let started = self.started_at_ms.unwrap_or(0) as i64;
         let mut run = AgentRun::new_helper(
             self.helper_id.clone(),
             self.parent_run_id.clone(),
@@ -318,11 +312,8 @@ impl HelperRun {
             HelperStatus::Failed => RunStatus::Failed,
         };
         if run.is_terminal() {
-            run.ended_at = Some(
-                i64::try_from(self.ended_at_ms.unwrap_or(self.started_at_ms.unwrap_or(0)))
-                    .unwrap_or(i64::MAX),
-            );
-            run.summary.clone_from(&self.end_reason);
+            run.ended_at = Some(self.ended_at_ms.unwrap_or(self.started_at_ms.unwrap_or(0)) as i64);
+            run.summary = self.end_reason.clone();
         }
         run
     }
@@ -343,7 +334,8 @@ impl Clock for SystemClock {
     fn now_ms(&self) -> u64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
+            .unwrap_or(0)
     }
 }
 
@@ -355,7 +347,6 @@ pub struct ManualClock {
 
 impl ManualClock {
     /// New fake clock pinned at `start_ms`.
-    #[must_use]
     pub fn new(start_ms: u64) -> Self {
         Self {
             now: Cell::new(start_ms),
@@ -401,7 +392,6 @@ pub struct InMemoryContainerDriver {
 
 impl InMemoryContainerDriver {
     /// Empty driver.
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -916,8 +906,8 @@ mod tests {
         assert_eq!(helper.status, HelperStatus::BudgetExhausted);
         assert!(helper.is_terminal());
         // Budget kill tears down the container too — no orphan.
-        assert_eq!(pool.orphan_containers(), Vec::<String>::new());
-        assert_eq!(pool.driver().live_containers(), Vec::<String>::new());
+        assert!(pool.orphan_containers().is_empty());
+        assert!(pool.driver().live_containers().is_empty());
         // Terminal helpers refuse further steps.
         assert!(pool.record_step("helper-1", 1).is_err());
     }
@@ -945,7 +935,7 @@ mod tests {
             pool.get("helper-1").unwrap().status,
             HelperStatus::BudgetExhausted
         );
-        assert_eq!(pool.orphan_containers(), Vec::<String>::new());
+        assert!(pool.orphan_containers().is_empty());
     }
 
     #[test]
@@ -970,7 +960,7 @@ mod tests {
                 kind: BudgetKind::WallTime
             })
         );
-        assert_eq!(pool.orphan_containers(), Vec::<String>::new());
+        assert!(pool.orphan_containers().is_empty());
     }
 
     #[test]
@@ -1007,8 +997,8 @@ mod tests {
         assert_eq!(helper.status, HelperStatus::Cancelled);
         assert_eq!(helper.end_reason.as_deref(), Some("user asked to stop"));
         // Container destroyed: no orphan left in the driver.
-        assert_eq!(pool.driver().live_containers(), Vec::<String>::new());
-        assert_eq!(pool.orphan_containers(), Vec::<String>::new());
+        assert!(pool.driver().live_containers().is_empty());
+        assert!(pool.orphan_containers().is_empty());
         // Cancelling twice is an error, never a silent second cancel.
         assert!(pool.cancel("helper-1", "again").is_err());
         assert!(matches!(
@@ -1030,9 +1020,9 @@ mod tests {
         let cancelled = pool.cancel_all("parent run cancelled");
         assert_eq!(cancelled.len(), 3);
         assert_eq!(pool.live_count(), 0);
-        assert_eq!(pool.live_helpers(), Vec::<&HelperRun>::new());
-        assert_eq!(pool.driver().live_containers(), Vec::<String>::new());
-        assert_eq!(pool.orphan_containers(), Vec::<String>::new());
+        assert!(pool.live_helpers().is_empty());
+        assert!(pool.driver().live_containers().is_empty());
+        assert!(pool.orphan_containers().is_empty());
         for n in 1..=3 {
             let helper = pool.get(&format!("helper-{n}")).unwrap();
             assert_eq!(helper.status, HelperStatus::Cancelled);
@@ -1056,8 +1046,8 @@ mod tests {
             HelperStatus::Succeeded
         );
         assert_eq!(pool.get("helper-bad").unwrap().status, HelperStatus::Failed);
-        assert_eq!(pool.driver().live_containers(), Vec::<String>::new());
-        assert_eq!(pool.orphan_containers(), Vec::<String>::new());
+        assert!(pool.driver().live_containers().is_empty());
+        assert!(pool.orphan_containers().is_empty());
     }
 
     #[test]

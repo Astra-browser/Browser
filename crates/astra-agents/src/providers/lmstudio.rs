@@ -57,7 +57,6 @@ impl LmStudioProvider {
     }
 
     /// Override the retry policy.
-    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
@@ -102,7 +101,7 @@ impl ModelProvider for LmStudioProvider {
     ) -> Result<ChatResponse, ProviderError> {
         let http = self.http_request(req, false);
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay);
+            std::thread::sleep(delay)
         })?;
         response.error_for_status()?;
         parse_chat_response(&response.body)

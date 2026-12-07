@@ -35,7 +35,6 @@ pub enum TransportEvent {
 }
 
 /// Returns true for transport-internal heartbeat envelopes.
-#[must_use]
 pub fn is_heartbeat(env: &Envelope) -> bool {
     env.kind == Kind::Evt && env.name == HEARTBEAT_NAME
 }
@@ -43,7 +42,8 @@ pub fn is_heartbeat(env: &Envelope) -> bool {
 fn heartbeat_envelope() -> Envelope {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
     Envelope {
         v: PROTOCOL_VERSION,
         id: format!("hb-{now_ms}"),
@@ -92,7 +92,7 @@ struct PumpState {
 }
 
 impl PumpState {
-    fn fail(&self, err: &TransportError) {
+    fn fail(&self, err: TransportError) {
         *self.last_error.lock().expect("last_error poisoned") = Some(err.to_string());
         self.closed.store(true, Ordering::SeqCst);
     }
@@ -103,7 +103,6 @@ impl PumpState {
 /// Works over child stdio pipes (primary transport per D-31: spawn with
 /// [`Transport::spawn_split`] over the child's stdin/stdout) and over
 /// loopback TCP (tests and the D-31 fallback; see [`crate::loopback`]).
-#[derive(Debug)]
 pub struct Transport {
     outbound: mpsc::Sender<Envelope>,
     inbound: mpsc::Receiver<TransportEvent>,
@@ -199,17 +198,11 @@ impl Transport {
     }
 
     /// Time of the last inbound frame (including heartbeats).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal activity lock is poisoned.
-    #[must_use]
     pub fn last_activity(&self) -> Instant {
         *self.last_activity.lock().expect("last_activity poisoned")
     }
 
     /// Whether the transport has shut down (EOF, fatal error, closed).
-    #[must_use]
     pub fn is_closed(&self) -> bool {
         self.state.closed.load(Ordering::SeqCst)
             || self.shutdown.is_set()
@@ -217,11 +210,6 @@ impl Transport {
     }
 
     /// The last fatal pump error, if any.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal error lock is poisoned.
-    #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.state
             .last_error
@@ -290,7 +278,7 @@ async fn read_pump<R>(
             res = read.read(&mut chunk) => match res {
                 Ok(n) => n,
                 Err(e) => {
-                    state.fail(&TransportError::Io(e));
+                    state.fail(TransportError::Io(e));
                     return;
                 }
             },
@@ -306,7 +294,7 @@ async fn read_pump<R>(
         if buf.len() >= 4 {
             let len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
             if len > config.max_frame_bytes {
-                state.fail(&TransportError::FrameTooLarge(len, config.max_frame_bytes));
+                state.fail(TransportError::FrameTooLarge(len, config.max_frame_bytes));
                 break;
             }
         }
@@ -324,7 +312,7 @@ async fn read_pump<R>(
                     }
                 }
                 Err(proto_err) => {
-                    state.fail(&proto_err.into());
+                    state.fail(proto_err.into());
                     return;
                 }
             }
@@ -346,7 +334,7 @@ async fn write_pump<W>(
     {
         let frame = astra_proto::encode_frame(env);
         if let Err(e) = write.write_all(&frame).await {
-            state.fail(&TransportError::Io(e));
+            state.fail(TransportError::Io(e));
             return false;
         }
         true
@@ -410,7 +398,7 @@ async fn heartbeat_task(
             .expect("last_activity poisoned")
             .elapsed();
         if idle >= config.heartbeat_timeout {
-            state.fail(&TransportError::PeerTimeout(config.heartbeat_timeout));
+            state.fail(TransportError::PeerTimeout(config.heartbeat_timeout));
             // Best effort: the consumer may already be gone.
             let _ = inbound.try_send(TransportEvent::PeerTimeout);
             break;
@@ -536,7 +524,7 @@ mod tests {
                     timed_out = true;
                     break;
                 }
-                Ok(Some(TransportEvent::Message(_))) => {}
+                Ok(Some(TransportEvent::Message(_))) => continue,
                 _ => break,
             }
         }

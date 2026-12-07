@@ -93,7 +93,7 @@ fn inspect_adapts_a_real_mv3_package() {
         .limitations
         .iter()
         .any(|l| l.contains("side_panel") || l.contains("sidebar")));
-    assert_ne!(report.compatibility.apis, Vec::new());
+    assert!(!report.compatibility.apis.is_empty());
 }
 
 #[test]
@@ -323,20 +323,20 @@ fn arbitrary_bytes_never_panic_the_parsers() {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     for step in 0..768usize {
         state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        let len = usize::try_from((state >> 33) % 512).unwrap_or_default();
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let len = (state as usize >> 33) % 512;
         let mut buffer = vec![0u8; len];
         for byte in &mut buffer {
             state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            *byte = u8::try_from((state >> 33) % 256).unwrap_or_default();
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *byte = (state >> 33) as u8;
         }
         if step % 3 == 0 && buffer.len() >= 12 {
             buffer[..4].copy_from_slice(b"Cr24");
             buffer[4..8].copy_from_slice(&3u32.to_le_bytes());
-            let header = u32::try_from((buffer.len() - 12).min(64)).unwrap_or_default();
+            let header = (buffer.len() - 12).min(64) as u32;
             buffer[8..12].copy_from_slice(&header.to_le_bytes());
         }
         let _ = Crx::parse(&buffer);

@@ -37,7 +37,6 @@ pub struct McpPermissions {
 
 impl McpPermissions {
     /// Permit every tool.
-    #[must_use]
     pub fn all() -> Self {
         Self {
             allowed_tools: None,
@@ -45,7 +44,6 @@ impl McpPermissions {
     }
 
     /// Permit exactly `tools`.
-    #[must_use]
     pub fn only(tools: Vec<String>) -> Self {
         Self {
             allowed_tools: Some(tools),
@@ -53,7 +51,6 @@ impl McpPermissions {
     }
 
     /// Whether `tool` may be called.
-    #[must_use]
     pub fn allows(&self, tool: &str) -> bool {
         match &self.allowed_tools {
             None => true,
@@ -145,11 +142,11 @@ impl McpChannel for StdioMcpChannel {
         let (outcome, line) = rx.recv_timeout(MCP_READ_TIMEOUT).map_err(|_| {
             let _ = child.kill();
             let _ = child.wait();
-            ToolError::Timeout(u64::try_from(MCP_READ_TIMEOUT.as_millis()).unwrap_or(u64::MAX))
+            ToolError::Timeout(MCP_READ_TIMEOUT.as_millis() as u64)
         })?;
         let _ = child.wait();
         match outcome {
-            Ok(_) if line.trim().is_empty() => {
+            Ok(0) | Ok(_) if line.trim().is_empty() => {
                 Err(ToolError::Failed("MCP server closed stdout".to_owned()))
             }
             Ok(_) => parse_response(id, &line),
@@ -206,25 +203,16 @@ pub struct FakeChannel {
 
 impl FakeChannel {
     /// Empty fake (every request fails closed until scripted).
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Queue one reply for the next request.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the fake's internal mutex is poisoned.
     pub fn push(&self, result: Result<serde_json::Value, ToolError>) {
         self.results.lock().expect("fake lock").push_back(result);
     }
 
     /// Requests observed so far (`id`, `method`).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the fake's internal mutex is poisoned.
     pub fn seen(&self) -> Vec<(u64, String)> {
         self.seen.lock().expect("fake lock").clone()
     }
@@ -267,11 +255,11 @@ impl<C: McpChannel> McpListTools<C> {
 }
 
 impl<C: McpChannel> AgentTool for McpListTools<C> {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "mcp_list_tools"
     }
 
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "List the tools offered by one MCP server (JSON-RPC tools/list over stdio)."
     }
 
@@ -317,11 +305,11 @@ impl<C: McpChannel> McpCallTool<C> {
 }
 
 impl<C: McpChannel> AgentTool for McpCallTool<C> {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "mcp_call"
     }
 
-    fn description(&self) -> &'static str {
+    fn description(&self) -> &str {
         "Call one MCP server tool (JSON-RPC tools/call over stdio; permission-gated)."
     }
 

@@ -3,7 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 //! Firefox lists profiles in `profiles.ini`; each keeps bookmarks and history
-//! together in `places.sqlite`. Zen, Floorp, `LibreWolf` and Waterfox are built
+//! together in `places.sqlite`. Zen, Floorp, LibreWolf and Waterfox are built
 //! on Firefox and keep the same files in a tree of their own.
 
 use std::collections::{HashMap, HashSet};
@@ -314,13 +314,17 @@ pub(crate) fn bookmarks(profile: &Path) -> Result<Vec<ImportNode>, ImportError> 
     };
     let mut nodes = roots
         .get("toolbar_____")
-        .map_or_default(|id| tree.children(*id, 0));
+        .map(|id| tree.children(*id, 0))
+        .unwrap_or_default();
     for (guid, title) in [
         ("menu________", "Bookmarks Menu"),
         ("unfiled_____", "Other Bookmarks"),
         ("mobile______", "Mobile Bookmarks"),
     ] {
-        let inside = roots.get(guid).map_or_default(|id| tree.children(*id, 0));
+        let inside = roots
+            .get(guid)
+            .map(|id| tree.children(*id, 0))
+            .unwrap_or_default();
         if !inside.is_empty() {
             nodes.push(ImportNode::Folder {
                 title: title.into(),
@@ -378,10 +382,7 @@ pub(crate) fn history(
     )?;
     let visits = rows
         .query_map(
-            rusqlite::params![
-                since.saturating_mul(1_000_000),
-                i64::try_from(limit).unwrap_or(i64::MAX)
-            ],
+            rusqlite::params![since.saturating_mul(1_000_000), limit as i64],
             |row| {
                 Ok(ImportedVisit {
                     url: row.get(0)?,
@@ -479,7 +480,7 @@ mod tests {
             );
             assert!(profile_dir(&locations, Browser::Firefox, "Profiles/old.default").is_ok());
             assert!(profile_dir(&locations, Browser::Firefox, "../../etc").is_err());
-            assert_eq!(profiles(&locations, Browser::Zen), [] as [Profile; 0]);
+            assert!(profiles(&locations, Browser::Zen).is_empty());
         }
     }
 

@@ -142,7 +142,6 @@ pub struct StaticSkillLoader {
 
 impl StaticSkillLoader {
     /// New loader over a fixed set of manifests.
-    #[must_use]
     pub fn new(skills: Vec<SkillManifest>) -> Self {
         Self { skills }
     }

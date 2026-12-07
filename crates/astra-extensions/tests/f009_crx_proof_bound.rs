@@ -41,7 +41,7 @@ fn read_varint(buf: &[u8], at: &mut usize) -> u64 {
     loop {
         let byte = buf[*at];
         *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
+        value |= ((byte & 0x7f) as u64) << shift;
         if byte & 0x80 == 0 {
             return value;
         }
@@ -61,7 +61,7 @@ fn fields(buf: &[u8]) -> Vec<(u64, Vec<u8>)> {
                 read_varint(buf, &mut at);
             }
             2 => {
-                let len = usize::try_from(read_varint(buf, &mut at)).expect("length fits usize");
+                let len = read_varint(buf, &mut at) as usize;
                 out.push((field, buf[at..at + len].to_vec()));
                 at += len;
             }
@@ -88,11 +88,7 @@ fn crx3(header: &[u8], zip: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"Cr24");
     bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(
-        &u32::try_from(header.len())
-            .expect("header fits u32")
-            .to_le_bytes(),
-    );
+    bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
     bytes.extend_from_slice(header);
     bytes.extend_from_slice(zip);
     bytes

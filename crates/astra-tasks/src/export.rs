@@ -28,7 +28,6 @@
 //! import.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -185,12 +184,11 @@ impl Tasks {
         let mut lists: Vec<&TaskListExport> = bundle.lists.iter().collect();
         lists.sort_by_key(|list| (list.position, list.uuid.clone()));
         for list in lists {
-            let _ = writeln!(out, "\n## {}", list.title);
-            let _ = writeln!(
-                out,
-                "<!-- astra:list uuid=\"{}\" position=\"{}\" -->",
+            out.push_str(&format!("\n## {}\n", list.title));
+            out.push_str(&format!(
+                "<!-- astra:list uuid=\"{}\" position=\"{}\" -->\n",
                 list.uuid, list.position
-            );
+            ));
             let kids = top_by_list
                 .get(&Some(list.uuid.clone()))
                 .map_or(&[][..], |v| v);
@@ -404,27 +402,25 @@ fn write_task_markdown(out: &mut String, all: &[TaskExport], task: &TaskExport, 
     };
     let list = task.list_uuid.as_deref().unwrap_or("-");
     let parent = task.parent_uuid.as_deref().unwrap_or("-");
-    let _ = writeln!(
-        out,
-        "{pad}- [{mark}] {} <!-- astra:task uuid=\"{}\" list=\"{list}\" parent=\"{parent}\" due=\"{}\" priority=\"{}\" pos=\"{}\" completed=\"{}\" -->",
+    out.push_str(&format!(
+        "{pad}- [{mark}] {} <!-- astra:task uuid=\"{}\" list=\"{list}\" parent=\"{parent}\" due=\"{}\" priority=\"{}\" pos=\"{}\" completed=\"{}\" -->\n",
         one_line(&task.title),
         task.uuid,
         opt_num(task.due_at),
         task.priority,
         task.position,
         opt_num(task.completed_at),
-    );
+    ));
     for line in task.notes.lines() {
         let escaped = escape_note_line(line);
-        let _ = writeln!(out, "{pad}  {escaped}");
+        out.push_str(&format!("{pad}  {escaped}\n"));
     }
     for link in &task.links {
-        let _ = writeln!(
-            out,
-            "{pad}  Link: [{}]({})",
+        out.push_str(&format!(
+            "{pad}  Link: [{}]({})\n",
             one_line(&link.title),
             link.url
-        );
+        ));
     }
     let mut kids: Vec<&TaskExport> = all
         .iter()
@@ -491,7 +487,7 @@ fn opt_uuid(raw: Option<&String>) -> Option<String> {
 
 fn opt_num_parse(raw: Option<&String>) -> Result<Option<i64>, TasksError> {
     match raw.map(String::as_str) {
-        None | Some("-" | "") => Ok(None),
+        None | Some("-") | Some("") => Ok(None),
         Some(text) => text
             .parse::<i64>()
             .map(Some)
@@ -740,7 +736,8 @@ fn push_note(notes: &mut String, line: &str) {
 fn now_utc() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

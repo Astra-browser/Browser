@@ -142,7 +142,6 @@ impl Plan {
     }
 
     /// Next pending step, if any.
-    #[must_use]
     pub fn next_pending(&self) -> Option<&PlanStep> {
         self.steps
             .iter()

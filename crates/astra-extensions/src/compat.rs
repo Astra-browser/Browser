@@ -1,4 +1,4 @@
-/* This Source Code Form is subject to the terms of the Mozilla Public
+﻿/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
@@ -142,10 +142,7 @@ const PARTIAL: &[(&str, &str, &str)] = &[
 /// Namespaces the engine does not implement. A call throws unless the
 /// compatibility prelude supplies a mapping (sidePanel is adapted).
 const UNSUPPORTED: &[(&str, &str)] = &[
-    (
-        "debugger",
-        "no chrome.debugger implementation in this Gecko build",
-    ),
+    ("debugger", "no chrome.debugger implementation in this Gecko build"),
     (
         "desktopCapture",
         "no desktop capture picker API in this build",
@@ -184,7 +181,6 @@ const ADAPTED: &[(&str, &str)] = &[(
     "mapped to the engine sidebar (sidebar_action) by the compatibility prelude",
 )];
 
-#[must_use]
 pub fn support_for(namespace: &str, member: Option<&str>) -> (ApiSupport, String) {
     if let Some(member) = member {
         if let Some((_, _, reason)) = PARTIAL
@@ -194,10 +190,7 @@ pub fn support_for(namespace: &str, member: Option<&str>) -> (ApiSupport, String
             return (ApiSupport::Partial, (*reason).into());
         }
         if namespace == "identity" && member == "getAuthToken" {
-            return (
-                ApiSupport::Partial,
-                "not implemented by this Gecko build".into(),
-            );
+            return (ApiSupport::Partial, "not implemented by this Gecko build".into());
         }
     }
     if let Some((_, reason)) = UNSUPPORTED.iter().find(|(ns, _)| *ns == namespace) {
@@ -234,7 +227,6 @@ fn is_ident(byte: u8) -> bool {
 /// Find `chrome.<ns>.<member>` / `browser.<ns>.<member>` tokens. The scanner
 /// only takes the first two segments; deeper members are events and do not
 /// change the support verdict.
-#[must_use]
 pub fn scan_apis(files: &BTreeMap<String, Vec<u8>>) -> Vec<ApiUse> {
     let mut uses: BTreeMap<(String, Option<String>), (usize, BTreeSet<String>)> = BTreeMap::new();
     for (path, bytes) in files {
@@ -319,7 +311,6 @@ fn read_ident_after_dot(bytes: &[u8], from: usize) -> (Option<String>, usize) {
 }
 
 /// Build the review's API findings, bounded to the first 80 families.
-#[must_use]
 pub fn findings(uses: &[ApiUse]) -> Vec<ApiFinding> {
     uses.iter()
         .take(80)
@@ -337,7 +328,6 @@ pub fn findings(uses: &[ApiUse]) -> Vec<ApiFinding> {
 }
 
 /// Whether this package needs the compatibility prelude.
-#[must_use]
 pub fn needs_prelude(
     kind: crate::manifest::ManifestKind,
     uses: &[ApiUse],
@@ -523,7 +513,6 @@ pub const PRELUDE: &str = r#"/* Astra Chrome compatibility prelude (generated). 
 
 /// Escape a path for embedding in a generated module. Kept for the importer
 /// expansion path.
-#[must_use]
 pub fn js_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');

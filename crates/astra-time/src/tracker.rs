@@ -30,7 +30,6 @@ pub struct ActivityEvent {
 
 impl ActivityEvent {
     /// Builds an event; empty URLs canonicalize to `""` and are ignored.
-    #[must_use]
     pub fn new(url: &str, title: &str, at_secs: i64, active: bool) -> Self {
         Self {
             url: url.to_string(),
@@ -52,7 +51,6 @@ pub struct TimeTracker {
 
 impl TimeTracker {
     /// Empty tracker with no history.
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -79,14 +77,12 @@ impl TimeTracker {
     }
 
     /// Accumulated seconds for a host or URL (canonicalized). Zero when unseen.
-    #[must_use]
     pub fn total_for(&self, host_or_url: &str) -> i64 {
         let key = canonical_host(host_or_url);
         self.totals.get(&key).copied().unwrap_or(0)
     }
 
     /// All per-site totals, sorted by host for stable output.
-    #[must_use]
     pub fn totals(&self) -> Vec<(String, i64)> {
         let mut out: Vec<(String, i64)> = self
             .totals
@@ -98,7 +94,6 @@ impl TimeTracker {
     }
 
     /// Grand total across all sites.
-    #[must_use]
     pub fn grand_total(&self) -> i64 {
         self.totals.values().sum()
     }

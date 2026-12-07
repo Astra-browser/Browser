@@ -91,7 +91,6 @@ pub fn listener_addr(listener: &TcpListener) -> TransportResult<std::net::Socket
 }
 
 /// Test/fast default: tight heartbeats so timeout tests run in milliseconds.
-#[must_use]
 pub fn test_config() -> TransportConfig {
     TransportConfig {
         heartbeat_interval: Duration::from_millis(10),
@@ -136,13 +135,15 @@ mod tests {
         let server_token = crate::generate_token();
         let server = tokio::spawn(async move { accept(listener, &server_token, &cfg).await });
         let cfg2 = test_config();
-        let Err(err) = connect(addr, &crate::generate_token(), &cfg2).await else {
-            panic!("connect with wrong token must fail");
+        let err = match connect(addr, &crate::generate_token(), &cfg2).await {
+            Err(e) => e,
+            Ok(_) => panic!("connect with wrong token must fail"),
         };
         assert!(matches!(err, TransportError::AuthRejected(_)));
         // Server side also fails (client's token does not match).
-        let Err(server_err) = server.await.unwrap() else {
-            panic!("accept with wrong token must fail");
+        let server_err = match server.await.unwrap() {
+            Err(e) => e,
+            Ok(_) => panic!("accept with wrong token must fail"),
         };
         assert!(matches!(server_err, TransportError::AuthRejected(_)));
     }

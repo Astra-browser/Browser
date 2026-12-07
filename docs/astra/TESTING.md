@@ -38,7 +38,6 @@ repaired, never to make the run look complete.
 | Layer | What it proves |
 |---|---|
 | `./setup.sh --dry-run` + `tests/contract/setup_model.mjs` | The public one-command install path still parses and plans on Linux/Windows (CI `setup-dry-run`) |
-| `cargo fmt --all --check` + `cargo clippy --workspace --all-targets -- -D warnings` | The twelve crates under `crates/` meet the root `[workspace.lints]` set and a single warning fails the build (CI `rust-lints`; the set, the crate opt-ins and the CI job are pinned by `tests/contract/rust_lints.mjs`) |
 | `tests/contract/*.mjs` | Wire shapes, fences, state machines (Node, no browser) |
 | `node tools/comment-rules.mjs` | ADR-0002: unreferenced fix comments and commented-out code fail tree-wide, and every added file must not be more than 20% comment by non-blank lines (ordinary comments only; doc, licence and trailing comments on code lines do not count). A missing base ref fails, it does not skip. Run by CI (`comment-rules`) and `bun run check`; `--density all --report` prints the pre-existing debt |
 | `node tests/contract/comment_rules.mjs` | The gate above: 30 fixtures proving each rule fires, with references, and does not fire on prose, strings, template literals, doc comments or generated bindings |

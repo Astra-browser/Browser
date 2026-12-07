@@ -158,7 +158,6 @@ impl AgentRun {
     }
 
     /// True once the run reached a terminal state.
-    #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self.status,
@@ -185,7 +184,6 @@ pub enum LoopOutcome {
 /// then [`AgentLoop::advance`] records caller-supplied summaries (assigning
 /// sequence numbers itself) so the state machine and budget accounting are
 /// testable in isolation.
-#[derive(Debug)]
 pub struct AgentLoop {
     run: AgentRun,
     steps: StepStream,
@@ -208,13 +206,11 @@ impl AgentLoop {
     }
 
     /// Borrow the run record.
-    #[must_use]
     pub fn run(&self) -> &AgentRun {
         &self.run
     }
 
     /// Borrow the step stream.
-    #[must_use]
     pub fn steps(&self) -> &StepStream {
         &self.steps
     }

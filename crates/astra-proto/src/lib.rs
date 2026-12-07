@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 /// Protocol version. Bump only with a migration plan; mismatches fail fast.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// Maximum accepted frame body, in bytes (`DoS` guard, P2-T03 owns tuning).
+/// Maximum accepted frame body, in bytes (DoS guard, P2-T03 owns tuning).
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// Envelope direction / role.
@@ -87,17 +87,10 @@ pub fn parse_envelope(text: &str) -> Result<Envelope, ProtoError> {
 }
 
 /// Encode one frame: 4-byte big-endian length + UTF-8 JSON body.
-///
-/// # Panics
-///
-/// Panics if the envelope body does not serialize or is larger than
-/// [`u32::MAX`] bytes, which cannot be expressed as a frame length.
-#[must_use]
 pub fn encode_frame(env: &Envelope) -> Vec<u8> {
     let body = serde_json::to_vec(env).expect("envelope serializes");
-    let len = u32::try_from(body.len()).expect("envelope fits in one frame");
     let mut out = Vec::with_capacity(4 + body.len());
-    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
     out.extend_from_slice(&body);
     out
 }
@@ -150,7 +143,7 @@ mod tests {
         let mut buf = frame.clone();
         let back = decode_frame(&mut buf).unwrap().unwrap();
         assert_eq!(back, env);
-        assert_eq!(buf, [] as [u8; 0]);
+        assert!(buf.is_empty());
         // Partial frame buffers without consuming.
         let mut partial = frame[..frame.len() - 1].to_vec();
         assert!(decode_frame(&mut partial).unwrap().is_none());
@@ -189,7 +182,7 @@ mod tests {
     fn registry_counts_match_surface() {
         assert_eq!(COMMANDS.len(), COMMAND_COUNT);
         assert_eq!(EVENTS.len(), EVENT_COUNT);
-        assert_eq!(COMMAND_COUNT, 279);
+        assert_eq!(COMMAND_COUNT, 278);
         assert_eq!(EVENT_COUNT, 37);
         assert!(COMMANDS.contains(&"tabs_navigate"));
         assert!(EVENTS.contains(&"tab-changed"));

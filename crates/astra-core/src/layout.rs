@@ -77,7 +77,6 @@ impl SlotLayout {
 
 impl SplitLayout {
     /// A single empty pane — the default arrangement, mirrors S-01 `single`.
-    #[must_use]
     pub fn single() -> Self {
         Self {
             version: LAYOUT_SNAPSHOT_VERSION,
@@ -89,7 +88,6 @@ impl SplitLayout {
     /// CSS-grid variant for the current slot count (mirrors S-01 `layoutFor`
     /// and `slots.css` `[data-layout=...]`): 1 → `single`, 2 → `cols-2`,
     /// 3/4 → `grid-2x2`.
-    #[must_use]
     pub fn variant(&self) -> &'static str {
         match self.slots.len() {
             0 | 1 => "single",
@@ -98,7 +96,6 @@ impl SplitLayout {
         }
     }
 
-    #[must_use]
     pub fn slot(&self, id: &str) -> Option<&SlotLayout> {
         self.slots.iter().find(|s| s.slot_id == id)
     }
@@ -110,17 +107,13 @@ impl SplitLayout {
     /// Split the focused (or first) pane to show `tab_id`, up to
     /// [`MAX_SPLIT_SLOTS`] slots. The new slot becomes active; every slot's
     /// share is re-equalised so the axis still sums to 1.0.
-    ///
-    /// # Panics
-    ///
-    /// Panics only if the slot just pushed is missing.
     pub fn open_split(&mut self, tab_id: Option<String>) -> Result<&SlotLayout, LayoutError> {
         if self.slots.len() >= MAX_SPLIT_SLOTS {
             return Err(LayoutError::Invalid(format!(
                 "at most {MAX_SPLIT_SLOTS} split slots"
             )));
         }
-        let n = i64::try_from(self.slots.len()).unwrap_or(i64::MAX);
+        let n = self.slots.len() as i64;
         let slot_id = format!("slot-{}", n + 1);
         let mut slot = SlotLayout::fresh(&slot_id, n, 0.0);
         slot.astra_tab_id = tab_id;
@@ -145,7 +138,7 @@ impl SplitLayout {
             return Ok(());
         }
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            slot.position = i64::try_from(i).unwrap_or(i64::MAX);
+            slot.position = i as i64;
         }
         self.equalise_ratios();
         if self.active_slot_id.as_deref() == Some(slot_id) {
@@ -185,7 +178,7 @@ impl SplitLayout {
             } else if old_rest > 0.0 {
                 slot.ratio = slot.ratio / old_rest * rest;
             } else {
-                slot.ratio = rest / f64::from(u32::try_from(sibling_count).unwrap_or(u32::MAX));
+                slot.ratio = rest / sibling_count as f64;
             }
         }
         Ok(())
@@ -197,16 +190,20 @@ impl SplitLayout {
         if a == b {
             return Ok(());
         }
-        let (Some(ia), Some(ib)) = (
+        let (ia, ib) = match (
             self.slots.iter().position(|s| s.slot_id == a),
             self.slots.iter().position(|s| s.slot_id == b),
-        ) else {
-            return Err(LayoutError::Invalid(format!(
-                "unknown slot in swap {a} <-> {b}"
-            )));
+        ) {
+            (Some(ia), Some(ib)) => (ia, ib),
+            _ => {
+                return Err(LayoutError::Invalid(format!(
+                    "unknown slot in swap {a} <-> {b}"
+                )))
+            }
         };
-        let tmp = self.slots[ia].astra_tab_id.take();
-        self.slots[ia].astra_tab_id = std::mem::replace(&mut self.slots[ib].astra_tab_id, tmp);
+        let tmp = self.slots[ia].astra_tab_id.clone();
+        self.slots[ia].astra_tab_id = self.slots[ib].astra_tab_id.clone();
+        self.slots[ib].astra_tab_id = tmp;
         Ok(())
     }
 
@@ -292,7 +289,6 @@ impl SplitLayout {
     }
 
     /// Display order for equality checks: `(slot_id, tab_id)` by position.
-    #[must_use]
     pub fn organisation_view(&self) -> Vec<(String, Option<String>)> {
         let mut slots = self.slots.clone();
         slots.sort_by_key(|s| s.position);
@@ -303,7 +299,7 @@ impl SplitLayout {
     }
 
     fn equalise_ratios(&mut self) {
-        let share = 1.0 / f64::from(u32::try_from(self.slots.len()).unwrap_or(u32::MAX));
+        let share = 1.0 / self.slots.len() as f64;
         for slot in &mut self.slots {
             slot.ratio = share;
         }
@@ -312,7 +308,6 @@ impl SplitLayout {
 
 /// Free function mirroring the model for callers that only need the grid
 /// variant (kept next to the S-01 `layoutFor` naming for greppability).
-#[must_use]
 pub fn layout_for(visible_count: usize) -> &'static str {
     match visible_count {
         0 | 1 => "single",

@@ -68,19 +68,17 @@ impl From<std::io::Error> for PackageError {
 
 /// The parts of a package the analyzers need. `scan` is bounded; files over
 /// the per-file limit are read up to the limit and marked truncated.
-#[derive(Debug)]
 pub struct PackageScan {
     pub summary: PackageSummary,
     pub manifest: Vec<u8>,
     /// `.js`, `.mjs`, `.cjs`, `.html`, `.htm` files, bounded.
     pub scan: BTreeMap<String, Vec<u8>>,
     pub truncated: Vec<String>,
-    /// `.json` rule resources (`declarative_net_request`), bounded.
+    /// `.json` rule resources (declarative_net_request), bounded.
     pub rule_resources: Vec<(String, Vec<u8>)>,
 }
 
 impl PackageScan {
-    #[must_use]
     pub fn manifest_text(&self) -> String {
         String::from_utf8_lossy(&self.manifest).into_owned()
     }
@@ -116,7 +114,7 @@ pub fn safe_name(name: &str) -> Result<String, PackageError> {
 }
 
 fn looks_like_symlink(mode: Option<u32>) -> bool {
-    matches!(mode, Some(mode) if mode & 0o170_000 == 0o120_000)
+    matches!(mode, Some(mode) if mode & 0o170000 == 0o120000)
 }
 
 /// Read a ZIP from memory, enforce every structural limit, and keep only the
@@ -179,7 +177,7 @@ pub fn scan_zip(bytes: &[u8]) -> Result<PackageScan, PackageError> {
             if size > MAX_MANIFEST {
                 return Err(PackageError::ManifestTooLarge);
             }
-            let mut data = Vec::with_capacity(usize::try_from(size).unwrap_or_default());
+            let mut data = Vec::with_capacity(size as usize);
             entry.read_to_end(&mut data)?;
             manifest = Some(data);
             continue;

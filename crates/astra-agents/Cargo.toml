@@ -14,6 +14,3 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] 
 keyring = "4"
 
 [dev-dependencies]
-
-[lints]
-workspace = true

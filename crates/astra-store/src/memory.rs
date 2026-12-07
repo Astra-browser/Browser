@@ -112,7 +112,7 @@ pub struct RankedHistory {
     pub rank: f64,
 }
 
-fn decode_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
+fn decode_record(row: &rusqlite::Row) -> rusqlite::Result<MemoryRecord> {
     Ok(MemoryRecord {
         id: row.get(0)?,
         uuid: row.get(1)?,
@@ -149,19 +149,6 @@ fn count_occurrences(haystack: &str, needle: &str) -> usize {
         from += pos + ndl.len();
     }
     count
-}
-
-fn count_score(count: usize) -> f64 {
-    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
-}
-
-fn recency_score(value: i64) -> f64 {
-    let magnitude = f64::from(u32::try_from(value.unsigned_abs()).unwrap_or(u32::MAX));
-    if value < 0 {
-        -magnitude
-    } else {
-        magnitude
-    }
 }
 
 impl Store {
@@ -360,9 +347,9 @@ impl Store {
             .map_err(StoreError::from)?
             .into_iter()
             .map(|record| {
-                let rank = 10.0 * count_score(count_occurrences(&record.content, query))
-                    + 2.0 * count_score(count_occurrences(&record.scope, query))
-                    + recency_score(record.updated_at) / 1e12;
+                let rank = 10.0 * count_occurrences(&record.content, query) as f64
+                    + 2.0 * count_occurrences(&record.scope, query) as f64
+                    + (record.updated_at as f64) / 1e12;
                 MemoryHit { record, rank }
             })
             .collect();
@@ -418,9 +405,9 @@ impl Store {
             .map_err(StoreError::from)?
             .into_iter()
             .map(|mut hit| {
-                hit.rank = 10.0 * count_score(count_occurrences(&hit.title, query))
-                    + 3.0 * count_score(count_occurrences(&hit.url, query))
-                    + recency_score(hit.visit_time) / 1e12;
+                hit.rank = 10.0 * count_occurrences(&hit.title, query) as f64
+                    + 3.0 * count_occurrences(&hit.url, query) as f64
+                    + (hit.visit_time as f64) / 1e12;
                 hit
             })
             .collect();
@@ -469,7 +456,7 @@ mod tests {
     fn memory_crud_round_trip() {
         let store = migrated();
         let row = store.memory_create("global", "prefers dark mode").unwrap();
-        assert_ne!(row.uuid, "");
+        assert!(!row.uuid.is_empty());
 
         let fetched = store.memory_get(&row.uuid).unwrap().unwrap();
         assert_eq!(fetched, row);
@@ -481,7 +468,7 @@ mod tests {
         let listed = store.memory_list(None, 10).unwrap();
         assert_eq!(listed.len(), 2);
         let scoped = store.memory_list(Some("site"), 10).unwrap();
-        assert_eq!(scoped, Vec::new());
+        assert!(scoped.is_empty());
 
         let updated = store
             .memory_update(&row.uuid, "prefers light mode")
@@ -539,7 +526,7 @@ mod tests {
             0
         );
         assert_eq!(store.memory_search("keyboards", None, 1).unwrap().len(), 1);
-        assert_eq!(store.memory_search("   ", None, 10).unwrap(), Vec::new());
+        assert!(store.memory_search("   ", None, 10).unwrap().is_empty());
         // Literal wildcards never become wildcards.
         store
             .memory_create("global", "100% coverage_score")
@@ -556,11 +543,8 @@ mod tests {
 
         // Via the API: every read path is blind to the row.
         assert!(store.memory_get(&row.uuid).unwrap().is_none());
-        assert_eq!(store.memory_list(None, 10).unwrap(), Vec::new());
-        assert_eq!(
-            store.memory_search("hunter2", None, 10).unwrap(),
-            Vec::new()
-        );
+        assert!(store.memory_list(None, 10).unwrap().is_empty());
+        assert!(store.memory_search("hunter2", None, 10).unwrap().is_empty());
 
         // Via raw SQL: no row, no tombstone, nothing to resurrect.
         {
@@ -624,6 +608,6 @@ mod tests {
             store.history_search_ranked("keyboards", 1).unwrap().len(),
             1
         );
-        assert_eq!(store.history_search_ranked("  ", 10).unwrap(), Vec::new());
+        assert!(store.history_search_ranked("  ", 10).unwrap().is_empty());
     }
 }

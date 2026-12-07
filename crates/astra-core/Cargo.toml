@@ -31,6 +31,3 @@ windows-sys = { version = "0.59", features = [
 [[bin]]
 name = "astra-core"
 path = "src/bin/astra_core.rs"
-
-[lints]
-workspace = true

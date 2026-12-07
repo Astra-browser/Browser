@@ -54,14 +54,12 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    #[must_use]
     pub fn new() -> Self {
         Self {
             bindings: default_bindings(),
         }
     }
 
-    #[must_use]
     pub fn entries(&self) -> Vec<KeymapEntry> {
         let mut entries: Vec<KeymapEntry> = self
             .bindings

@@ -126,7 +126,6 @@ impl ToolResult {
     }
 
     /// True when the tool reported success.
-    #[must_use]
     pub fn is_ok(&self) -> bool {
         self.error.is_none()
     }
@@ -202,7 +201,6 @@ pub struct ToolCallLedger {
 
 impl ToolCallLedger {
     /// Empty ledger.
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -218,13 +216,11 @@ impl ToolCallLedger {
     }
 
     /// Calls recorded for `tool`, if any.
-    #[must_use]
     pub fn get(&self, tool: &str) -> Option<u64> {
         self.counts.get(tool).copied()
     }
 
     /// Calls recorded across all tools.
-    #[must_use]
     pub fn total(&self) -> u64 {
         self.counts.values().copied().sum()
     }
@@ -238,17 +234,8 @@ pub struct ToolRegistry {
     tools: HashMap<String, Box<dyn AgentTool>>,
 }
 
-impl std::fmt::Debug for ToolRegistry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ToolRegistry")
-            .field("tools", &self.names())
-            .finish()
-    }
-}
-
 impl ToolRegistry {
     /// Empty registry.
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -259,7 +246,6 @@ impl ToolRegistry {
     }
 
     /// Registered tool names, sorted.
-    #[must_use]
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.tools.keys().cloned().collect();
         names.sort();
@@ -268,7 +254,6 @@ impl ToolRegistry {
 
     /// Provider-layer definitions (`name` / `description` / JSON-Schema
     /// parameters) for every registered tool.
-    #[must_use]
     pub fn definitions(&self) -> Vec<crate::providers::ToolDefinition> {
         let mut defs: Vec<crate::providers::ToolDefinition> = self
             .tools
@@ -302,11 +287,11 @@ mod tests {
     struct NoopTool;
 
     impl AgentTool for NoopTool {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "noop"
         }
 
-        fn description(&self) -> &'static str {
+        fn description(&self) -> &str {
             "does nothing, for tests"
         }
 
