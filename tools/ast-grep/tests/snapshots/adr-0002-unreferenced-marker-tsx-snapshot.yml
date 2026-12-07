@@ -1,5 +1,11 @@
 id: adr-0002-unreferenced-marker-tsx
 snapshots:
+  "// TODO(#125): tracked\n":
+    labels:
+    - source: "// TODO(#125): tracked"
+      style: primary
+      start: 0
+      end: 22
   "// TODO: untracked\n":
     labels:
     - source: "// TODO: untracked"

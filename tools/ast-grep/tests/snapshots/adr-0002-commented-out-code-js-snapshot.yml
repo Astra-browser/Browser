@@ -6,3 +6,15 @@ snapshots:
       style: primary
       start: 0
       end: 17
+  "// export { first };\n":
+    labels:
+    - source: // export { first };
+      style: primary
+      start: 0
+      end: 20
+  "// import { first } from './first';\n":
+    labels:
+    - source: // import { first } from './first';
+      style: primary
+      start: 0
+      end: 35

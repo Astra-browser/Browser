@@ -6,5 +6,3 @@ rule:
   all:
     - kind: comment
     - regex: '(?i)\b(?:TODO|FIXME|HACK|XXX|workaround|quick[-\s]?fix|for[-\s]now)\b'
-    - not:
-        regex: '(?m)^[^\n]*(?:#\d+|https?://\S+|[\w./-]+\.md\b)[^\n]*$'

@@ -1,12 +1,10 @@
 id: adr-0002-unreferenced-marker-ts
 valid:
   - |
-    // TODO(#125): tracked
-  - |
-    // TODO: see https://example.test/plan
-  - |
-    // HACK: docs/astra/STATE.md owns it
+    // this explains the code
 invalid:
+  - |
+    // TODO(#125): tracked
   - |
     // TODO: untracked
   - |

@@ -106,4 +106,85 @@ check(
   JSON.stringify(pythonFindings),
 );
 
+const double = fixture(
+  "src/double.ts",
+  'const a = value as unknown as Row;\nconst b = value as /* boundary */ unknown as Row;\nconst c = "as unknown as" as const;\n',
+);
+const doubleFindings = scanFiles({ files: [double], rules: ["adr-0001-"] });
+check(
+  "a comment between the assertions does not hide the double assertion",
+  doubleFindings.filter((finding) => finding.rule === "as unknown as").length === 2 &&
+    !doubleFindings.some((finding) => finding.line === 3),
+  JSON.stringify(doubleFindings),
+);
+
+const mixed = fixture(
+  "src/mixed.ts",
+  "/*\n * TODO(#125): repair parser\n * FIXME: remove temporary retry loop\n */\n",
+);
+const mixedFindings = scanFiles({ files: [mixed], rules: ["adr-0002-"] });
+check(
+  "a reference on one marker does not exempt the next marker line",
+  mixedFindings.length === 1 && mixedFindings[0].line === 3,
+  JSON.stringify(mixedFindings),
+);
+
+const imports = fixture(
+  "src/imports.ts",
+  "// import { first } from './first';\n// export { first };\n",
+);
+check(
+  "commented-out imports and exports fire",
+  scanFiles({ files: [imports], rules: ["adr-0002-"] }).length === 2,
+);
+
+const proseBlock = fixture(
+  "src/prose.ts",
+  "/*\n * This explains the parser.\n * const old = 1;\n */\n",
+);
+check(
+  "commented-out code after prose inside a block comment fires",
+  scanFiles({ files: [proseBlock], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "commented-out-code",
+  ),
+);
+
+const styled = fixture("src/Styled.svelte", "<style>\n  /* TODO: remove this */\n</style>\n");
+check(
+  "a Svelte style comment reaches the ADR-0002 scan",
+  scanFiles({ files: [styled], rules: ["adr-0002-"] }).some(
+    (finding) => finding.rule === "unreferenced-marker" && finding.line === 2,
+  ),
+);
+
+const emoji = fixture(
+  "src/Emoji.svelte",
+  "\u{1F600}\n<script lang=\"ts\">\nconst value: any = 1;\n</script>\n",
+);
+const emojiFindings = scanFiles({ files: [emoji], rules: ["adr-0001-"] });
+check(
+  "a supplementary character before the script keeps the reported line",
+  emojiFindings.some((finding) => finding.rule === "any" && finding.line === 3),
+  JSON.stringify(emojiFindings),
+);
+
+const regex = fixture(
+  "src/Regex.svelte",
+  "<p>{/[}]/.test(value) /* TODO: remove this */}</p>\n",
+);
+const regexFindings = scanFiles({ files: [regex], rules: ["adr-0002-"] });
+check(
+  "a regex literal brace does not end the expression before its comment",
+  regexFindings.some((finding) => finding.rule === "unreferenced-marker"),
+  JSON.stringify(regexFindings),
+);
+
+const snippet = fixture("src/Snippet.svelte", "{#snippet cell(item: any)}<p>{item}</p>{/snippet}\n");
+const snippetFindings = scanFiles({ files: [snippet], rules: ["adr-0001-"] });
+check(
+  "a typed Svelte snippet parameter fires",
+  snippetFindings.some((finding) => finding.rule === "any" && finding.line === 1),
+  JSON.stringify(snippetFindings),
+);
+
 finish("ast_grep_rules");

@@ -14,9 +14,14 @@ Run the rules and their fixtures:
 
 ```sh
 node tools/no-any.mjs
-node tools/comment-rules.mjs
+git fetch origin main
+node tools/comment-rules.mjs --base origin/main
 node tools/ast-grep/test.mjs
 ```
+
+`comment-rules.mjs` defaults to a density scope against a base ref. Pass
+`--base <the branch this change targets>` (fetch it first), or `--density off`
+to skip the ratio while keeping the marker and commented-out-code rules.
 
 `tools/comment-rules.mjs` keeps the 20% comment-density ratio because it is a
 per-file ratio, not an AST shape. Everything else is an ast-grep rule with a

@@ -224,5 +224,14 @@ check("a harmless trailing shell note passes", shellString.status === 0, report(
 const unknown = spawnSync(process.execPath, [TOOL, "--nope"], { encoding: "utf8" });
 check("an unknown flag is a usage error", unknown.status !== 0, report(unknown));
 
+const relativeParent = mkdtempSync(join(tmpdir(), "comment-rules-cwd-"));
+mkdirSync(join(relativeParent, "tree", "src"), { recursive: true });
+writeFileSync(join(relativeParent, "tree", "src", "a.ts"), "// TODO: unreferenced\n");
+const relativeRoot = spawnSync(process.execPath, [TOOL, "--root", "tree", "--density", "off"], {
+  cwd: relativeParent,
+  encoding: "utf8",
+});
+check("a relative --root is resolved from the caller's cwd", relativeRoot.status === 1, report(relativeRoot));
+
 summary("comment_rules");
 process.exitCode = exitCode();

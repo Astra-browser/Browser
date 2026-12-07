@@ -1,8 +1,30 @@
 id: adr-0001-as-unknown-as-ts
 snapshots:
+  "const el = value as /* boundary */ unknown as Row;\n":
+    labels:
+    - source: value as /* boundary */ unknown as Row
+      style: primary
+      start: 11
+      end: 49
+    - source: unknown
+      style: secondary
+      start: 35
+      end: 42
+    - source: value as /* boundary */ unknown
+      style: secondary
+      start: 11
+      end: 42
   "const el = value as unknown as Row;\n":
     labels:
     - source: value as unknown as Row
       style: primary
       start: 11
       end: 34
+    - source: unknown
+      style: secondary
+      start: 20
+      end: 27
+    - source: value as unknown
+      style: secondary
+      start: 11
+      end: 27

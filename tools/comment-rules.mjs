@@ -27,7 +27,7 @@
 // do not count toward density.
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanFiles } from "./ast-grep/scan.mjs";
 
@@ -348,7 +348,7 @@ function parseArgs(argv) {
 
 function main(argv) {
   const options = parseArgs(argv);
-  const root = options.root;
+  const root = resolve(options.root);
   const files = walk(root).sort();
   const findings = [];
   let added = null;

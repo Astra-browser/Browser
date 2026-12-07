@@ -5,3 +5,7 @@ valid:
 invalid:
   - |
     // const old = 1;
+  - |
+    // import { first } from './first';
+  - |
+    // export { first };

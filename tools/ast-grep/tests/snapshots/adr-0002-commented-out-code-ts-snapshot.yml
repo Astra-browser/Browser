@@ -1,11 +1,33 @@
 id: adr-0002-commented-out-code-ts
 snapshots:
+  "/*\n * This explains the parser.\n * const old = 1;\n */\n":
+    labels:
+    - source: |-
+        /*
+         * This explains the parser.
+         * const old = 1;
+         */
+      style: primary
+      start: 0
+      end: 53
   "// const old = 1;\n":
     labels:
     - source: // const old = 1;
       style: primary
       start: 0
       end: 17
+  "// export { first };\n":
+    labels:
+    - source: // export { first };
+      style: primary
+      start: 0
+      end: 20
+  "// import { first } from './first';\n":
+    labels:
+    - source: // import { first } from './first';
+      style: primary
+      start: 0
+      end: 35
   "// return value;\n":
     labels:
     - source: // return value;

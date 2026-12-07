@@ -41,19 +41,19 @@ repaired, never to make the run look complete.
 | `cargo fmt --all --check` + `cargo clippy --workspace --all-targets -- -D warnings` | The twelve crates under `crates/` meet the root `[workspace.lints]` set and a single warning fails the build (CI `rust-lints` on Linux and `rust-lints-windows` for the `#[cfg(windows)]` FFI module; the set, the crate opt-ins, the scoped `unsafe_code` exception and both CI jobs are pinned by `tests/contract/rust_lints.mjs`) |
 | `tests/contract/*.mjs` | Wire shapes, fences, state machines (Node, no browser) |
 | `node tools/comment-rules.mjs` | ADR-0002: unreferenced fix comments and commented-out code fail tree-wide, and every added file must not be more than 20% comment by non-blank lines (ordinary comments only; doc, licence and trailing comments on code lines do not count). The two shape rules are ast-grep rules under `tools/ast-grep/rules`; the density ratio stays in this tool. A missing base ref fails, it does not skip. Run by CI (`comment-rules`) and `bun run check`; `--density all --report` prints the pre-existing debt |
-| `node tools/ast-grep/test.mjs` | The ast-grep rule fixtures and committed snapshots (`tools/ast-grep/tests`, `tools/ast-grep/snapshots`): 20 rules each with a firing and a non-firing case; run by CI (`no-any`) and `bun run check` |
-| `node tests/contract/ast_grep_rules.mjs` | The wrapper-level behaviour the fixtures cannot express: the Svelte script/markup view (including a markup comment), the language map, and the finding set for a generic `any`, `@ts-ignore`, markers and commented-out code |
+| `node tools/ast-grep/test.mjs` | The ast-grep rule fixtures and committed snapshots (`tools/ast-grep/tests`, `tools/ast-grep/tests/snapshots`): 20 rules each with a firing and a non-firing case; run by CI (`no-any`) and `bun run check` |
+| `node tests/contract/ast_grep_rules.mjs` | The wrapper-level behaviour the fixtures cannot express: the Svelte script/markup/style view, the language map, and the finding set for a generic `any`, `@ts-ignore`, markers and commented-out code |
 | `node tests/contract/comment_rules.mjs` | The gate above: 30 fixtures proving each rule fires, with references, and does not fire on prose, strings, template literals, doc comments or generated bindings |
-The ast-grep checks install the pinned CLI once with
-`npm ci --prefix tools/ast-grep`; it needs no engine build. That is the install
-step in the `no-any`, `comment-rules`, `corrections` and `contract-suites` jobs.
-
 | `node --test ui/shell/src` | Shell pure logic (slot state, stage rect, host model) |
 | `bun run --filter @astra/frame check` | Svelte/TS types, lint, 1200+ unit/component tests |
 | `tests/contract/shell_app_chrome.py` | The packaged chrome window boots, app frame host mode, no legacy paths |
 | `tools/perf/stress/*_probe.py` | Real browser behaviour: tabs, spaces, containers, session, permissions, auth, certs, extensions (list, file install, Chrome CRX3 intake, real packages), metadata, page source, media, and a real-web load (`first_load_probe.py`, needs network) |
 | `tools/perf/stress/run_matrix.py` | Workload matrix (baseline, tabs, video, 3D, memory, UI tour) with screenshots and CPU/RAM samples |
 | `tools/perf/run_all.py` | Startup, memory, scroll/switch and blocker benchmarks |
+
+The ast-grep checks install the pinned CLI once with
+`npm ci --prefix tools/ast-grep`; it needs no engine build. That is the install
+step in the `no-any`, `comment-rules`, `corrections` and `contract-suites` jobs.
 
 Every probe resolves its build through `tools/perf/stress/astra_env.py`:
 `ASTRA_ENGINE`, `ASTRA_BINARY` and `ASTRA_GECKODRIVER` override, otherwise the

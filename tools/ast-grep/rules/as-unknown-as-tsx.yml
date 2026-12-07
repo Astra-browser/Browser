@@ -5,4 +5,9 @@ message: '`as unknown as` is banned by ADR-0001; parse the value with a schema o
 rule:
   all:
     - kind: as_expression
-    - regex: '(?s)\bas\s+unknown\s+as\b'
+    - has:
+        all:
+          - kind: as_expression
+          - has:
+              kind: predefined_type
+              regex: ^unknown$

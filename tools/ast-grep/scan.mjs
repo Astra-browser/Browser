@@ -14,6 +14,26 @@ import { fileURLToPath } from "node:url";
 const TOOL = dirname(fileURLToPath(import.meta.url));
 export const ROOT = dirname(dirname(TOOL));
 
+const MARKER = /\b(?:TODO|FIXME|HACK|XXX|workaround|quick[-\s]?fix|for[-\s]now)\b/i;
+const REFERENCE = /#\d+|https?:\/\/\S+|[\w./-]+\.md\b/;
+const REGEX_PRECEDERS = "(,=:[!&|?{};+-*%~^<>";
+const REGEX_KEYWORDS = new Set([
+  "return",
+  "typeof",
+  "case",
+  "void",
+  "yield",
+  "await",
+  "delete",
+  "in",
+  "of",
+  "new",
+  "instanceof",
+  "throw",
+  "else",
+  "do",
+]);
+
 const RULE_LABELS = [
   ["adr-0001-no-any", "any"],
   ["adr-0001-ts-ignore", "@ts-ignore"],
@@ -48,10 +68,33 @@ export function binaryName() {
   throw new Error("ast-grep is not installed; run `npm ci --prefix tools/ast-grep`");
 }
 
+function skipRegex(source, start) {
+  let at = start + 1;
+  let inClass = false;
+  while (at < source.length) {
+    const ch = source[at];
+    if (ch === "\\") {
+      at += 2;
+      continue;
+    }
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) {
+      at += 1;
+      while (at < source.length && /[a-z]/i.test(source[at])) at += 1;
+      return at;
+    } else if (ch === "\n") return at;
+    at += 1;
+  }
+  return at;
+}
+
 /** Index of the `}` that closes the `{` at `start`, or -1. */
 function closingBrace(source, start) {
   let depth = 0;
   let quote = null;
+  let last = "{";
+  let lastWord = "";
   for (let at = start; at < source.length; at += 1) {
     const ch = source[at];
     if (quote) {
@@ -59,11 +102,43 @@ function closingBrace(source, start) {
       else if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"' || ch === "`") quote = ch;
-    else if (ch === "{") depth += 1;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      last = ch;
+      lastWord = "";
+      continue;
+    }
+    if (ch === "/" && source[at + 1] === "/") {
+      while (at < source.length && source[at] !== "\n") at += 1;
+      continue;
+    }
+    if (ch === "/" && source[at + 1] === "*") {
+      const close = source.indexOf("*/", at + 2);
+      at = close === -1 ? source.length : close + 1;
+      continue;
+    }
+    if (ch === "/" && (last === "" || REGEX_PRECEDERS.includes(last) || REGEX_KEYWORDS.has(lastWord))) {
+      at = skipRegex(source, at) - 1;
+      last = "/";
+      lastWord = "";
+      continue;
+    }
+    if (ch === "{") depth += 1;
     else if (ch === "}") {
       depth -= 1;
       if (depth === 0) return at;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = at + 1;
+      while (end < source.length && /[\w$]/.test(source[end])) end += 1;
+      lastWord = source.slice(at, end);
+      last = source[end - 1];
+      at = end - 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) {
+      last = ch;
+      lastWord = "";
     }
   }
   return -1;
@@ -72,11 +147,12 @@ function closingBrace(source, start) {
 /**
  * A TypeScript view of a Svelte file at the same line numbers. Script bodies
  * are copied whole; markup expressions keep their inner code and get a `;` in
- * place of the closing brace; markup comments become block comments; block
- * tags and markup text stay blank.
+ * place of the closing brace; markup comments become block comments; a
+ * `#snippet` becomes a function declaration; block tags and markup text stay
+ * blank.
  */
 export function extractSvelte(source) {
-  const out = Array.from(source, (ch) => (ch === "\n" || ch === "\r" ? ch : " "));
+  const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
   const lower = source.toLowerCase();
   const ranges = [];
   const copy = (from, to) => {
@@ -126,21 +202,52 @@ export function extractSvelte(source) {
     const end = closingBrace(source, at);
     if (end === -1) break;
     const inner = source.slice(at + 1, end);
-    const directive =
-      /^(\s*(?:#if|#each|#await|#key|#snippet|:else\s+if|:then|:catch|@html|@const|@debug|@render)\s+)/.exec(
-        inner,
-      );
-    if (directive) {
-      copy(at + 1 + directive[0].length, end);
-      out[end] = ";";
-    } else if (!/^\s*[#/:@]/.test(inner)) {
-      copy(at + 1, end);
-      out[at] = " ";
-      out[end] = ";";
+    const snippet = /^\s*#snippet\s+(.+)$/s.exec(inner);
+    if (snippet) {
+      const code = `function ${snippet[1].trim()}{}`;
+      const span = end - at + 1;
+      if (code.length <= span) {
+        for (let index = 0; index < code.length; index += 1) out[at + index] = code[index];
+      } else {
+        copy(at + 1, end);
+        out[end] = ";";
+      }
+    } else {
+      const directive =
+        /^(\s*(?:#if|#each|#await|#key|:else\s+if|:then|:catch|@html|@const|@debug|@render)\s+)/.exec(inner);
+      if (directive) {
+        copy(at + 1 + directive[0].length, end);
+        out[end] = ";";
+      } else if (!/^\s*(?:[#:]|@[A-Za-z]|\/[A-Za-z])/.test(inner)) {
+        copy(at + 1, end);
+        out[at] = " ";
+        out[end] = ";";
+      }
     }
     at = end + 1;
   }
   return out.join("");
+}
+
+/** A CSS view of a Svelte file's `<style>` bodies at the same line numbers. */
+export function extractSvelteStyle(source) {
+  const out = source.split("").map((ch) => (ch === "\n" || ch === "\r" ? ch : " "));
+  const lower = source.toLowerCase();
+  let found = false;
+  let at = 0;
+  while (at < source.length) {
+    const open = lower.indexOf("<style", at);
+    if (open === -1) break;
+    const openEnd = source.indexOf(">", open);
+    if (openEnd === -1) break;
+    const close = lower.indexOf("</style", openEnd);
+    const bodyStart = openEnd + 1;
+    const bodyEnd = close === -1 ? source.length : close;
+    for (let index = bodyStart; index < bodyEnd; index += 1) out[index] = source[index];
+    found = true;
+    at = close === -1 ? source.length : source.indexOf(">", close) + 1 || source.length;
+  }
+  return found ? out.join("") : null;
 }
 
 function chunks(items, size) {
@@ -157,12 +264,27 @@ export function scanFiles({ files, rules, root = ROOT }) {
   const sg = binaryName();
   const base = join(ROOT, "sgconfig.yml");
   const work = mkdtempSync(join(tmpdir(), "astra-ast-grep-"));
+  const wanted = (ruleId) => rules.some((prefix) => ruleId.startsWith(prefix));
+  const sources = new Map();
+  const linesOf = (file) => {
+    if (!sources.has(file)) sources.set(file, readFileSync(file, "utf8").split(/\r?\n/));
+    return sources.get(file);
+  };
   try {
-    const targets = files.map((file, index) => {
-      if (!file.endsWith(".svelte")) return { path: file, original: file };
-      const temp = join(work, `svelte-${index}.ts`);
-      writeFileSync(temp, extractSvelte(readFileSync(file, "utf8")));
-      return { path: temp, original: file };
+    const targets = files.flatMap((file, index) => {
+      if (!file.endsWith(".svelte")) return [{ path: file, original: file }];
+      const source = readFileSync(file, "utf8");
+      const list = [{ path: join(work, `svelte-${index}.ts`), original: file }];
+      writeFileSync(list[0].path, extractSvelte(source));
+      if (rules.some((prefix) => prefix === "adr-0002-" || prefix === "adr-0002")) {
+        const css = extractSvelteStyle(source);
+        if (css !== null) {
+          const path = join(work, `svelte-${index}.css`);
+          writeFileSync(path, css);
+          list.push({ path, original: file });
+        }
+      }
+      return list;
     });
     const findings = [];
     for (const batch of chunks(targets, 120)) {
@@ -171,6 +293,10 @@ export function scanFiles({ files, rules, root = ROOT }) {
         ["scan", "-c", base, "--json=stream", "--no-ignore", "hidden", ...batch.map((item) => item.path)],
         { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
       );
+      if (result.error || result.signal) {
+        const detail = (result.stderr || "").trim() || result.error?.message || `signal ${result.signal}`;
+        throw new Error(`ast-grep failed: ${detail}`);
+      }
       const output = (result.stdout || "").trim();
       const known = new Map(batch.map((item) => [resolve(item.path), item.original]));
       if (!output) {
@@ -187,11 +313,22 @@ export function scanFiles({ files, rules, root = ROOT }) {
         } catch {
           throw new Error(`ast-grep produced non-JSON output: ${line.slice(0, 200)}`);
         }
-        if (!rules.some((prefix) => hit.ruleId.startsWith(prefix))) continue;
+        if (!wanted(hit.ruleId)) continue;
         const path = known.get(resolve(ROOT, hit.file));
         if (!path) continue;
+        const display = relative(root, path).split(sep).join("/");
+        if (hit.ruleId.startsWith("adr-0002-unreferenced-marker")) {
+          const lines = linesOf(path);
+          for (let index = hit.range.start.line; index <= hit.range.end.line; index += 1) {
+            const text = lines[index] ?? "";
+            if (MARKER.test(text) && !REFERENCE.test(text)) {
+              findings.push({ path: display, line: index + 1, rule: "unreferenced-marker", text: text.trim() });
+            }
+          }
+          continue;
+        }
         findings.push({
-          path: relative(root, path).split(sep).join("/"),
+          path: display,
           line: hit.range.start.line + 1,
           rule: label(hit.ruleId),
           text: (hit.lines || "").trim(),

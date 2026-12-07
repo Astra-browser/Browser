@@ -2,6 +2,12 @@ id: adr-0002-commented-out-code-js
 valid:
   - |
     // this explains the code
+  - |
+    const note = "// const old = 1;";
 invalid:
   - |
     // const old = 1;
+  - |
+    // import { first } from './first';
+  - |
+    // export { first };
