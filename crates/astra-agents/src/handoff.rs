@@ -776,8 +776,7 @@ mod tests {
             #[cfg(unix)]
             {
                 std::fs::write(&bin, "#!/bin/sh\nexit 0\n").expect("rewrite fake");
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
                     .expect("chmod fake");
             }
             let mut child = spawn_piped(&bin, &[], &root, HandoffTarget::ClaudeCode)
