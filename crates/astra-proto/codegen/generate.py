@@ -280,7 +280,7 @@ def gen_rust(commands, events):
     lines.append("/// Number of event channels in the v1 surface (ipc-surface.md: 37).")
     lines.append(f"pub const EVENT_COUNT: usize = {len(events)};")
     lines.append("")
-    lines.append("/// Every command wire name (snake_case, stable).")
+    lines.append("/// Every command wire name (`snake_case`, stable).")
     lines.append("#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]")
     lines.append("pub enum CommandName {")
     for c in commands:
@@ -306,8 +306,10 @@ def gen_rust(commands, events):
         lines.append(f'    "{e["channel"]}",')
     lines.append("];")
     lines.append("")
+    lines.append("#[rustfmt::skip]")
     lines.append("impl CommandName {")
     lines.append('    /// Canonical wire name, e.g. `CommandName::TabsOpen.as_str() == "tabs_open"`.')
+    lines.append("    #[must_use]")
     lines.append("    pub fn as_str(self) -> &'static str {")
     lines.append("        match self {")
     for c in commands:
@@ -315,6 +317,7 @@ def gen_rust(commands, events):
     lines.append("        }")
     lines.append("    }")
     lines.append("    /// Parse a wire name; unknown names fail (fail fast, Appendix C).")
+    lines.append("    #[must_use]")
     lines.append("    pub fn from_name(s: &str) -> Option<CommandName> {")
     lines.append("        match s {")
     for c in commands:
@@ -324,8 +327,10 @@ def gen_rust(commands, events):
     lines.append("    }")
     lines.append("}")
     lines.append("")
+    lines.append("#[rustfmt::skip]")
     lines.append("impl EventChannel {")
     lines.append("    /// Canonical channel name.")
+    lines.append("    #[must_use]")
     lines.append("    pub fn as_str(self) -> &'static str {")
     lines.append("        match self {")
     for e in events:

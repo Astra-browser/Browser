@@ -27,6 +27,7 @@ pub struct ConflictReport {
 }
 
 impl ConflictReport {
+    #[must_use]
     pub fn has_conflicts(&self) -> bool {
         !self.conflicts.is_empty()
     }
@@ -52,6 +53,7 @@ pub enum KeymapStoreError {
 }
 
 /// Scan `entries` for accelerators claimed by several commands.
+#[must_use]
 pub fn find_conflicts(entries: &[KeymapEntry]) -> ConflictReport {
     let mut by_accelerator: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for entry in entries {
@@ -77,6 +79,7 @@ pub fn find_conflicts(entries: &[KeymapEntry]) -> ConflictReport {
 }
 
 /// Scan the live bindings of `keymap` for conflicts.
+#[must_use]
 pub fn conflicts_in(keymap: &Keymap) -> ConflictReport {
     find_conflicts(&keymap.entries())
 }
@@ -95,6 +98,7 @@ fn check_accelerator(accelerator: &str) -> Result<(), KeymapStoreError> {
 }
 
 /// Serialise the live bindings of `keymap` to pretty JSON.
+#[must_use]
 pub fn export_keymap(keymap: &Keymap) -> String {
     serde_json::to_string_pretty(&keymap.entries()).unwrap_or_else(|_| "[]".to_owned())
 }
@@ -132,10 +136,7 @@ pub fn import_keymap(json: &str) -> Result<KeymapImport, KeymapStoreError> {
             Some(acc) if seen.insert(acc.to_owned()) => {
                 let _ = keymap.bind(&entry.id, Some(acc), true);
             }
-            Some(_) => {
-                let _ = keymap.bind(&entry.id, None, false);
-            }
-            None => {
+            _ => {
                 let _ = keymap.bind(&entry.id, None, false);
             }
         }

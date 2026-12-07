@@ -155,6 +155,7 @@ impl From<astra_ipc::TransportError> for GeckoError {
 }
 
 /// Wire shape of an [`Admission`]: `{status, reason?}`.
+#[must_use]
 pub fn admission_to_value(admission: &Admission) -> Value {
     match admission {
         Admission::Admitted => serde_json::json!({"status": "admitted"}),
@@ -190,6 +191,7 @@ pub fn admission_from_value(value: &Value) -> Result<Admission, String> {
 }
 
 /// Map an event envelope `name` to its channel; unknown names are `None`.
+#[must_use]
 pub fn channel_from_name(name: &str) -> Option<EventChannel> {
     Some(match name {
         "blocker-status-changed" => EventChannel::BLOCKER_STATUS_CHANGED,
@@ -244,6 +246,7 @@ type EventMap = Arc<Mutex<HashMap<&'static str, Vec<mpsc::Sender<HostEvent>>>>>;
 /// receivers. Dropping the last clone closes the link: queued mail is
 /// flushed by the transport, then the pump exits. Must be created inside a
 /// Tokio runtime (the pump is spawned on it).
+#[derive(Debug)]
 pub struct GeckoHost {
     outbound: async_mpsc::UnboundedSender<Envelope>,
     pending: PendingMap,
@@ -257,11 +260,13 @@ impl GeckoHost {
     pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// Attach to a live transport and start the pump task.
+    #[must_use]
     pub fn spawn(transport: Transport) -> Self {
         Self::spawn_with_timeout(transport, Self::DEFAULT_CALL_TIMEOUT)
     }
 
     /// Attach with an explicit per-call timeout (tests use short timeouts).
+    #[must_use]
     pub fn spawn_with_timeout(transport: Transport, call_timeout: Duration) -> Self {
         let (tx, rx) = async_mpsc::unbounded_channel();
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
@@ -425,19 +430,16 @@ async fn pump_task(
         tokio::select! {
             biased;
             next = outbound.recv() => {
-                match next {
-                    Some(env) => {
-                        if transport.send(env).await.is_err() {
-                            fail_all(&pending);
-                            break;
-                        }
-                    }
-                    // All hosts dropped: flush via close, fail stragglers.
-                    None => {
-                        transport.close();
+                if let Some(env) = next {
+                    if transport.send(env).await.is_err() {
                         fail_all(&pending);
                         break;
                     }
+                } else {
+                    // All hosts dropped: flush via close, fail stragglers.
+                    transport.close();
+                    fail_all(&pending);
+                    break;
                 }
             }
             ev = transport.recv() => {

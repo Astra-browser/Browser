@@ -13,6 +13,11 @@ use astra_ipc::{
 };
 use astra_proto::{Envelope, Kind, PROTOCOL_VERSION};
 
+/// A sequence counter used as a collection index.
+fn as_index(v: u64) -> usize {
+    usize::try_from(v).expect("index fits usize")
+}
+
 fn chaos_config() -> TransportConfig {
     TransportConfig {
         heartbeat_interval: Duration::from_millis(5),
@@ -52,7 +57,7 @@ async fn recv_message(t: &mut Transport) -> Option<Envelope> {
             .expect("peer must answer within budget")
         {
             Some(TransportEvent::Message(env)) => return Some(env),
-            Some(TransportEvent::PeerTimeout) => continue,
+            Some(TransportEvent::PeerTimeout) => {}
             None => return None,
         }
     }
@@ -83,7 +88,7 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
     let mut rng = seed;
     let mut round = 0u32;
 
-    while received.len() < total as usize {
+    while received.len() < as_index(total) {
         round += 1;
         assert!(round < 100, "chaos run did not converge (seed {seed})");
 
@@ -125,8 +130,8 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
             // Stream the new chunk (best effort: the browser may be dead).
             for env in truth
                 .iter()
-                .skip(emitted as usize)
-                .take((kill_at - emitted) as usize)
+                .skip(as_index(emitted))
+                .take(as_index(kill_at - emitted))
             {
                 if core.send(env.clone()).await.is_err() {
                     break;
@@ -140,8 +145,8 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
             }
         });
 
-        let ccfg = chaos_config();
-        let mut browser = loopback::connect(addr, &token, &ccfg).await.unwrap();
+        let conn_cfg = chaos_config();
+        let mut browser = loopback::connect(addr, &token, &conn_cfg).await.unwrap();
 
         // Resync handshake first (§5.4): replay anything emitted but unseen.
         let want = tracker.next_expected().unwrap_or(0);
@@ -161,7 +166,7 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
 
         if kill_core {
             // Read the streamed chunk, then observe the core's death (EOF).
-            while received.len() < kill_at as usize {
+            while received.len() < as_index(kill_at) {
                 match recv_message(&mut browser).await {
                     Some(env) => feed_tracker(&mut tracker, &mut received, &env),
                     None => panic!("EOF before kill point (seed {seed} round {round})"),
@@ -173,7 +178,7 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
         } else {
             // Read the streamed chunk, then die without draining: the next
             // round's resync must redeliver whatever was in flight.
-            while received.len() < kill_at as usize {
+            while received.len() < as_index(kill_at) {
                 match recv_message(&mut browser).await {
                     Some(env) => feed_tracker(&mut tracker, &mut received, &env),
                     None => panic!("EOF before kill point (seed {seed} round {round})"),
@@ -237,8 +242,8 @@ async fn gap_triggers_second_resync() {
         }
         core
     });
-    let ccfg = chaos_config();
-    let mut browser = loopback::connect(addr, &token, &ccfg).await.unwrap();
+    let conn_cfg = chaos_config();
+    let mut browser = loopback::connect(addr, &token, &conn_cfg).await.unwrap();
 
     let mut tracker = SeqTracker::new();
     let mut received: Vec<u64> = Vec::new();
@@ -343,7 +348,7 @@ async fn chaos_child_stdio_kill_and_respawn() {
     for seq in want..total {
         t2.send(seq_event(seq)).await.unwrap();
     }
-    while received.len() < total as usize {
+    while received.len() < as_index(total) {
         let event = tokio::time::timeout(Duration::from_secs(5), t2.recv())
             .await
             .expect("respawned child must answer")
@@ -380,7 +385,7 @@ async fn split_halves_carry_stdio_shape() {
             .expect("peer answers")
         {
             Some(TransportEvent::Message(env)) => got.push(env.seq.unwrap()),
-            Some(TransportEvent::PeerTimeout) => continue,
+            Some(TransportEvent::PeerTimeout) => {}
             None => break,
         }
     }

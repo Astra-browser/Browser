@@ -11,13 +11,13 @@
 //! ```
 //!
 //! `CrxFileHeader` is a protobuf message:
-//! - field 2  repeated AsymmetricKeyProof sha256_with_rsa
-//! - field 3  repeated AsymmetricKeyProof sha256_with_ecdsa
-//! - field 10000 bytes signed_header_data
+//! - field 2  repeated `AsymmetricKeyProof` `sha256_with_rsa`
+//! - field 3  repeated `AsymmetricKeyProof` `sha256_with_ecdsa`
+//! - field 10000 bytes `signed_header_data`
 //!
 //! `AsymmetricKeyProof { bytes public_key = 1; bytes signature = 2; }`
 //! `SignedData { bytes crx_id = 1; }` (`crx_id` is the first 16 bytes of
-//! SHA-256 over the DER SubjectPublicKeyInfo of the publisher key).
+//! SHA-256 over the DER `SubjectPublicKeyInfo` of the publisher key).
 //!
 //! The signature covers:
 //!
@@ -72,7 +72,7 @@ pub enum CrxError {
 #[derive(Debug)]
 pub struct Crx<'a> {
     pub zip: &'a [u8],
-    /// DER SubjectPublicKeyInfo of the verified publisher key.
+    /// DER `SubjectPublicKeyInfo` of the verified publisher key.
     pub public_key: Vec<u8>,
     /// 16-byte Chrome publisher id.
     pub id_bytes: [u8; 16],
@@ -80,12 +80,18 @@ pub struct Crx<'a> {
 }
 
 impl<'a> Crx<'a> {
+    #[must_use]
     pub fn is_crx(bytes: &[u8]) -> bool {
         bytes.len() >= 4 && &bytes[..4] == MAGIC
     }
 
     /// Parse and verify. Any failure is a refusal: an unverified CRX is never
     /// reported as signed.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a four-byte version prefix is not exactly four bytes,
+    /// which the twelve-byte length check above rules out.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, CrxError> {
         if !Self::is_crx(bytes) {
             return Err(CrxError::NotCrx);
@@ -150,7 +156,9 @@ impl<'a> Crx<'a> {
         let mut message =
             Vec::with_capacity(SIGNATURE_CONTEXT.len() + 4 + signed_header_data.len() + zip.len());
         message.extend_from_slice(SIGNATURE_CONTEXT);
-        message.extend_from_slice(&(signed_header_data.len() as u32).to_le_bytes());
+        let signed_len = u32::try_from(signed_header_data.len())
+            .map_err(|_| CrxError::Header("signed data too long".into()))?;
+        message.extend_from_slice(&signed_len.to_le_bytes());
         message.extend_from_slice(&signed_header_data);
         message.extend_from_slice(zip);
 
@@ -177,10 +185,12 @@ impl<'a> Crx<'a> {
 
     /// Chrome's 32-character id: each nibble of the first 16 SHA-256 bytes
     /// mapped from 0..=15 to 'a'..='p'.
+    #[must_use]
     pub fn extension_id(&self) -> String {
         chrome_id(&self.id_bytes)
     }
 
+    #[must_use]
     pub fn signature_status(&self) -> SignatureStatus {
         SignatureStatus::Verified
     }
@@ -348,7 +358,7 @@ fn read_key(mut buf: &[u8]) -> Result<(u32, u8, &[u8]), CrxError> {
     let (key, rest) = read_varint(buf)?;
     buf = rest;
     let wire = (key & 7) as u8;
-    let field = (key >> 3) as u32;
+    let field = u32::try_from(key >> 3).map_err(|_| CrxError::Header("field number".into()))?;
     if field == 0 {
         return Err(CrxError::Header("field 0".into()));
     }
@@ -358,7 +368,7 @@ fn read_key(mut buf: &[u8]) -> Result<(u32, u8, &[u8]), CrxError> {
 fn read_varint(buf: &[u8]) -> Result<(u64, &[u8]), CrxError> {
     let mut value = 0u64;
     for (i, byte) in buf.iter().take(10).enumerate() {
-        value |= ((byte & 0x7f) as u64) << (7 * i);
+        value |= u64::from(byte & 0x7f) << (7 * i);
         if byte & 0x80 == 0 {
             return Ok((value, &buf[i + 1..]));
         }
@@ -366,7 +376,7 @@ fn read_varint(buf: &[u8]) -> Result<(u64, &[u8]), CrxError> {
     Err(CrxError::Header("varint".into()))
 }
 
-/// Extract the PKCS#1 `RSAPublicKey` DER from a SubjectPublicKeyInfo.
+/// Extract the PKCS#1 `RSAPublicKey` DER from a `SubjectPublicKeyInfo`.
 fn spki_to_pkcs1(spki: &[u8]) -> Option<&[u8]> {
     // SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier,
     //                                     subjectPublicKey BIT STRING }
@@ -419,6 +429,7 @@ fn publisher_id(public_key: &[u8]) -> [u8; 16] {
     id
 }
 
+#[must_use]
 pub fn chrome_id(id_bytes: &[u8; 16]) -> String {
     let mut out = String::with_capacity(32);
     for byte in id_bytes {
@@ -432,21 +443,21 @@ pub fn chrome_id(id_bytes: &[u8; 16]) -> String {
 
 /// Decode a standard base64 manifest `key` so an unpacked directory can keep
 /// the identity its author declared.
+#[must_use]
 pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut acc = 0u32;
     let mut bits = 0u32;
     for ch in input.bytes() {
-        let value = match ch {
+        let value = u32::from(match ch {
             b'A'..=b'Z' => ch - b'A',
             b'a'..=b'z' => ch - b'a' + 26,
             b'0'..=b'9' => ch - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
-            b'=' => continue,
-            b'\n' | b'\r' | b' ' => continue,
+            b'=' | b'\n' | b'\r' | b' ' => continue,
             _ => return None,
-        } as u32;
+        });
         acc = (acc << 6) | value;
         bits += 6;
         if bits >= 8 {

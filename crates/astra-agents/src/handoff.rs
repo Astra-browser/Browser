@@ -52,6 +52,7 @@ pub enum HandoffTarget {
 
 impl HandoffTarget {
     /// Stable tool-visible name (argv assertion anchor in tests).
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
@@ -74,6 +75,7 @@ pub struct ScopedGrant {
 
 impl ScopedGrant {
     /// New grant over `dirs`.
+    #[must_use]
     pub fn new(dirs: Vec<PathBuf>, read_only: bool) -> Self {
         Self { dirs, read_only }
     }
@@ -100,6 +102,7 @@ impl ScopedGrant {
     /// True when `path` sits inside one of the granted dirs (lexical
     /// prefix check on normalized components; `..` that escapes the
     /// grant does not match).
+    #[must_use]
     pub fn contains(&self, path: &Path) -> bool {
         self.dirs.iter().any(|dir| path_within(dir, path))
     }
@@ -120,6 +123,7 @@ pub struct HandoffConfig {
 
 impl HandoffConfig {
     /// New config with the default timeout.
+    #[must_use]
     pub fn new(claude_code_bin: Option<PathBuf>, codex_bin: Option<PathBuf>) -> Self {
         Self {
             claude_code_bin,
@@ -204,6 +208,7 @@ impl HandoffRequest {
 
     /// Deterministic argv for the child: `[prompt, --scope-dir <dir>…,
     /// --read-only?, ...extra_args]`. No shell is ever involved.
+    #[must_use]
     pub fn argv(&self) -> Vec<String> {
         let mut argv = vec![self.prompt.clone()];
         for dir in &self.grant.dirs {
@@ -239,6 +244,7 @@ pub struct HandoffOutput {
 
 impl HandoffOutput {
     /// Combined line count across both streams.
+    #[must_use]
     pub fn line_count(&self) -> usize {
         self.stdout_lines.len() + self.stderr_lines.len()
     }
@@ -265,6 +271,7 @@ pub enum HandoffError {
 impl HandoffError {
     /// Map onto the tool-layer error so the loop can report hand-offs
     /// like any other tool call.
+    #[must_use]
     pub fn to_tool_error(&self) -> crate::tools::ToolError {
         match self {
             Self::Denied(reason) => crate::tools::ToolError::Denied(reason.clone()),
@@ -280,6 +287,7 @@ impl HandoffError {
 /// Approval hook for the `handoff` tool: delegates to
 /// [`classify`](crate::approvals::classify) — never reimplemented here.
 /// Fails closed to [`ActionClass::HighRisk`].
+#[must_use]
 pub fn approval_class() -> ActionClass {
     classify(HANDOFF_TOOL_NAME)
 }
@@ -287,6 +295,7 @@ pub fn approval_class() -> ActionClass {
 /// Full gate check for one hand-off proposal: screens untrusted context
 /// first, classifies second. Injection denies with no approval event;
 /// clean proposals need approval (fail-closed high-risk).
+#[must_use]
 pub fn propose(
     run_id: &str,
     request_id: &str,
@@ -302,13 +311,28 @@ pub struct HandoffChild {
     inner: Option<std::process::Child>,
 }
 
+impl std::fmt::Debug for HandoffChild {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HandoffChild")
+            .field("child", &self.inner)
+            .finish()
+    }
+}
+
 impl HandoffChild {
     /// Wrap a spawned child.
+    #[must_use]
     pub fn new(child: std::process::Child) -> Self {
         Self { inner: Some(child) }
     }
 
     /// Take the child back out (transfers kill-on-drop duty).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the wrapped child was already taken, which only happens
+    /// when the handle was reassembled from a partially consumed state.
+    #[must_use]
     pub fn into_inner(mut self) -> std::process::Child {
         self.inner.take().expect("handoff child present")
     }
@@ -332,6 +356,7 @@ pub struct HandoffRunner {
 
 impl HandoffRunner {
     /// New runner over `config`.
+    #[must_use]
     pub fn new(config: HandoffConfig) -> Self {
         Self { config }
     }
@@ -344,6 +369,12 @@ impl HandoffRunner {
     ///    `NotConfigured` / `Denied`.
     ///
     /// Every streamed line is also passed to `on_line` as it arrives.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the child handle has already lost its process (the
+    /// internal `expect("handoff child present")` checks) or if a line
+    /// buffer mutex is poisoned by a panicking pump thread.
     pub fn run(
         &self,
         request: &HandoffRequest,
@@ -412,20 +443,20 @@ impl HandoffRunner {
                 .expect("handoff child present")
                 .try_wait()
                 .map_err(|e| HandoffError::Failed(e.to_string()))?;
-            match done {
-                Some(status) => break status,
-                None => {
-                    if start.elapsed() >= timeout {
-                        // Drop kills the child; rebuild the error after
-                        // the pump threads drain.
-                        drop(guard);
-                        let _ = stdout_handle.join();
-                        let _ = stderr_handle.join();
-                        return Err(HandoffError::Timeout(timeout.as_millis() as u64));
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
+            if let Some(status) = done {
+                break status;
             }
+            if start.elapsed() >= timeout {
+                // Drop kills the child; rebuild the error after
+                // the pump threads drain.
+                drop(guard);
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
+                return Err(HandoffError::Timeout(
+                    u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
         };
         // Reap without a second kill: take the child out (cancels
         // kill-on-drop) and wait for the already-exited status.
@@ -556,7 +587,7 @@ fn normalized_parts(path: &Path) -> Vec<std::path::Component<'_>> {
         match part {
             Component::CurDir => {}
             Component::ParentDir => match parts.last() {
-                Some(Component::ParentDir) | Some(Component::RootDir) | None => parts.push(part),
+                Some(Component::ParentDir | Component::RootDir) | None => parts.push(part),
                 _ => {
                     parts.pop();
                 }

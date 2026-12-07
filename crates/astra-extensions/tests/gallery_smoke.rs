@@ -13,7 +13,7 @@ use astra_extensions::{installable, load_gallery, ExtensionManager};
 #[test]
 fn every_gallery_entry_smokes_through_install_enable_disable() {
     let doc = load_gallery().expect("gallery.json must load");
-    assert!(!doc.entries.is_empty());
+    assert_ne!(doc.entries, [] as [astra_extensions::GalleryEntry; 0]);
     for entry in &doc.entries {
         let key = entry
             .firefox
@@ -48,7 +48,7 @@ fn every_gallery_entry_smokes_through_install_enable_disable() {
             // installable artifact.
             assert!(entry.firefox.slug.is_none());
             assert!(entry.firefox.amo_url.is_none());
-            assert!(!entry.firefox.note.is_empty());
+            assert_ne!(entry.firefox.note, "");
         }
     }
 }

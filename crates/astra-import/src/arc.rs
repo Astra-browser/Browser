@@ -513,8 +513,14 @@ mod tests {
         let found = profiles(&windows);
         assert_eq!(found.len(), 1);
         assert!(found[0].history && !found[0].bookmarks);
-        assert!(profiles(&Locations::scratch(Os::Linux, home.path())).is_empty());
-        assert!(profiles(&Locations::scratch(Os::Mac, home.path())).is_empty());
+        assert_eq!(
+            profiles(&Locations::scratch(Os::Linux, home.path())),
+            [] as [Profile; 0]
+        );
+        assert_eq!(
+            profiles(&Locations::scratch(Os::Mac, home.path())),
+            [] as [Profile; 0]
+        );
     }
 
     #[test]

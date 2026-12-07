@@ -9,6 +9,7 @@
 //! install to. Nothing is installed here; only `AddonManager` can do that.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -85,7 +86,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     let digest = digest::digest(&digest::SHA256, bytes);
     let mut out = String::with_capacity(64);
     for byte in digest.as_ref() {
-        out.push_str(&format!("{byte:02x}"));
+        write!(out, "{byte:02x}").expect("writing to a String cannot fail");
     }
     out
 }
@@ -104,7 +105,7 @@ fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
             return Err(PackageError::UnsafePath(relative.display().to_string()).into());
         }
         let mut file_digest = digest::Context::new(&digest::SHA256);
-        let mut buffer = [0u8; 64 * 1024];
+        let mut buffer = vec![0u8; 64 * 1024];
         loop {
             let read = file.read(&mut buffer)?;
             if read == 0 {
@@ -119,7 +120,7 @@ fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
     let digest = context.finish();
     let mut out = String::with_capacity(64);
     for byte in digest.as_ref() {
-        out.push_str(&format!("{byte:02x}"));
+        write!(out, "{byte:02x}").expect("writing to a String cannot fail");
     }
     Ok(out)
 }
@@ -224,6 +225,103 @@ fn read_manifest_dir(dir: &Path) -> Result<Vec<u8>, ExtensionsError> {
     Ok(fs::read(path)?)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn walk(
+    root: &Path,
+    dir: &Path,
+    summary: &mut PackageSummary,
+    total: &mut u64,
+    scan: &mut BTreeMap<String, Vec<u8>>,
+    rule_candidates: &mut Vec<(String, Vec<u8>)>,
+    scan_total: &mut u64,
+    truncated: &mut Vec<String>,
+) -> Result<(), ExtensionsError> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?.filter_map(Result::ok).collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| PackageError::UnsafePath(path.display().to_string()))?;
+        let name = relative
+            .to_str()
+            .ok_or_else(|| PackageError::UnsafePath(path.display().to_string()))?;
+        package::safe_name(name)?;
+        if metadata.file_type().is_symlink() {
+            return Err(PackageError::Symlink(name.into()).into());
+        }
+        if metadata.is_dir() {
+            walk(
+                root,
+                &path,
+                summary,
+                total,
+                scan,
+                rule_candidates,
+                scan_total,
+                truncated,
+            )?;
+            continue;
+        }
+        if !metadata.is_file() {
+            continue;
+        }
+        let size = metadata.len();
+        if size > package::MAX_ENTRY {
+            return Err(PackageError::EntryTooLarge(name.into()).into());
+        }
+        *total = total.saturating_add(size);
+        if *total > package::MAX_UNCOMPRESSED {
+            return Err(PackageError::TooLarge(*total).into());
+        }
+        summary.entries += 1;
+        summary.files += 1;
+        summary.uncompressed_bytes = summary.uncompressed_bytes.saturating_add(size);
+        summary.largest_entry = summary.largest_entry.max(size);
+        if name == "manifest.json" {
+            continue;
+        }
+        let extension = Path::new(name).extension().and_then(|ext| ext.to_str());
+        let candidate = extension.is_some_and(|ext| {
+            ["js", "mjs", "cjs", "html", "htm"]
+                .iter()
+                .any(|want| ext.eq_ignore_ascii_case(want))
+        });
+        let rule = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        if !candidate && !rule {
+            continue;
+        }
+        if *scan_total >= package::MAX_SCAN_TOTAL {
+            truncated.push(name.to_string());
+            continue;
+        }
+        let take = size
+            .min(package::MAX_SCAN_FILE)
+            .min(package::MAX_SCAN_TOTAL - *scan_total);
+        if take == 0 {
+            truncated.push(name.to_string());
+            continue;
+        }
+        let bytes = fs::read(&path)?;
+        let bytes = if bytes.len() as u64 > take {
+            bytes[..take as usize].to_vec()
+        } else {
+            bytes
+        };
+        if (bytes.len() as u64) < size {
+            truncated.push(name.to_string());
+        }
+        *scan_total += bytes.len() as u64;
+        if rule {
+            rule_candidates.push((name.to_string(), bytes));
+        } else {
+            scan.insert(name.to_string(), bytes);
+        }
+    }
+    Ok(())
+}
+
 fn scan_directory(dir: &Path) -> Result<PackageScan, ExtensionsError> {
     let manifest = read_manifest_dir(dir)?;
     let mut summary = PackageSummary::default();
@@ -232,103 +330,6 @@ fn scan_directory(dir: &Path) -> Result<PackageScan, ExtensionsError> {
     let mut rule_candidates = Vec::new();
     let mut total = 0u64;
     let mut scan_total = 0u64;
-
-    #[allow(clippy::too_many_arguments)]
-    fn walk(
-        root: &Path,
-        dir: &Path,
-        summary: &mut PackageSummary,
-        total: &mut u64,
-        scan: &mut BTreeMap<String, Vec<u8>>,
-        rule_candidates: &mut Vec<(String, Vec<u8>)>,
-        scan_total: &mut u64,
-        truncated: &mut Vec<String>,
-    ) -> Result<(), ExtensionsError> {
-        let mut entries: Vec<_> = fs::read_dir(dir)?.filter_map(Result::ok).collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)?;
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|_| PackageError::UnsafePath(path.display().to_string()))?;
-            let name = relative
-                .to_str()
-                .ok_or_else(|| PackageError::UnsafePath(path.display().to_string()))?;
-            package::safe_name(name)?;
-            if metadata.file_type().is_symlink() {
-                return Err(PackageError::Symlink(name.into()).into());
-            }
-            if metadata.is_dir() {
-                walk(
-                    root,
-                    &path,
-                    summary,
-                    total,
-                    scan,
-                    rule_candidates,
-                    scan_total,
-                    truncated,
-                )?;
-                continue;
-            }
-            if !metadata.is_file() {
-                continue;
-            }
-            let size = metadata.len();
-            if size > package::MAX_ENTRY {
-                return Err(PackageError::EntryTooLarge(name.into()).into());
-            }
-            *total = total.saturating_add(size);
-            if *total > package::MAX_UNCOMPRESSED {
-                return Err(PackageError::TooLarge(*total).into());
-            }
-            summary.entries += 1;
-            summary.files += 1;
-            summary.uncompressed_bytes = summary.uncompressed_bytes.saturating_add(size);
-            summary.largest_entry = summary.largest_entry.max(size);
-            if name == "manifest.json" {
-                continue;
-            }
-            let lower = name.to_ascii_lowercase();
-            let candidate = lower.ends_with(".js")
-                || lower.ends_with(".mjs")
-                || lower.ends_with(".cjs")
-                || lower.ends_with(".html")
-                || lower.ends_with(".htm");
-            let rule = lower.ends_with(".json");
-            if !candidate && !rule {
-                continue;
-            }
-            if *scan_total >= package::MAX_SCAN_TOTAL {
-                truncated.push(name.to_string());
-                continue;
-            }
-            let take = size
-                .min(package::MAX_SCAN_FILE)
-                .min(package::MAX_SCAN_TOTAL - *scan_total);
-            if take == 0 {
-                truncated.push(name.to_string());
-                continue;
-            }
-            let bytes = fs::read(&path)?;
-            let bytes = if bytes.len() as u64 > take {
-                bytes[..take as usize].to_vec()
-            } else {
-                bytes
-            };
-            if (bytes.len() as u64) < size {
-                truncated.push(name.to_string());
-            }
-            *scan_total += bytes.len() as u64;
-            if rule {
-                rule_candidates.push((name.to_string(), bytes));
-            } else {
-                scan.insert(name.to_string(), bytes);
-            }
-        }
-        Ok(())
-    }
 
     walk(
         dir,
@@ -354,6 +355,61 @@ fn scan_directory(dir: &Path) -> Result<PackageScan, ExtensionsError> {
     })
 }
 
+fn process_import(
+    name: &str,
+    scan: &BTreeMap<String, Vec<u8>>,
+    ordered: &mut Vec<String>,
+    visiting: &mut BTreeSet<String>,
+    rewrites: &mut BTreeMap<String, Vec<u8>>,
+    notes: &mut Vec<String>,
+) {
+    if ordered.iter().any(|item| item == name) {
+        return;
+    }
+    if !visiting.insert(name.to_string()) {
+        notes.push(format!(
+            "`importScripts` cycle at {name}; the cycle is not expanded"
+        ));
+        return;
+    }
+    let Some(source) = scan.get(name) else {
+        notes.push(format!("`{name}` is not in the package"));
+        visiting.remove(name);
+        ordered.push(name.to_string());
+        return;
+    };
+    let text = String::from_utf8_lossy(source).into_owned();
+    let (calls, dynamic) = find_import_scripts(&text);
+    if dynamic {
+        notes.push(format!(
+            "`{name}` calls `importScripts` with a non-literal argument; the engine cannot load it and the background script will throw there"
+        ));
+    }
+    let mut rewritten = text.clone();
+    for call in calls.iter().rev() {
+        for import in &call.imports {
+            match resolve_import(name, import) {
+                Some(resolved) => {
+                    process_import(&resolved, scan, ordered, visiting, rewrites, notes);
+                }
+                None => notes.push(format!(
+                    "`{name}` imports `{import}`, which is remote or outside the package; the engine cannot load it"
+                )),
+            }
+        }
+        let mut replacement = String::with_capacity(call.end - call.start);
+        for ch in rewritten[call.start..call.end].chars() {
+            replacement.push(if ch == '\n' { '\n' } else { ' ' });
+        }
+        rewritten.replace_range(call.start..call.end, &replacement);
+    }
+    if rewritten != text {
+        rewrites.insert(name.to_string(), rewritten.into_bytes());
+    }
+    visiting.remove(name);
+    ordered.push(name.to_string());
+}
+
 /// Expand static `importScripts("a.js")` calls into ordered background
 /// scripts, because an engine event page has no worker global.
 fn expand_imports(
@@ -365,61 +421,6 @@ fn expand_imports(
     let mut ordered: Vec<String> = Vec::new();
     let mut visiting: BTreeSet<String> = BTreeSet::new();
 
-    fn process(
-        name: &str,
-        scan: &BTreeMap<String, Vec<u8>>,
-        ordered: &mut Vec<String>,
-        visiting: &mut BTreeSet<String>,
-        rewrites: &mut BTreeMap<String, Vec<u8>>,
-        notes: &mut Vec<String>,
-    ) {
-        if ordered.iter().any(|item| item == name) {
-            return;
-        }
-        if !visiting.insert(name.to_string()) {
-            notes.push(format!(
-                "`importScripts` cycle at {name}; the cycle is not expanded"
-            ));
-            return;
-        }
-        let Some(source) = scan.get(name) else {
-            notes.push(format!("`{name}` is not in the package"));
-            visiting.remove(name);
-            ordered.push(name.to_string());
-            return;
-        };
-        let text = String::from_utf8_lossy(source).into_owned();
-        let (calls, dynamic) = find_import_scripts(&text);
-        if dynamic {
-            notes.push(format!(
-                "`{name}` calls `importScripts` with a non-literal argument; the engine cannot load it and the background script will throw there"
-            ));
-        }
-        let mut rewritten = text.clone();
-        for call in calls.iter().rev() {
-            for import in &call.imports {
-                match resolve_import(name, import) {
-                    Some(resolved) => {
-                        process(&resolved, scan, ordered, visiting, rewrites, notes)
-                    }
-                    None => notes.push(format!(
-                        "`{name}` imports `{import}`, which is remote or outside the package; the engine cannot load it"
-                    )),
-                }
-            }
-            let mut replacement = String::with_capacity(call.end - call.start);
-            for ch in rewritten[call.start..call.end].chars() {
-                replacement.push(if ch == '\n' { '\n' } else { ' ' });
-            }
-            rewritten.replace_range(call.start..call.end, &replacement);
-        }
-        if rewritten != text {
-            rewrites.insert(name.to_string(), rewritten.into_bytes());
-        }
-        visiting.remove(name);
-        ordered.push(name.to_string());
-    }
-
     // Chrome accepts an extension-root path with a leading slash; the ZIP
     // keys and the engine's extension URLs are relative.
     let normalized: Vec<String> = scripts
@@ -427,7 +428,7 @@ fn expand_imports(
         .map(|script| script.trim_start_matches('/').to_string())
         .collect();
     for script in &normalized {
-        process(
+        process_import(
             script,
             scan,
             &mut ordered,
@@ -470,12 +471,11 @@ fn find_import_scripts(source: &str) -> (Vec<ImportCall>, bool) {
         let mut imports = Vec::new();
         let mut ok = true;
         for part in split_args(inner) {
-            match parse_string_literal(part.trim()) {
-                Some(value) => imports.push(value),
-                None => {
-                    ok = false;
-                    break;
-                }
+            if let Some(value) = parse_string_literal(part.trim()) {
+                imports.push(value);
+            } else {
+                ok = false;
+                break;
             }
         }
         if !ok || imports.is_empty() {
@@ -676,8 +676,7 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
         // engine will actually see.
         let text = serde_json::to_vec(&adapted).expect("manifest serializes");
         manifest::parse(&text, source)
-            .map(|parsed| parsed.summary)
-            .unwrap_or_else(|_| parsed.summary.clone())
+            .map_or_else(|_| parsed.summary.clone(), |parsed| parsed.summary)
     };
 
     let security = security::scan(&scan.scan, &adapted);
@@ -736,8 +735,9 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
 
     let signature = crx_info
         .as_ref()
-        .map(|(_, signature)| signature.clone())
-        .unwrap_or(SignatureStatus::NotPresent);
+        .map_or(SignatureStatus::NotPresent, |(_, signature)| {
+            signature.clone()
+        });
 
     let verdict = if security.blocked {
         Verdict::Blocked
@@ -754,7 +754,6 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
         warnings.push(security.summary.clone());
     }
     match &signature {
-        SignatureStatus::Verified => {}
         SignatureStatus::NotPresent if source == Source::Chrome => {
             warnings.push(
                 "This package is not signed. Its files are checked for path escapes and analysed, but nothing proves who built it."
@@ -762,12 +761,12 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
             );
         }
         SignatureStatus::Invalid(reason) => {
-            warnings.push(format!("The CRX signature is invalid: {reason}"))
+            warnings.push(format!("The CRX signature is invalid: {reason}"));
         }
         SignatureStatus::Unsupported(reason) => {
-            warnings.push(format!("The CRX signature cannot be verified: {reason}"))
+            warnings.push(format!("The CRX signature cannot be verified: {reason}"));
         }
-        _ => {}
+        SignatureStatus::Verified | SignatureStatus::NotPresent => {}
     }
     if verdict == Verdict::Limited {
         warnings.push("Some browser APIs this extension calls are not implemented by this engine. See the limitations.".into());
@@ -944,6 +943,7 @@ pub fn stage(
 
 /// A small JSON summary used by `astra-core` when it wants to show that the
 /// pipeline is available without reading a package.
+#[must_use]
 pub fn engine_capabilities() -> Value {
     json!({
         "engine": manifest::ENGINE_VERSION,
@@ -979,7 +979,7 @@ mod tests {
         let rewritten = String::from_utf8(rewrites["sw.js"].clone()).unwrap();
         assert!(!rewritten.contains("importScripts"));
         assert!(rewritten.contains("console.log('sw')"));
-        assert!(notes.is_empty());
+        assert_eq!(notes, Vec::<String>::new());
     }
 
     #[test]

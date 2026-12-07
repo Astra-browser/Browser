@@ -4,8 +4,8 @@
 
 //! Wire types shared by the sidecar and the Host API.
 //!
-//! Names are snake_case because the sidecar protocol (Appendix C) is JSON and
-//! every other Astra command uses snake_case.
+//! Names are `snake_case` because the sidecar protocol (Appendix C) is JSON and
+//! every other Astra command uses `snake_case`.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,7 @@ pub enum Source {
 }
 
 impl Source {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Firefox => "firefox",
@@ -43,6 +44,7 @@ pub enum PackageFormat {
 }
 
 impl PackageFormat {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             PackageFormat::Crx3 => "crx3",
@@ -91,6 +93,8 @@ pub struct Identity {
 }
 
 /// The engine-visible manifest summary.
+// Each bool records one independent manifest key; none implies another.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestSummary {
     pub manifest_version: u32,

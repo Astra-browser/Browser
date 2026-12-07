@@ -38,6 +38,7 @@ pub struct Space {
 }
 
 impl Space {
+    #[must_use]
     pub fn snapshot(&self) -> SpaceSnapshot {
         SpaceSnapshot {
             uuid: self.uuid.clone(),
@@ -48,6 +49,7 @@ impl Space {
         }
     }
 
+    #[must_use]
     pub fn from_snapshot(s: SpaceSnapshot) -> Self {
         Self {
             uuid: s.uuid,
@@ -74,10 +76,10 @@ pub enum SpaceError {
 /// (verified against `ext-contextualIdentities` xpcshell expectations on
 /// the pinned ESR). The core never mints these; it only validates and
 /// stores what the host returns.
+#[must_use]
 pub fn valid_container_ref(value: &str) -> bool {
-    let rest = match value.strip_prefix("firefox-container-") {
-        Some(rest) => rest,
-        None => return false,
+    let Some(rest) = value.strip_prefix("firefox-container-") else {
+        return false;
     };
     !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
 }
@@ -85,6 +87,7 @@ pub fn valid_container_ref(value: &str) -> bool {
 /// Display name proposed for the contextual identity of a space. The engine
 /// rejects whitespace-only identity names, so an empty/blank space name
 /// falls back to the space uuid (which is never empty).
+#[must_use]
 pub fn container_name_for_space(space: &Space) -> String {
     if space.name.trim().is_empty() {
         space.uuid.clone()
@@ -120,14 +123,17 @@ pub struct SpaceStore {
 }
 
 impl SpaceStore {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    #[must_use]
     pub fn spaces(&self) -> &[Space] {
         &self.spaces
     }
 
+    #[must_use]
     pub fn get(&self, uuid: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.uuid == uuid)
     }
@@ -147,7 +153,7 @@ impl SpaceStore {
         if name.trim().is_empty() {
             return Err(SpaceError::EmptyName);
         }
-        let position = self.spaces.len() as i64;
+        let position = i64::try_from(self.spaces.len()).unwrap_or(i64::MAX);
         let space = Space {
             uuid,
             name,
@@ -202,7 +208,7 @@ impl SpaceStore {
         let dest = position.min(self.spaces.len());
         self.spaces.insert(dest, space);
         for (i, s) in self.spaces.iter_mut().enumerate() {
-            s.position = i as i64;
+            s.position = i64::try_from(i).unwrap_or(i64::MAX);
         }
         Ok(())
     }
@@ -218,17 +224,19 @@ impl SpaceStore {
             .ok_or_else(|| SpaceError::UnknownSpace(uuid.to_owned()))?;
         let space = self.spaces.remove(pos);
         for (i, s) in self.spaces.iter_mut().enumerate() {
-            s.position = i as i64;
+            s.position = i64::try_from(i).unwrap_or(i64::MAX);
         }
         Ok(space.container_ref)
     }
 
     /// Space whose container a tab with no explicit binding opens in.
+    #[must_use]
     pub fn default_space(&self) -> Option<&Space> {
         self.spaces.first()
     }
 
     /// Look up a space by its container binding (host → core direction).
+    #[must_use]
     pub fn space_for_container(&self, container_ref: &str) -> Option<&Space> {
         self.spaces
             .iter()

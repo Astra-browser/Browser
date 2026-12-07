@@ -97,6 +97,7 @@ pub struct NoteDocument {
 
 impl NoteDocument {
     /// The baseline a subsequent `save` must present to overwrite cleanly.
+    #[must_use]
     pub fn baseline(&self) -> NoteBaseline {
         NoteBaseline {
             hash: self.meta.hash.clone(),
@@ -150,6 +151,7 @@ impl NoteLibrary {
     }
 
     /// The folder notes live in.
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -190,7 +192,7 @@ impl NoteLibrary {
 
     /// The live metadata of the file at `path`, named `rel`.
     /// `pub(crate)` so the export module can index imported files.
-    pub(crate) fn stat(&self, rel: &str, path: &Path) -> Result<NoteMeta, NotesError> {
+    pub(crate) fn stat(rel: &str, path: &Path) -> Result<NoteMeta, NotesError> {
         let bytes = std::fs::read(path)?;
         if bytes.len() as u64 > MAX_NOTE_BYTES {
             return Err(NotesError::TooLarge {
@@ -203,8 +205,7 @@ impl NoteLibrary {
             .modified()
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         let stem = Path::new(rel)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -245,7 +246,7 @@ impl NoteLibrary {
                         .map(|s| s.to_string_lossy().into_owned())
                         .collect::<Vec<_>>()
                         .join("/");
-                    metas.push(self.stat(&rel, &path)?);
+                    metas.push(Self::stat(&rel, &path)?);
                 }
             }
         }
@@ -325,7 +326,7 @@ impl NoteLibrary {
         let body = std::str::from_utf8(&bytes)
             .map_err(|_| NotesError::NotUtf8(normalized.clone()))?
             .to_owned();
-        let meta = self.stat(&normalized, &path)?;
+        let meta = Self::stat(&normalized, &path)?;
         Ok(NoteDocument { meta, body })
     }
 
@@ -352,7 +353,7 @@ impl NoteLibrary {
             });
         }
         std::fs::write(&path, body)?;
-        let meta = self.stat(&normalized, &path)?;
+        let meta = Self::stat(&normalized, &path)?;
         store.note_upsert(&meta.rel, &meta.hash, meta.mtime, &meta.title)?;
         Ok(meta)
     }
@@ -388,7 +389,7 @@ impl NoteLibrary {
             let copy_rel = self.unique_conflict_rel(&normalized)?;
             let copy_path = self.root.join(copy_rel.clone());
             std::fs::write(&copy_path, &displaced)?;
-            let copy_meta = self.stat(&copy_rel, &copy_path)?;
+            let copy_meta = Self::stat(&copy_rel, &copy_path)?;
             store.note_upsert(
                 &copy_meta.rel,
                 &copy_meta.hash,
@@ -400,7 +401,7 @@ impl NoteLibrary {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&path, body)?;
-        let meta = self.stat(&normalized, &path)?;
+        let meta = Self::stat(&normalized, &path)?;
         store.note_upsert(&meta.rel, &meta.hash, meta.mtime, &meta.title)?;
         if conflicted {
             let copy_rel = self.latest_conflict_rel(&normalized)?;
@@ -438,8 +439,7 @@ impl NoteLibrary {
             .unwrap_or(stem);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_secs());
         for n in 0..1000 {
             let candidate = if n == 0 {
                 format!("{parent}{stem}.conflict-{now}.md")
@@ -471,7 +471,11 @@ impl NoteLibrary {
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&prefix) && name.ends_with(".md") {
+            if name.starts_with(&prefix)
+                && Path::new(&name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            {
                 let rel = match rel.rfind('/') {
                     Some(i) => format!("{}/{name}", &rel[..i]),
                     None => name.clone(),
@@ -554,7 +558,7 @@ mod tests {
         assert_eq!(listed.len(), 1);
 
         // Second sync with no changes reports nothing.
-        assert!(library.sync_index(&store).unwrap().is_empty());
+        assert_eq!(library.sync_index(&store).unwrap(), [] as [NoteEvent; 0]);
 
         // Creating twice is an error, not a silent overwrite.
         assert!(matches!(
@@ -568,7 +572,7 @@ mod tests {
         let (dir, library) = library();
         let store = test_store();
         library.create(&store, "log.md", "# Day one\n").unwrap();
-        assert!(library.sync_index(&store).unwrap().is_empty());
+        assert_eq!(library.sync_index(&store).unwrap(), [] as [NoteEvent; 0]);
 
         // An external editor rewrites the file behind our back.
         std::fs::write(dir.path().join("log.md"), "# Day two\n\nMore.\n").unwrap();
@@ -600,7 +604,10 @@ mod tests {
                 rel: "gone.md".to_owned()
             }]
         );
-        assert!(library.list(&store).unwrap().is_empty());
+        assert_eq!(
+            library.list(&store).unwrap(),
+            [] as [astra_store::NoteRow; 0]
+        );
     }
 
     #[test]
@@ -645,7 +652,10 @@ mod tests {
         // The displaced version is preserved verbatim in the conflict copy.
         let copy_body = std::fs::read_to_string(dir.path().join(&copy_rel)).unwrap();
         assert_eq!(copy_body, "# Theirs\n\nExternal.\n");
-        assert!(copy_rel.starts_with("race.conflict-") && copy_rel.ends_with(".md"));
+        assert!(copy_rel.starts_with("race.conflict-"));
+        assert!(Path::new(&copy_rel)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md")));
 
         // Both the winner and the copy are indexed.
         let mut paths: Vec<String> = store
@@ -665,7 +675,7 @@ mod tests {
         assert_eq!(saved.hash, hash_bytes(b"# Mine\n\nEdited.\n"));
 
         // Converged: the next sync is quiet.
-        assert!(library.sync_index(&store).unwrap().is_empty());
+        assert_eq!(library.sync_index(&store).unwrap(), [] as [NoteEvent; 0]);
     }
 
     #[test]
