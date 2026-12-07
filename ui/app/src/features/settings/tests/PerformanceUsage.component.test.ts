@@ -23,16 +23,14 @@ const view = vi.hoisted(() => ({
   },
   start: vi.fn(),
   stop: vi.fn(),
-  nextUsage: null as null | ((subscription: number) => Promise<unknown>),
+  nextUsage: null as null | ((subscription: string) => Promise<unknown>),
 }));
 
-vi.mock("$shared/ipc/bindings", () => ({
-  commands: {
-    performanceSampleStart: view.start,
-    performanceSampleStop: view.stop,
-    performanceUsage: (subscription: number) =>
-      view.nextUsage ? view.nextUsage(subscription) : Promise.resolve(view.usage),
-  },
+vi.mock("$shared/ipc/surfaces", () => ({
+  performanceSampleStart: view.start,
+  performanceSampleStop: view.stop,
+  performanceUsage: (subscription: string) =>
+    view.nextUsage ? view.nextUsage(subscription) : Promise.resolve(view.usage),
 }));
 
 beforeEach(() => {
@@ -137,7 +135,7 @@ test("reacquires a subscription the host expired", async () => {
 
 test("ignores a stale running:false response after re-acquiring", async () => {
   vi.useFakeTimers();
-  const pending: { resolve: (value: unknown) => void; subscription: number }[] = [];
+  const pending: { resolve: (value: unknown) => void; subscription: string }[] = [];
   const readAt = (index: number) => {
     const item = pending[index];
     if (!item) throw new Error(`missing pending read ${index}`);

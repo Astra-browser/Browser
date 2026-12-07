@@ -1,7 +1,12 @@
-<script lang="ts">
+﻿<script lang="ts">
   import { onMount } from "svelte";
   import * as m from "$shared/i18n/messages";
-  import { commands, type PerformanceUsageView } from "$shared/ipc/bindings";
+  import {
+    performanceSampleStart,
+    performanceSampleStop,
+    performanceUsage,
+    type PerformanceUsageView,
+  } from "$shared/ipc/surfaces";
   import Button from "$shared/ui/Button";
 
   const POLL_MS = 2000;
@@ -47,8 +52,7 @@
     const read = () => {
       const asked = subscription;
       if (asked === null) return;
-      void commands
-        .performanceUsage(asked)
+      void performanceUsage(asked)
         .then((next) => {
           if (!live || asked !== subscription) return;
           if (!next.running) {
@@ -82,9 +86,9 @@
       starting = true;
       unavailable = false;
       try {
-        const started = await commands.performanceSampleStart();
+        const started = await performanceSampleStart();
         if (!live) {
-          void commands.performanceSampleStop(started.subscription).catch(() => {});
+          void performanceSampleStop(started.subscription).catch(() => {});
           return;
         }
         subscription = started.subscription;
@@ -104,7 +108,7 @@
       live = false;
       stopPolling();
       if (subscription !== null) {
-        void commands.performanceSampleStop(subscription).catch(() => {});
+        void performanceSampleStop(subscription).catch(() => {});
       }
     };
   });
@@ -137,7 +141,7 @@
               {row.measured ? formatBytes(row.memory_bytes) : m.perf_usage_unmeasured()}
             </span>
             <span class="value">
-              {row.measured ? formatCpu(row.cpu) : "—"}
+              {row.measured ? formatCpu(row.cpu) : "â€”"}
             </span>
           </li>
         {/each}

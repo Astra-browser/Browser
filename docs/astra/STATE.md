@@ -21,9 +21,10 @@ lock it: no other agent may touch that task, its files, or its branch.
 `performance_usage` → `Performance.usage`. They exist only because the Settings
 Performance page consumes all three: start and stop bound the sampler to that
 surface's lifetime, and usage returns the measured rows. `PerformanceUsageView`
-and `PerformanceTabUsage` are additive types beside the commands in
-`bindings.ts`; no command or event name changed. Reason: the existing sleeping
-driver had no per-tab readout and no way to bind sampling to a surface.
+and `PerformanceTabUsage` and the three wrappers live in the handwritten
+`shared/ipc/surfaces.ts`; `bindings.ts` stays the untouched generated snapshot.
+No command or event name changed. Reason: the existing sleeping driver had no
+per-tab readout and no way to bind sampling to a surface.
 
 **What changed.** `Performance.sys.mjs` now owns a bounded sampler
 (`SAMPLE_INTERVAL_MS` 2 s, `MAX_SAMPLE_HISTORY` 30) that reads
@@ -47,19 +48,21 @@ the marker survives release, so a restart cannot open a second read.
 A private row's title and URL are redacted at the host boundary, and the
 readout ignores a response from a subscription it no longer holds.
 `readPolicy` now takes the stronger of the configured and measured pressure
-(2 GiB moderate, 4 GiB critical). The Rust
+(2 GiB moderate, 4 GiB critical). A sampler in another window publishes its
+total through `Services`, so the single process-wide sleep driver reads the
+same measured input. The Rust
 `DEFAULT_ESTIMATED_SAVED_KB_PER_TAB`, the `estimated_saved_kb_per_tab` config
 field and the `estimated_saved_kb` metric are deleted; `SLEEPING.md` describes
 the measured input instead. The Settings Performance page renders the rows
 (`PerformanceUsage.svelte`).
 
-**Verification.** `node tests/contract/performance_attribution.mjs` **52/52**
+**Verification.** `node tests/contract/performance_attribution.mjs` **55/55**
 (including a late completion after release, a superseded request, a slow read
 that must not be overlapped, a restart that keeps one read in flight, a stale
 sample, an orphaned lease, an unknown subscription, unequal frame weights,
-private-row redaction, the top-window `gBrowser` fallback and fail-closed
-privacy classification);
-full contracts **88 passed / 1 skipped / 0 failed** (5495 checks);
+private-row redaction, the top-window `gBrowser` fallback, fail-closed privacy
+classification and a shared measurement from another window);
+full contracts **88 passed / 1 skipped / 0 failed** (5498 checks);
 `node tools/promises.mjs` clean; `cargo clippy -p astra-core --all-targets
 -- -D warnings` clean; `cargo fmt --all --check` clean; `node
 tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;

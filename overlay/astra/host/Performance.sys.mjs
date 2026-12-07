@@ -107,6 +107,10 @@ let sampleIntervalMs = SAMPLE_INTERVAL_MS;
 let procInfoProvider = defaultProcInfo;
 let tabsProvider = collectBrowserTabs;
 let cpuCountProvider = defaultCpuCount;
+const instanceId =
+  typeof crypto?.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `perf-${Math.random().toString(36).slice(2)}`;
 const sampler = {
   timer: null,
   subscriptions: new Map(),
@@ -331,6 +335,7 @@ export async function sampleOnce(nowMs = clock()) {
   if (sampler.history.length > MAX_SAMPLE_HISTORY) {
     sampler.history.splice(0, sampler.history.length - MAX_SAMPLE_HISTORY);
   }
+  publishPressure(sample);
   return sample;
 }
 
@@ -351,18 +356,74 @@ async function samplingTick() {
 
 const PRESSURE_RANK = Object.freeze({ none: 0, moderate: 1, critical: 2 });
 
+function servicesObject() {
+  try {
+    return globalThis.window?.Services ?? globalThis.Services ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function publishPressure(sample) {
+  const services = servicesObject();
+  if (!services) return;
+  try {
+    services.astraPerformancePressure = {
+      owner: instanceId,
+      bytes: sample.total_content_bytes,
+      expires_at: clock() + SAMPLE_MAX_AGE_MS,
+    };
+  } catch {
+    // A frozen Services object; the local sample still serves this window.
+  }
+}
+
+function clearSharedPressure() {
+  const services = servicesObject();
+  if (!services) return;
+  try {
+    if (services.astraPerformancePressure?.owner === instanceId) {
+      delete services.astraPerformancePressure;
+    }
+  } catch {
+    // Already gone.
+  }
+}
+
+function sharedPressureBytes(nowMs) {
+  const services = servicesObject();
+  if (!services) return null;
+  try {
+    const record = services.astraPerformancePressure;
+    if (record && Number.isFinite(record.expires_at) && record.expires_at > nowMs) {
+      return Math.max(0, Number(record.bytes) || 0);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** Sleep pressure the latest measured content memory implies. A reading is
- *  valid only while a surface is sampling and the sample is recent; otherwise
- *  the configured resource preference governs. Reclaims orphaned subscriptions
- *  first, so a surface that never sent stop cannot keep pressure raised. */
+ *  valid only while a surface is sampling and the sample is recent. A sampler
+ *  in another window publishes its total through `Services`, so the single
+ *  process-wide sleep driver reads the same measured input. */
 export function measuredPressure(sample = sampler.latest, nowMs = clock()) {
   reclaimExpired();
-  if (!sample || sampler.timer === null) return "none";
-  if (!Number.isFinite(sample.sampled_at) || nowMs - sample.sampled_at > SAMPLE_MAX_AGE_MS) {
-    return "none";
+  let bytes = null;
+  if (
+    sample &&
+    sampler.timer !== null &&
+    Number.isFinite(sample.sampled_at) &&
+    nowMs - sample.sampled_at <= SAMPLE_MAX_AGE_MS
+  ) {
+    bytes = sample.total_content_bytes;
+  } else {
+    bytes = sharedPressureBytes(nowMs);
   }
-  if (sample.total_content_bytes >= CRITICAL_MEMORY_BYTES) return "critical";
-  if (sample.total_content_bytes >= MODERATE_MEMORY_BYTES) return "moderate";
+  if (bytes === null) return "none";
+  if (bytes >= CRITICAL_MEMORY_BYTES) return "critical";
+  if (bytes >= MODERATE_MEMORY_BYTES) return "moderate";
   return "none";
 }
 
@@ -386,6 +447,7 @@ function releaseSampler() {
     sampler.timer = null;
   }
   sampler.generation += 1;
+  clearSharedPressure();
   sampler.subscriptions.clear();
   sampler.latest = null;
   sampler.previous = null;

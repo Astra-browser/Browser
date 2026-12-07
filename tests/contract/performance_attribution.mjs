@@ -474,6 +474,35 @@ __setCpuCountForTests(4);
   );
 }
 
+// === A measurement from another window feeds the process driver =========
+{
+  __resetPerformanceForTests();
+  const originalServices = globalThis.Services;
+  const now = 2_000_000;
+  __setClockForTests(() => now);
+  globalThis.Services = {
+    astraPerformancePressure: {
+      owner: "other-window",
+      bytes: MODERATE_MEMORY_BYTES,
+      expires_at: now + 1000,
+    },
+  };
+  check(
+    "another window's fresh measurement supplies pressure",
+    readPolicy((_key, fallback) => fallback).pressure === "moderate",
+  );
+  check(
+    "the shared measurement is reported as measured",
+    readPolicy((_key, fallback) => fallback).measured_pressure === "moderate",
+  );
+  globalThis.Services.astraPerformancePressure.expires_at = now;
+  check(
+    "an expired shared measurement does not supply pressure",
+    readPolicy((_key, fallback) => fallback).pressure === "none",
+  );
+  globalThis.Services = originalServices;
+}
+
 // === A late completion cannot repopulate a released sampler =============
 {
   __resetPerformanceForTests();
