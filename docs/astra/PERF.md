@@ -407,3 +407,71 @@ export MOZ_PGO=1
 Then re-run the harness against the new `dist/bin/firefox` and record the
 score here. Until that build exists, 20.1 is the honest number for this dev
 binary, and the timer fix is the change that makes the benchmark valid at all.
+
+## 9. In-product frame and blocking detector (T-120, debug only)
+
+`ASTRA_STRICT` measures the chrome document from inside the product instead of
+from an external script. It is not a benchmark; it names the frame and the
+Host API call that lost time.
+
+### What it measures
+
+| Signal | Definition | Budget |
+|---|---|---|
+| Frame busy | A `requestAnimationFrame` callback start to the task that runs after the browser painted that frame. This covers the chrome document's own script, style, layout and paint work. | 8 ms |
+| Blocking frame | A frame whose busy time is over 8 ms, recorded with the most recent Host API call and its caller when that call landed within 250 ms of the frame. | 8 ms |
+| Host call | Duration and caller of every `invoke` through the bridge, keyed by command name (`tabs_bootstrap`, `setting_get`, ...). | 16 ms |
+| Long task | A `longtask` `PerformanceObserver` entry, when the engine supports that entry type. Firefox 160 does not, so the frame sampler is the detector that always runs; the report says `unsupported` instead of pretending. | 8 ms |
+| Allocation | Fixed record capacity: frames, commands and blocking events share one 1,024-record budget (768 / 256 / 64); the oldest record is dropped and the drop count is reported. The instrument never grows with runtime length. | 1,024 records |
+
+A slow call or a blocked frame names its caller from the first stack frame
+outside the reporter, which is a `chrome://astra/...` file and, when the bundle
+keeps function names, the function. Minified names are still a file and a line.
+
+### What it costs
+
+With `ASTRA_STRICT` unset, nothing: the release build contains no branch, no
+chunk and no token. `node tests/contract/run-all.mjs --filter=strict_absence`
+and the release stage audit both fail if the bundle carries one.
+
+With the instrument armed it adds one `performance.now()` pair around each
+Host API call, one timer and one `requestAnimationFrame` callback per frame,
+and one bounded record per sampled frame. It never sleeps, never delays a
+frame, never changes the bridge's result, and rethrows every Host error
+unchanged. A private window keeps samples in memory and writes no file.
+
+### How to read a report
+
+Build a debug bundle and arm it:
+
+```sh
+VITE_ASTRA_STRICT=1 bun run --filter @astra/frame build:chrome
+ASTRA_STRICT=1 ./tools/run-dev.sh          # Windows: .\tools\run-dev.ps1
+```
+
+The console prints `[astra-strict] armed` at boot. Blocking frames and slow
+calls print a throttled summary (at most one every 2 s) while you drive the
+UI. Read the lines top to bottom:
+
+```
+[astra-strict] frames 154 over-budget 3 p50 3.2 ms p95 7.9 ms max 41.0 ms (budget 8.0 ms)
+[astra-strict] blocking frame 41.0 ms > 8.0 ms tabs_bootstrap at handleClick (chrome://astra/content/app/assets/index-abc.js:1:2048)
+[astra-strict] command tabs_bootstrap n=2 p95 38.2 ms max 41.0 ms slowest handleClick (chrome://astra/content/app/assets/index-abc.js:1:2048)
+[astra-strict] long tasks unsupported by this engine
+[astra-strict] json C:\Users\<you>\AppData\Local\Temp\astra-strict-2026-12-07T10-00-00-000Z.json
+```
+
+`frames` is the retained sample, so `over-budget` is out of at most 768 recent
+frames, not the whole session. A report on demand comes from
+`window.__astraStrict.report()` in the chrome document; `summary()` prints
+without writing a file and `stop()` disconnects the observer and cancels the
+frame loop. The JSON has the same shape as the console lines (`frames`,
+`commands`, `blocking`, `longTasks`, `budget`, `retained`, `dumpPath`), so a
+perf runner reads it instead of parsing text.
+
+### Teardown
+
+The frame sampler is cancelled, the `longtask` observer disconnected, the
+`pagehide` listener removed and the wrapped `invoke` restored by `stop()`,
+which `pagehide` calls. No frame samples, timers or observers survive the
+document.

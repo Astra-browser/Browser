@@ -11,6 +11,18 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## ASTRA_STRICT frame and blocking detector (T-120, 2026-12-07, branch `feat/astra-strict`)
+
+GitLab #120 / GitHub #208. A debug-only, environment-gated instrument for the
+chrome document: a per-frame busy sampler (8 ms budget), a bounded allocation
+budget, timing wrappers around every Host API call, and a console plus JSON
+report written to the profile temp directory. The release bundle carries no
+token, variant or chunk; the stage audit and `strict_absence` prove it.
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-120 | Debug-only chrome frame and blocking detector (`ASTRA_STRICT`) | doing | orchestrator-lane | feat/astra-strict | `VITE_ASTRA_STRICT=1` build plus `ASTRA_STRICT=1` env arms it; release staging refuses the token (`stage-chrome.mjs`); `tests/contract/strict_absence.mjs` scans the committed bundle and fails on an introduced reference; `PERF.md` section 9 records what it measures, its cost and how to read a report. No wire shape, no network, private windows write nothing. |
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a

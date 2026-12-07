@@ -104,6 +104,25 @@ if (failures.length) {
   throw new Error(`stage-chrome: CSP audit failed:\n  - ${failures.join("\n  - ")}`);
 }
 
+// --- release-only absence audit (#120) ---
+// A debug bundle sets VITE_ASTRA_STRICT=1 and intentionally carries the
+// instrument. Every other build is the release/staged bundle and may not.
+if (process.env.VITE_ASTRA_STRICT !== "1") {
+  const forbidden = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
+  const found = [];
+  for (const rel of files) {
+    const text = await readFile(join(appDir, rel), "utf8");
+    for (const token of forbidden) {
+      if (text.includes(token)) found.push(`${rel}: ${token}`);
+    }
+  }
+  if (found.length) {
+    throw new Error(
+      `stage-chrome: release bundle carries a debug/runtime reference:\n  - ${found.join("\n  - ")}`,
+    );
+  }
+}
+
 // --- jar.mn regeneration ---
 const lines = files.map((f) => `  content/astra/app/${f} (chrome/app/${f})`);
 const jar = await readFile(jarMn, "utf8");
