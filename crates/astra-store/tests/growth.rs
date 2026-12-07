@@ -36,7 +36,11 @@ fn simulated_session(
     let mut opened = Vec::with_capacity(workload.tabs + usize::from(workload.leak));
     for index in 0..workload.tabs {
         let id = format!("tab-{session}-{index}");
-        let in_folder = if index % 2 == 0 { Some(folder_id) } else { None };
+        let in_folder = if index % 2 == 0 {
+            Some(folder_id)
+        } else {
+            None
+        };
         store
             .tab_place(
                 Some(space_id),
@@ -92,7 +96,11 @@ fn simulated_session(
     }
     store.session_save("win-1", "{\"tabs\":[]}").unwrap();
     store
-        .bookmark_add(&format!("https://book-{}.example/", session % 4), "Bookmark", session as i64)
+        .bookmark_add(
+            &format!("https://book-{}.example/", session % 4),
+            "Bookmark",
+            session as i64,
+        )
         .unwrap();
     store
         .setting_set("theme", if session % 2 == 0 { "dark" } else { "light" })
@@ -109,7 +117,12 @@ fn table_counts(store: &Store) -> BTreeMap<String, u64> {
     let tables = value["tables"].as_object().expect("export has tables");
     tables
         .iter()
-        .map(|(name, rows)| (name.clone(), rows.as_array().map_or(0, |rows| rows.len()) as u64))
+        .map(|(name, rows)| {
+            (
+                name.clone(),
+                rows.as_array().map_or(0, |rows| rows.len()) as u64,
+            )
+        })
         .collect()
 }
 
@@ -120,10 +133,16 @@ fn expected_bounds(workload: &Workload) -> BTreeMap<String, u64> {
     bounds.insert("profiles".to_owned(), 1);
     bounds.insert("spaces".to_owned(), 1);
     bounds.insert("folders".to_owned(), 1);
-    bounds.insert("tabs_org".to_owned(), sessions * (workload.tabs as u64 + leak));
+    bounds.insert(
+        "tabs_org".to_owned(),
+        sessions * (workload.tabs as u64 + leak),
+    );
     bounds.insert("history".to_owned(), sessions * workload.visits as u64);
     bounds.insert("notes_index".to_owned(), workload.notes as u64);
-    bounds.insert("memory_items".to_owned(), sessions * workload.memories as u64);
+    bounds.insert(
+        "memory_items".to_owned(),
+        sessions * workload.memories as u64,
+    );
     bounds.insert("sessions".to_owned(), 1);
     bounds.insert("bookmarks".to_owned(), 4);
     bounds.insert("settings".to_owned(), 1);
@@ -147,9 +166,7 @@ fn check_bounds(
     for (table, count) in counts {
         let bound = bounds.get(table).copied().unwrap_or(0);
         if *count > bound {
-            return Err(format!(
-                "table {table} grew: {count} rows > bound {bound}"
-            ));
+            return Err(format!("table {table} grew: {count} rows > bound {bound}"));
         }
     }
     if file_bytes > file_bound {
@@ -164,7 +181,9 @@ fn measured_file_bytes(dir: &Path, db: &Path) -> u64 {
     let compact = dir.join("compact.db");
     let store = Store::open(db).unwrap();
     store.backup_to(&compact).unwrap();
-    std::fs::metadata(&compact).map(|meta| meta.len()).unwrap_or(0)
+    std::fs::metadata(&compact)
+        .map(|meta| meta.len())
+        .unwrap_or(0)
 }
 
 fn run(workload: &Workload, dir: &Path) -> (BTreeMap<String, u64>, u64) {
@@ -219,5 +238,8 @@ fn a_deliberate_leak_fails_and_names_the_table() {
         DB_FILE_BOUND_BYTES,
     );
     let error = result.expect_err("the extra tab row must exceed the bound");
-    assert!(error.contains("tabs_org"), "report names the table: {error}");
+    assert!(
+        error.contains("tabs_org"),
+        "report names the table: {error}"
+    );
 }
