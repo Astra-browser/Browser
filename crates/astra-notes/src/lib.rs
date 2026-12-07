@@ -603,9 +603,13 @@ mod tests {
         library.create(&store, "race.md", "# Mine\n").unwrap();
         let stale = library.read("race.md").unwrap();
 
-        // A pre-existing uppercase sibling sorts after the copy we are about
-        // to write; the returned path must name the copy this save made.
+        // A pre-existing uppercase sibling and a lowercase one both sort
+        // after the copy we are about to write; the returned path must name
+        // the copy this save made, not a lexicographic neighbour. The two
+        // names differ beyond case so a case-insensitive filesystem keeps
+        // them apart.
         std::fs::write(dir.path().join("race.conflict-old.MD"), "unrelated").unwrap();
+        std::fs::write(dir.path().join("race.conflict-zzz.md"), "also unrelated").unwrap();
 
         // External edit lands while the editor is open.
         std::fs::write(dir.path().join("race.md"), "# Theirs\n\nExternal.\n").unwrap();
@@ -624,6 +628,7 @@ mod tests {
         assert_eq!(copy_body, "# Theirs\n\nExternal.\n");
         assert!(copy_rel.starts_with("race.conflict-"));
         assert_ne!(copy_rel, "race.conflict-old.MD");
+        assert_ne!(copy_rel, "race.conflict-zzz.md");
         assert!(Path::new(&copy_rel)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md")));
@@ -645,14 +650,24 @@ mod tests {
         );
         assert_eq!(saved.hash, hash_bytes(b"# Mine\n\nEdited.\n"));
 
-        // The sibling was written behind the index: the next sync adopts it
-        // once, then the tree is quiet.
+        // Both siblings were written behind the index: the next sync adopts
+        // each once, then the tree is quiet.
         let events = library.sync_index(&store).unwrap();
-        assert_eq!(events.len(), 1);
-        assert!(matches!(
-            &events[0],
-            NoteEvent::Created(meta) if meta.rel == "race.conflict-old.MD"
-        ));
+        let mut adopted: Vec<String> = events
+            .iter()
+            .map(|event| match event {
+                NoteEvent::Created(meta) => meta.rel.clone(),
+                other => panic!("expected only Created events, got {other:?}"),
+            })
+            .collect();
+        adopted.sort();
+        assert_eq!(
+            adopted,
+            vec![
+                "race.conflict-old.MD".to_owned(),
+                "race.conflict-zzz.md".to_owned()
+            ]
+        );
         assert_eq!(library.sync_index(&store).unwrap(), [] as [NoteEvent; 0]);
     }
 

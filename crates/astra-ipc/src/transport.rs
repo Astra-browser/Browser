@@ -60,7 +60,7 @@ pub async fn write_envelope<W>(writer: &mut W, env: &Envelope) -> TransportResul
 where
     W: AsyncWrite + Unpin,
 {
-    let frame = astra_proto::encode_frame(env);
+    let frame = astra_proto::encode_frame(env)?;
     writer.write_all(&frame).await?;
     Ok(())
 }
@@ -344,7 +344,13 @@ async fn write_pump<W>(
     where
         W: AsyncWrite + Unpin,
     {
-        let frame = astra_proto::encode_frame(env);
+        let frame = match astra_proto::encode_frame(env) {
+            Ok(frame) => frame,
+            Err(e) => {
+                state.fail(&e.into());
+                return false;
+            }
+        };
         if let Err(e) = write.write_all(&frame).await {
             state.fail(&TransportError::Io(e));
             return false;

@@ -168,10 +168,9 @@ pub fn parse(accelerator: &str) -> Result<Shortcut, HotkeyError> {
 }
 
 // Win32 hotkey registration is FFI; `RegisterHotKey`, `GetMessageW` and
-// `PostThreadMessageW` have no safe wrapper in `windows-sys`, so this module
-// is the one place the crates call into `unsafe`.
+// `PostThreadMessageW` have no safe wrapper in `windows-sys`. The exception is
+// scoped to the two functions that make those calls, not the module.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 mod platform {
     use super::{HotkeyError, Shortcut};
     use std::sync::mpsc;
@@ -210,6 +209,8 @@ mod platform {
         ///
         /// `on_press` runs on the hotkey thread; it must not block on the
         /// caller's lock or the next press waits behind it.
+        // `RegisterHotKey`/`GetMessageW` are Win32 FFI with no safe wrapper.
+        #[allow(unsafe_code)]
         pub fn set<F>(&mut self, shortcut: Shortcut, on_press: F) -> Result<(), HotkeyError>
         where
             F: Fn() + Send + 'static,
@@ -248,6 +249,8 @@ mod platform {
         }
 
         /// Stops the thread that holds the shortcut, if any.
+        // `PostThreadMessageW` is Win32 FFI with no safe wrapper.
+        #[allow(unsafe_code)]
         pub fn clear(&mut self) {
             let Some(live) = self.live.take() else {
                 return;

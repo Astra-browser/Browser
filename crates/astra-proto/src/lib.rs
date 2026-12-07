@@ -88,18 +88,28 @@ pub fn parse_envelope(text: &str) -> Result<Envelope, ProtoError> {
 
 /// Encode one frame: 4-byte big-endian length + UTF-8 JSON body.
 ///
-/// # Panics
-///
-/// Panics if the envelope body does not serialize or is larger than
-/// [`u32::MAX`] bytes, which cannot be expressed as a frame length.
-#[must_use]
-pub fn encode_frame(env: &Envelope) -> Vec<u8> {
-    let body = serde_json::to_vec(env).expect("envelope serializes");
-    let len = u32::try_from(body.len()).expect("envelope fits in one frame");
+/// Returns an error instead of panicking when the envelope does not serialize
+/// or its body exceeds [`MAX_FRAME_BYTES`], so a producer-side oversize
+/// envelope cannot abort the IPC write pump.
+pub fn encode_frame(env: &Envelope) -> Result<Vec<u8>, ProtoError> {
+    let body = serde_json::to_vec(env).map_err(|e| ProtoError {
+        code: "bad_envelope".to_string(),
+        message: e.to_string(),
+    })?;
+    if body.len() > MAX_FRAME_BYTES {
+        return Err(ProtoError {
+            code: "frame_too_large".to_string(),
+            message: format!("frame of {} bytes exceeds {MAX_FRAME_BYTES}", body.len()),
+        });
+    }
+    let len = u32::try_from(body.len()).map_err(|_| ProtoError {
+        code: "frame_too_large".to_string(),
+        message: format!("frame of {} bytes cannot be length-prefixed", body.len()),
+    })?;
     let mut out = Vec::with_capacity(4 + body.len());
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(&body);
-    out
+    Ok(out)
 }
 
 /// Decode one frame from the front of `buf`, advancing it past the frame.
@@ -146,7 +156,7 @@ mod tests {
     #[test]
     fn frame_round_trip() {
         let env = req();
-        let frame = encode_frame(&env);
+        let frame = encode_frame(&env).expect("encodes");
         let mut buf = frame.clone();
         let back = decode_frame(&mut buf).unwrap().unwrap();
         assert_eq!(back, env);
@@ -155,6 +165,21 @@ mod tests {
         let mut partial = frame[..frame.len() - 1].to_vec();
         assert!(decode_frame(&mut partial).unwrap().is_none());
         assert_eq!(partial.len(), frame.len() - 1);
+    }
+
+    #[test]
+    fn an_oversize_envelope_is_an_error_not_a_panic() {
+        let env = Envelope {
+            v: PROTOCOL_VERSION,
+            id: "big".to_string(),
+            kind: Kind::Req,
+            name: "big.call".to_string(),
+            seq: None,
+            payload: serde_json::json!({ "body": "x".repeat(MAX_FRAME_BYTES) }),
+            error: None,
+        };
+        let err = encode_frame(&env).expect_err("oversize body must be refused");
+        assert_eq!(err.code, "frame_too_large");
     }
 
     #[test]

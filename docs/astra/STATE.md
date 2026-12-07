@@ -3371,8 +3371,8 @@ same bar.
 **Verification (2026-12-07, `chore/workspace-lints`):** `cargo clippy
 --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
 clean; `cargo test --workspace` green (every crate, 0 failed); contracts 86
-suites: 85 passed, 1 skipped (`sidecar_spike`), 5 369 checks, 0 failed;
-`node tests/contract/rust_lints.mjs` 31/31; `no-any`, `state-check` (94 rows)
+suites: 85 passed, 1 skipped (`sidecar_spike`), 5 374 checks, 0 failed;
+`node tests/contract/rust_lints.mjs` 36/36; `no-any`, `state-check` (94 rows)
 and `brand-lint` clean. Negative fixture: an unused variable added to
 `astra-time` made `cargo clippy -p astra-time -- -D warnings` exit 101, then
 was removed. `comment-rules` is red only on four pre-existing lines
@@ -3386,4 +3386,9 @@ this branch as on the PR base (zero new files or lines).
 named `.js` is scanned; `save` returns the conflict copy it wrote instead of a
 lexicographic guess; the blocker shrinkage boundary has 3→1 / 3→2 / 2→1 checks;
 `Cargo.toml` sits at 17.1% comment density and the contract suite pins each
-lint's effective level and the `rust-lints` job's own steps.
+lint's effective level and the `rust-lints` job's own steps. Second round:
+`encode_frame` returns a `ProtoError` (serialize failure or a body over
+`MAX_FRAME_BYTES`) instead of panicking, so an oversize local envelope cannot
+kill the write pump; the `unsafe_code` exception is attached to the two Win32
+FFI functions instead of the whole module and is pinned by the contract, with a
+new `rust-lints-windows` job so Windows-only code is compiled by CI.

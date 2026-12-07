@@ -93,7 +93,9 @@ fn read_exact_n<R: Read>(r: &mut R, n: usize) -> io::Result<Option<Vec<u8>>> {
 type Out = Arc<Mutex<io::Stdout>>;
 
 fn respond(out: &Out, env: &Envelope) {
-    let frame = encode_frame(env);
+    let Ok(frame) = encode_frame(env) else {
+        std::process::exit(1);
+    };
     let mut handle = match out.lock() {
         Ok(handle) => handle,
         Err(poisoned) => poisoned.into_inner(),

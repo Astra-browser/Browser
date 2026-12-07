@@ -110,11 +110,43 @@ check(
   blanket.map((rel) => path.relative(ROOT, rel)).join(", "),
 );
 
-const jobStart = ci.search(/^  rust-lints:\s*$/m);
-check("CI registers a rust-lints job", jobStart >= 0, ci.slice(0, 40));
-const after = jobStart < 0 ? "" : ci.slice(jobStart);
-const nextJob = after.slice(1).search(/^  \S[^\n]*:\s*$/m);
-const job = nextJob < 0 ? after : after.slice(0, nextJob + 1);
+const unsafeAllows = [];
+for (const rel of rustFiles) {
+  const lines = fs.readFileSync(rel, "utf8").split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/#\[allow\(unsafe_code\)\]/.test(lines[index])) continue;
+    const next = lines
+      .slice(index + 1)
+      .find((line) => line.trim() && !line.trim().startsWith("//"));
+    unsafeAllows.push({
+      rel: path.relative(ROOT, rel).split(path.sep).join("/"),
+      line: index + 1,
+      next: (next ?? "").trim(),
+    });
+  }
+}
+check(
+  "the unsafe_code exception is attached to functions, never a module",
+  unsafeAllows.length === 2 && unsafeAllows.every((entry) => entry.next.includes("fn ")),
+  JSON.stringify(unsafeAllows),
+);
+check(
+  "the unsafe_code exception is confined to the Win32 module",
+  unsafeAllows.length > 0 &&
+    unsafeAllows.every((entry) => entry.rel === "crates/astra-core/src/hotkey.rs"),
+  JSON.stringify(unsafeAllows.map((entry) => `${entry.rel}:${entry.line}`)),
+);
+
+const jobSlice = (name) => {
+  const start = ci.search(new RegExp(`^  ${name}:\\s*$`, "m"));
+  if (start < 0) return "";
+  const after = ci.slice(start);
+  const nextJob = after.slice(1).search(/^  \S[^\n]*:\s*$/m);
+  return nextJob < 0 ? after : after.slice(0, nextJob + 1);
+};
+
+const job = jobSlice("rust-lints");
+check("CI registers a rust-lints job", job !== "", ci.slice(0, 40));
 check("CI formats the Rust tree in the job", /cargo fmt --all --check/.test(job), job.slice(0, 400));
 check(
   "CI denies every clippy warning in the job",
@@ -123,6 +155,19 @@ check(
 );
 check("CI installs clippy and rustfmt in the job", /rustup component add clippy rustfmt/.test(job));
 check("CI does not cap or allow lints", !/--cap-lints|(^|\s)-A\s/m.test(job), job.slice(0, 400));
+
+const windowsJob = jobSlice("rust-lints-windows");
+check("CI registers a Windows rust-lints job", windowsJob !== "");
+check(
+  "the Windows job denies every clippy warning",
+  /cargo clippy --workspace --all-targets -- -D warnings/.test(windowsJob),
+  windowsJob.slice(0, 400),
+);
+check(
+  "the Windows job does not cap or allow lints",
+  !/--cap-lints|(^|\s)-A\s/m.test(windowsJob),
+  windowsJob.slice(0, 400),
+);
 check("TESTING.md names the Rust gate", /cargo clippy --workspace --all-targets/.test(testing));
 
 summary("rust_lints");

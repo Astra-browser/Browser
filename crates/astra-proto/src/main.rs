@@ -35,7 +35,9 @@ fn read_exact_n<R: Read>(r: &mut R, n: usize) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn respond(out: &mut impl Write, env: &Envelope) {
-    let frame = encode_frame(env);
+    let Ok(frame) = encode_frame(env) else {
+        std::process::exit(1);
+    };
     if out.write_all(&frame).is_err() {
         std::process::exit(1);
     }

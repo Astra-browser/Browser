@@ -54,7 +54,7 @@ impl Core {
             error: None,
         };
         self.stdin
-            .write_all(&encode_frame(&env))
+            .write_all(&encode_frame(&env).expect("encode frame"))
             .expect("write frame");
         self.stdin.flush().expect("flush");
         self.read()
@@ -295,7 +295,9 @@ fn unknown_commands_and_versions_fail_closed() {
         payload: json!({}),
         error: None,
     };
-    core.stdin.write_all(&encode_frame(&env)).unwrap();
+    core.stdin
+        .write_all(&encode_frame(&env).expect("encode frame"))
+        .unwrap();
     core.stdin.flush().unwrap();
     let res = core.read();
     assert_eq!(

@@ -91,6 +91,15 @@ jobs:
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+  rust-lints-windows:
+    # The Ubuntu job never compiles `#[cfg(windows)]` code, including the Win32
+    # FFI module that carries the one `unsafe_code` exception. This run checks
+    # the same set on the Windows target so that code cannot drift unseen.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
   docs-check:
     # Docs stay reachable: every doc is indexed in docs/README.md or cited by
     # name in the repo (tools/docs-check.mjs). Sediment fails the build.

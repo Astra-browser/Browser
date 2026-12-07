@@ -64,9 +64,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 `tests/contract/rust_lints.mjs` pins the set, each crate's `[lints] workspace =
-true` opt-in and the CI job, so a crate that opts out or a job that stops
-passing `-D warnings` fails the contract run. This gate never needs an engine
-build: it covers the first-party workspace only.
+true` opt-in, the function-scoped `unsafe_code` exception and both CI jobs
+(`rust-lints` on Linux, `rust-lints-windows` for the Windows-only FFI module),
+so a crate that opts out, a module that swallows the exception or a job that
+stops passing `-D warnings` fails the contract run. This gate never needs an
+engine build: it covers the first-party workspace only.
 
 ## Run the dev build (2026-11-03)
 
