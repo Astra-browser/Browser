@@ -119,6 +119,53 @@ writeFileSync(join(template.root, "tests/a.mjs"), TEMPLATE_REFORMATTED);
 const templateRun = run(template.root);
 check("a reformat inside a template substitution keeps the promise", templateRun.status === 0, output(templateRun));
 
+const REGEX_TEMPLATE = [
+  'describe("templates", () => {',
+  '  it("regex braces", () => {',
+  '    check("matches", `${/}/.test(value)}` === "false");',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const regexTemplate = locked(REGEX_TEMPLATE, "regex braces");
+check("a regex with a brace inside a template locks", regexTemplate.added.status === 0, output(regexTemplate.added));
+const regexTemplateRun = run(regexTemplate.root);
+check("the regex template promise verifies", regexTemplateRun.status === 0, output(regexTemplateRun));
+
+const AWAIT = [
+  'describe("awaits", () => {',
+  '  it("waits", async () => {',
+  "    const value = await load();",
+  '    check("value", value === 1);',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const AWAIT_SPLIT = AWAIT.replace("await load", "await\n      load");
+const awaiting = locked(AWAIT, "waits");
+writeFileSync(join(awaiting.root, "tests/a.mjs"), AWAIT_SPLIT);
+const awaitRun = run(awaiting.root);
+check("a line break after await keeps the promise", awaitRun.status === 0, output(awaitRun));
+
+const INCREMENT = [
+  'describe("increments", () => {',
+  '  it("counts", () => {',
+  "    let x = 0;",
+  "    let y = 0;",
+  "    x",
+  "    ++y;",
+  '    check("counter value", x === 0 && y === 1);',
+  "  });",
+  "});",
+  "",
+].join("\n");
+const INCREMENT_VARIANT = INCREMENT.replace("    x\n    ++y;", "    x++\n    y;");
+const increment = locked(INCREMENT, "counts");
+check("an increment promise locks", increment.added.status === 0, output(increment.added));
+writeFileSync(join(increment.root, "tests/a.mjs"), INCREMENT_VARIANT);
+const incrementRun = run(increment.root);
+check("moving ++ across a line break changes the promise", incrementRun.status === 1, output(incrementRun));
+
 function operatorSource(condition) {
   return [
     'describe("operators", () => {',
@@ -189,13 +236,25 @@ writeFileSync(
 const memberRun = run(member.root);
 check("a member callee no longer counts as the locked test", memberRun.status === 1, output(memberRun));
 
-const unsafeName = fixture({ "tests/a.mjs": BASE });
-const unsafeRun = run(unsafeName, ["--add", "118", "tests/a.mjs", "line\nbreak"]);
-check("--add refuses a test name with a newline", unsafeRun.status === 1, output(unsafeRun));
-check(
-  "a refused --add leaves the lock untouched",
-  readFileSync(join(unsafeName, "promises.lock"), "utf8") === HEADER,
-);
+const TITLES = [
+  'describe("titles", () => {',
+  '  it("line\\nbreak", () => { check("ok", true); });',
+  '  it("tab\\there", () => { check("ok", true); });',
+  "});",
+  "",
+].join("\n");
+for (const [label, name] of [
+  ["newline", "line\nbreak"],
+  ["tab", "tab\there"],
+]) {
+  const unsafe = fixture({ "tests/a.mjs": TITLES });
+  const unsafeRun = run(unsafe, ["--add", "118", "tests/a.mjs", name]);
+  check(`--add refuses a test name with a ${label}`, unsafeRun.status === 1, output(unsafeRun));
+  check(
+    `a refused ${label} --add leaves the lock untouched`,
+    readFileSync(join(unsafe, "promises.lock"), "utf8") === HEADER,
+  );
+}
 
 const loosened = locked();
 writeFileSync(join(loosened.root, "tests/a.mjs"), LOOSENED);

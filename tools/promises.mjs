@@ -32,7 +32,8 @@ const REGEX_PREV_WORD = new Set([
   "return", "typeof", "instanceof", "case", "in", "new", "delete",
   "void", "throw", "do", "else", "yield", "await",
 ]);
-const RESTRICTED = new Set(["return", "throw", "break", "continue", "yield", "await"]);
+const RESTRICTED = new Set(["return", "throw", "break", "continue", "yield"]);
+const ASI_PREFIX = new Set(["++", "--"]);
 const OPERATORS = [
   ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=",
   "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=",
@@ -92,21 +93,35 @@ function readQuoted(source, start) {
   throw new Error(`unterminated string at offset ${start}`);
 }
 
+function regexAllowedAfter(previous) {
+  if (previous === null) return true;
+  if (/^[A-Za-z_$]/.test(previous)) return REGEX_PREV_WORD.has(previous);
+  if (REGEX_DISALLOWED_PUNCT.has(previous)) return false;
+  return !/[0-9"'`]/.test(previous);
+}
+
 function skipInterpolation(source, i) {
   let depth = 1;
+  let previous = null;
   while (i < source.length) {
     const ch = source[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
     if (ch === "'" || ch === '"') {
       i = readQuoted(source, i).end;
+      previous = '"';
       continue;
     }
     if (ch === "`") {
       i = readTemplate(source, i).end;
+      previous = "`";
       continue;
     }
     if (ch === "/" && source[i + 1] === "/") {
       const newline = source.indexOf("\n", i);
-      i = newline === -1 ? source.length : newline + 1;
+      i = newline === -1 ? source.length : newline;
       continue;
     }
     if (ch === "/" && source[i + 1] === "*") {
@@ -114,11 +129,32 @@ function skipInterpolation(source, i) {
       i = end === -1 ? source.length : end + 2;
       continue;
     }
-    if (ch === "{") depth += 1;
-    else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) return i + 1;
+    if (ch === "/" && regexAllowedAfter(previous)) {
+      i = readRegex(source, i);
+      previous = ")";
+      continue;
     }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < source.length && IDENT_PART.test(source[end])) end += 1;
+      previous = source.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+      previous = "{";
+      i += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      previous = "}";
+      i += 1;
+      if (depth === 0) return i;
+      continue;
+    }
+    previous = ch;
     i += 1;
   }
   throw new Error("unterminated template interpolation");
@@ -314,7 +350,11 @@ function canonical(tokens, from, to) {
   let previous = null;
   for (let i = from; i <= to; i += 1) {
     const token = tokens[i];
-    if (token.newlineBefore && previous && RESTRICTED.has(previous.text)) parts.push("\n");
+    if (token.newlineBefore && previous) {
+      const restricted = RESTRICTED.has(previous.text);
+      const startsPrefix = token.type === "punct" && ASI_PREFIX.has(token.text);
+      if (restricted || startsPrefix) parts.push("\n");
+    }
     if (token.type === "punct" && token.text === ",") {
       const elision =
         previous === null ||
