@@ -71,7 +71,6 @@ pub struct ExtensionManager {
 }
 
 impl ExtensionManager {
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -130,12 +129,10 @@ impl ExtensionManager {
         Ok(())
     }
 
-    #[must_use]
     pub fn get(&self, id: &str) -> Option<&ExtensionRecord> {
         self.installed.get(id)
     }
 
-    #[must_use]
     pub fn list(&self) -> Vec<&ExtensionRecord> {
         let mut out: Vec<&ExtensionRecord> = self.installed.values().collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -155,12 +152,10 @@ impl ExtensionManager {
         self.pending.push_back(prompt);
     }
 
-    #[must_use]
     pub fn is_known(&self, id: &str) -> bool {
         self.installed.contains_key(id)
     }
 
-    #[must_use]
     pub fn pending(&self) -> &VecDeque<PendingPermission> {
         &self.pending
     }
@@ -175,10 +170,7 @@ impl ExtensionManager {
         let pos = self.pending.iter().position(|p| p.dialog_id == dialog_id);
         match pos {
             Some(i) => {
-                let prompt = self
-                    .pending
-                    .remove(i)
-                    .ok_or_else(|| ManagerError::UnknownDialog(dialog_id.to_string()))?;
+                let prompt = self.pending.remove(i).expect("position checked");
                 self.resolved_dialogs.insert(prompt.dialog_id.clone());
                 Ok(Decision {
                     dialog_id: prompt.dialog_id,

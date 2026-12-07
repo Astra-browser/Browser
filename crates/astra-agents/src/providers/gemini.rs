@@ -60,7 +60,6 @@ impl GeminiProvider {
     }
 
     /// Override the retry policy.
-    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
@@ -82,8 +81,8 @@ impl GeminiProvider {
         )
     }
 
-    fn http_request(&self, req: &ChatRequest, stream: bool) -> HttpRequest {
-        HttpRequest::post_json(self.url(stream), request_body(req))
+    fn http_request(&self, req: &ChatRequest, stream: bool) -> Result<HttpRequest, ProviderError> {
+        Ok(HttpRequest::post_json(self.url(stream), request_body(req)))
     }
 }
 
@@ -112,9 +111,9 @@ impl ModelProvider for GeminiProvider {
         req: &ChatRequest,
         transport: &dyn HttpTransport,
     ) -> Result<ChatResponse, ProviderError> {
-        let http = self.http_request(req, false);
+        let http = self.http_request(req, false)?;
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay);
+            std::thread::sleep(delay)
         })?;
         response.error_for_status()?;
         parse_response(&response.body)
@@ -129,7 +128,7 @@ impl ModelProvider for GeminiProvider {
         let mut assembler = SseAssembler::new();
         let mut state = StreamState::new();
         let mut feed_error: Option<ProviderError> = None;
-        let http = self.http_request(req, true);
+        let http = self.http_request(req, true)?;
         let response = transport.post_stream(&http, &mut |bytes| {
             for event in assembler.push(bytes) {
                 if feed_error.is_some() {
@@ -151,11 +150,11 @@ impl ModelProvider for GeminiProvider {
         if let Some(err) = feed_error {
             return Err(err);
         }
-        let response = state.finish();
+        let assembled = state.finish();
         on_chunk(ProviderChunk::Finished {
-            usage: response.usage,
+            usage: assembled.usage,
         });
-        Ok(response)
+        Ok(assembled)
     }
 }
 

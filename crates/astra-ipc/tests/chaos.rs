@@ -13,11 +13,6 @@ use astra_ipc::{
 };
 use astra_proto::{Envelope, Kind, PROTOCOL_VERSION};
 
-/// A sequence counter used as a collection index.
-fn as_index(v: u64) -> usize {
-    usize::try_from(v).expect("index fits usize")
-}
-
 fn chaos_config() -> TransportConfig {
     TransportConfig {
         heartbeat_interval: Duration::from_millis(5),
@@ -57,7 +52,7 @@ async fn recv_message(t: &mut Transport) -> Option<Envelope> {
             .expect("peer must answer within budget")
         {
             Some(TransportEvent::Message(env)) => return Some(env),
-            Some(TransportEvent::PeerTimeout) => {}
+            Some(TransportEvent::PeerTimeout) => continue,
             None => return None,
         }
     }
@@ -88,7 +83,7 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
     let mut rng = seed;
     let mut round = 0u32;
 
-    while received.len() < as_index(total) {
+    while received.len() < total as usize {
         round += 1;
         assert!(round < 100, "chaos run did not converge (seed {seed})");
 
@@ -130,8 +125,8 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
             // Stream the new chunk (best effort: the browser may be dead).
             for env in truth
                 .iter()
-                .skip(as_index(emitted))
-                .take(as_index(kill_at - emitted))
+                .skip(emitted as usize)
+                .take((kill_at - emitted) as usize)
             {
                 if core.send(env.clone()).await.is_err() {
                     break;
@@ -145,8 +140,8 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
             }
         });
 
-        let conn_cfg = chaos_config();
-        let mut browser = loopback::connect(addr, &token, &conn_cfg).await.unwrap();
+        let ccfg = chaos_config();
+        let mut browser = loopback::connect(addr, &token, &ccfg).await.unwrap();
 
         // Resync handshake first (§5.4): replay anything emitted but unseen.
         let want = tracker.next_expected().unwrap_or(0);
@@ -166,7 +161,7 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
 
         if kill_core {
             // Read the streamed chunk, then observe the core's death (EOF).
-            while received.len() < as_index(kill_at) {
+            while received.len() < kill_at as usize {
                 match recv_message(&mut browser).await {
                     Some(env) => feed_tracker(&mut tracker, &mut received, &env),
                     None => panic!("EOF before kill point (seed {seed} round {round})"),
@@ -178,7 +173,7 @@ async fn loopback_chaos_run(seed: u64, total: u64, kill_core: bool) {
         } else {
             // Read the streamed chunk, then die without draining: the next
             // round's resync must redeliver whatever was in flight.
-            while received.len() < as_index(kill_at) {
+            while received.len() < kill_at as usize {
                 match recv_message(&mut browser).await {
                     Some(env) => feed_tracker(&mut tracker, &mut received, &env),
                     None => panic!("EOF before kill point (seed {seed} round {round})"),
@@ -242,8 +237,8 @@ async fn gap_triggers_second_resync() {
         }
         core
     });
-    let conn_cfg = chaos_config();
-    let mut browser = loopback::connect(addr, &token, &conn_cfg).await.unwrap();
+    let ccfg = chaos_config();
+    let mut browser = loopback::connect(addr, &token, &ccfg).await.unwrap();
 
     let mut tracker = SeqTracker::new();
     let mut received: Vec<u64> = Vec::new();
@@ -287,7 +282,7 @@ async fn gap_triggers_second_resync() {
 async fn chaos_child_stdio_kill_and_respawn() {
     use tokio::process::Command;
 
-    fn spawn_cat(cfg: &TransportConfig) -> (Transport, tokio::process::Child) {
+    async fn spawn_cat(cfg: &TransportConfig) -> (Transport, tokio::process::Child) {
         let mut child = Command::new("cat")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -307,7 +302,7 @@ async fn chaos_child_stdio_kill_and_respawn() {
     let mut received: Vec<u64> = Vec::new();
     let mut rng = 0x9E37_79B9_7F4A_7C15u64;
 
-    let (mut t, mut child) = spawn_cat(&cfg);
+    let (mut t, mut child) = spawn_cat(&cfg).await;
     // Prime the pump: send everything; the kill lands at an RNG point.
     let kill_at = 1 + rng_next(&mut rng) % total;
     for seq in 0..total {
@@ -344,11 +339,11 @@ async fn chaos_child_stdio_kill_and_respawn() {
     // Respawn (core restart) and replay the missed tail from the snapshot.
     let want = tracker.next_expected().unwrap_or(0);
     assert!(want > 0 && want <= total, "kill must land mid-stream");
-    let (mut t2, mut child2) = spawn_cat(&cfg);
+    let (mut t2, mut child2) = spawn_cat(&cfg).await;
     for seq in want..total {
         t2.send(seq_event(seq)).await.unwrap();
     }
-    while received.len() < as_index(total) {
+    while received.len() < total as usize {
         let event = tokio::time::timeout(Duration::from_secs(5), t2.recv())
             .await
             .expect("respawned child must answer")
@@ -385,7 +380,7 @@ async fn split_halves_carry_stdio_shape() {
             .expect("peer answers")
         {
             Some(TransportEvent::Message(env)) => got.push(env.seq.unwrap()),
-            Some(TransportEvent::PeerTimeout) => {}
+            Some(TransportEvent::PeerTimeout) => continue,
             None => break,
         }
     }

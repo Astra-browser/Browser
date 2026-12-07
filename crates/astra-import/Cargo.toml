@@ -17,6 +17,3 @@ tracing = "0.1"
 [dev-dependencies]
 astra-store = { path = "../astra-store" }
 tempfile = "3"
-
-[lints]
-workspace = true

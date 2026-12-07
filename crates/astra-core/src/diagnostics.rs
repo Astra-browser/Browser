@@ -42,7 +42,6 @@ pub struct DiagnosticsBundle {
 /// Check a database file purely by local inspection (header magic + size).
 ///
 /// No database engine is opened and no I/O leaves the machine.
-#[must_use]
 pub fn check_db_integrity(db_path: Option<&Path>) -> DbIntegrity {
     let path = match db_path {
         Some(p) => p.to_owned(),
@@ -92,7 +91,6 @@ pub fn log_tail(log_dir: &Path, log_prefix: &str, max_lines: usize) -> Vec<Strin
 /// Collect a diagnostics bundle from local sources only.
 ///
 /// `db_path` may be `None` when no database is configured.
-#[must_use]
 pub fn collect(
     version: &str,
     build: &str,
@@ -106,7 +104,8 @@ pub fn collect(
         build: build.to_owned(),
         generated_at_unix_secs: SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs()),
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
         log_tail: log_tail(log_dir, log_prefix, tail_lines),
         db: check_db_integrity(db_path),
     }
@@ -116,7 +115,6 @@ impl DiagnosticsBundle {
     /// Serialise the bundle, with a final redaction pass so secret material
     /// can never leak through the export even if a log line evaded the tail
     /// filter.
-    #[must_use]
     pub fn to_redacted_json(&self) -> String {
         let json = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_owned());
         redact_text(&json)
@@ -151,7 +149,7 @@ mod tests {
         assert_eq!(bundle.version, "1.2.3");
         assert_eq!(bundle.build, "test-build");
         assert!(bundle.generated_at_unix_secs > 0);
-        assert_eq!(bundle.log_tail, Vec::<String>::new());
+        assert!(bundle.log_tail.is_empty());
         assert_eq!(bundle.db, DbIntegrity::NotConfigured);
         let json = bundle.to_redacted_json();
         assert!(json.contains("1.2.3"));

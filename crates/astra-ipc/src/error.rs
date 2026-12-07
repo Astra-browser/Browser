@@ -10,7 +10,7 @@ pub type TransportResult<T> = Result<T, TransportError>;
 /// Every failure mode the transport surfaces.
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    /// Frame length prefix exceeds the configured maximum (`DoS` guard).
+    /// Frame length prefix exceeds the configured maximum (DoS guard).
     #[error("frame of {0} bytes exceeds limit of {1} bytes")]
     FrameTooLarge(usize, usize),
     /// Outbound queue full on a non-blocking send.

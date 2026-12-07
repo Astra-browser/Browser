@@ -33,7 +33,6 @@ pub struct ListSource {
 
 impl ListSource {
     /// Builds a source; empty ids are rejected at prepare time.
-    #[must_use]
     pub fn new(id: &str, text: String) -> Self {
         Self {
             id: id.to_string(),
@@ -43,14 +42,12 @@ impl ListSource {
     }
 
     /// Attaches an upstream version stamp.
-    #[must_use]
     pub fn with_version(mut self, version: &str) -> Self {
         self.version = Some(version.to_string());
         self
     }
 
     /// SHA-256 of the raw text, hex-encoded.
-    #[must_use]
     pub fn sha256_hex(&self) -> String {
         hex_of(&Sha256::digest(self.text.as_bytes()))
     }
@@ -142,9 +139,8 @@ pub(crate) fn prepare_engine(
     }
 
     if previous_total > 0 {
-        let previous = f64::from(u32::try_from(previous_total).unwrap_or(u32::MAX));
-        let candidate = f64::from(u32::try_from(total).unwrap_or(u32::MAX));
-        if candidate < previous * (1.0 - SHRINK_REJECT_RATIO) {
+        let floor = (previous_total as f64 * (1.0 - SHRINK_REJECT_RATIO)) as usize;
+        if total < floor {
             return Err(ListUpdateError::Shrinkage(total, previous_total));
         }
     }
@@ -167,10 +163,9 @@ pub(crate) fn count_rules(text: &str) -> usize {
 }
 
 pub(crate) fn hex_of(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        write!(out, "{byte:02x}").expect("writing to a String cannot fail");
+        out.push_str(&format!("{byte:02x}"));
     }
     out
 }

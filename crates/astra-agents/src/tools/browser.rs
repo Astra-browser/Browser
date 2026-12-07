@@ -12,7 +12,7 @@
 //! the tabs model, read/snapshot return the readability text plus the
 //! accessibility tree, and screenshots capture the live `<browser>`.
 //! When the in-content path is unavailable (no mounted browser, detached
-//! actor), the shell falls back to `WebDriver` `BiDi`
+//! actor), the shell falls back to WebDriver BiDi
 //! (`browsingContext.captureScreenshot`, `Accessibility.getTree`) — see
 //! `docs/astra/TOOLS.md` for the fallback contract. This crate never
 //! touches the wire: every tool here drives a [`BrowserDriver`] seam, so
@@ -38,7 +38,6 @@ pub struct PageRead {
 
 impl PageRead {
     /// Truncate `text` to `max_chars` for output-cap compliance.
-    #[must_use]
     pub fn capped(mut self, max_chars: usize) -> Self {
         if self.text.chars().count() > max_chars {
             let capped: String = self.text.chars().take(max_chars).collect();
@@ -51,7 +50,7 @@ impl PageRead {
 /// Driver seam: one method per Host API `ContentTools` operation. The live
 /// shell implements this over `ContentTools.sys.mjs`; tests use
 /// [`FakeBrowser`]. All methods take plain values and return plain values
-/// so fakes stay trivial and the `BiDi` fallback stays behind the seam.
+/// so fakes stay trivial and the BiDi fallback stays behind the seam.
 pub trait BrowserDriver: Send + Sync {
     /// Navigate the selected tab to `url`.
     fn open(&self, url: &str) -> Result<String, String>;
@@ -85,23 +84,17 @@ struct FakeState {
 
 impl FakeBrowser {
     /// Empty fake with no pages loaded.
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Script one page the fake will serve.
-    #[must_use]
     pub fn with_page(mut self, page: PageRead) -> Self {
         self.add_page(page);
         self
     }
 
     /// Add a scripted page.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the fake browser's internal mutex is poisoned.
     pub fn add_page(&mut self, page: PageRead) {
         let mut state = self.inner.lock().expect("fake browser lock");
         if state.current.is_none() {
@@ -111,11 +104,6 @@ impl FakeBrowser {
     }
 
     /// Currently open URL, if any.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the fake browser's internal mutex is poisoned.
-    #[must_use]
     pub fn current_url(&self) -> Option<String> {
         self.inner
             .lock()
@@ -125,11 +113,6 @@ impl FakeBrowser {
     }
 
     /// Driver calls observed so far (open/click/type/…).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the fake browser's internal mutex is poisoned.
-    #[must_use]
     pub fn events(&self) -> Vec<String> {
         self.inner.lock().expect("fake browser lock").events.clone()
     }
@@ -216,8 +199,8 @@ impl BrowserDriver for FakeBrowser {
 }
 
 /// Shared behaviour for the seven browser tools.
-fn fail(call_id: &str, err: String) -> ToolResult {
-    ToolResult::err(call_id, err)
+fn fail(call_id: &str, err: String) -> Result<ToolResult, ToolError> {
+    Ok(ToolResult::err(call_id, err))
 }
 
 macro_rules! browser_tool {
@@ -226,7 +209,7 @@ macro_rules! browser_tool {
         #[derive(Clone, Debug)]
         pub struct $tool<D: BrowserDriver> {
             driver: Arc<D>,
-            /// Output cap for page text (chars). Defaults to `8_000`.
+            /// Output cap for page text (chars). Defaults to 8_000.
             pub max_text_chars: usize,
         }
 
@@ -285,7 +268,7 @@ impl<D: BrowserDriver> BrowserOpen<D> {
                 &call.call_id,
                 serde_json::json!({ "url": url }).to_string(),
             )),
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }
@@ -318,7 +301,7 @@ impl<D: BrowserDriver> BrowserRead<D> {
                     .map(|output| ToolResult::ok(&call.call_id, output))
                     .map_err(|e| ToolError::Failed(e.to_string()))
             }
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }
@@ -342,7 +325,7 @@ impl<D: BrowserDriver> BrowserSnapshot<D> {
                 &call.call_id,
                 serde_json::json!({ "snapshot": tree }).to_string(),
             )),
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }
@@ -369,7 +352,7 @@ impl<D: BrowserDriver> BrowserScreenshot<D> {
                 })
                 .to_string(),
             )),
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }
@@ -399,7 +382,7 @@ impl<D: BrowserDriver> BrowserClick<D> {
                 &call.call_id,
                 serde_json::json!({ "clicked": target }).to_string(),
             )),
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }
@@ -436,7 +419,7 @@ impl<D: BrowserDriver> BrowserType<D> {
                 &call.call_id,
                 serde_json::json!({ "typed": target, "submit": args.submit }).to_string(),
             )),
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }
@@ -474,7 +457,7 @@ impl<D: BrowserDriver> BrowserScroll<D> {
                 &call.call_id,
                 serde_json::json!({ "scrolled": moved }).to_string(),
             )),
-            Err(message) => Ok(fail(&call.call_id, message)),
+            Err(message) => fail(&call.call_id, message),
         }
     }
 }

@@ -284,7 +284,8 @@ fn children(folder: &Value) -> Vec<ImportNode> {
     folder
         .get("children")
         .and_then(Value::as_array)
-        .map_or_default(|nodes| nodes.iter().filter_map(node).collect())
+        .map(|nodes| nodes.iter().filter_map(node).collect())
+        .unwrap_or_default()
 }
 
 fn node(value: &Value) -> Option<ImportNode> {
@@ -317,16 +318,13 @@ pub(crate) fn history(
          WHERE v.visit_time >= ?1 ORDER BY v.visit_time DESC LIMIT ?2",
     )?;
     let visits = rows
-        .query_map(
-            rusqlite::params![since, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |row| {
-                Ok(ImportedVisit {
-                    url: row.get(0)?,
-                    title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    visited_at: row.get::<_, i64>(2)? / 1_000_000 - EPOCH_OFFSET_SECONDS,
-                })
-            },
-        )?
+        .query_map(rusqlite::params![since, limit as i64], |row| {
+            Ok(ImportedVisit {
+                url: row.get(0)?,
+                title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                visited_at: row.get::<_, i64>(2)? / 1_000_000 - EPOCH_OFFSET_SECONDS,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(visits)
 }
@@ -779,14 +777,8 @@ mod tests {
                 );
             }
         }
-        assert_eq!(
-            roots(&locations(Os::Mac), Browser::Firefox),
-            [] as [std::path::PathBuf; 0]
-        );
-        assert_eq!(
-            roots(&locations(Os::Mac), Browser::Arc),
-            [] as [std::path::PathBuf; 0]
-        );
+        assert!(roots(&locations(Os::Mac), Browser::Firefox).is_empty());
+        assert!(roots(&locations(Os::Mac), Browser::Arc).is_empty());
     }
 
     #[test]

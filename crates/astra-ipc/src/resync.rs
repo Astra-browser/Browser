@@ -38,7 +38,6 @@ pub struct SeqTracker {
 
 impl SeqTracker {
     /// Create a tracker with no history (first event sets the baseline).
-    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -46,7 +45,6 @@ impl SeqTracker {
     /// Create a tracker that resumes after reconnect: the first event with
     /// `seq < next` is a harmless duplicate, `seq == next` continues
     /// cleanly, and `seq > next` is a [`ResyncAction::Gap`].
-    #[must_use]
     pub fn resume_from(next_seq: u64) -> Self {
         Self {
             next_expected: Some(next_seq),
@@ -67,32 +65,30 @@ impl SeqTracker {
                 self.next_expected = Some(seq.saturating_add(1));
                 ResyncAction::Ok
             }
-            Some(next) => match seq.cmp(&next) {
-                std::cmp::Ordering::Less => ResyncAction::Duplicate,
-                std::cmp::Ordering::Equal => {
+            Some(next) => {
+                if seq < next {
+                    ResyncAction::Duplicate
+                } else if seq == next {
                     self.next_expected = Some(next.saturating_add(1));
                     ResyncAction::Ok
-                }
-                std::cmp::Ordering::Greater => {
+                } else {
                     self.next_expected = Some(seq.saturating_add(1));
                     ResyncAction::Gap {
                         expected: next,
                         got: seq,
                     }
                 }
-            },
+            }
         }
     }
 
     /// Next sequence number the tracker wants to see.
-    #[must_use]
     pub fn next_expected(&self) -> Option<u64> {
         self.next_expected
     }
 }
 
 /// Build a resync request: replay events starting at `from_seq`.
-#[must_use]
 pub fn resync_request(id: &str, from_seq: u64) -> Envelope {
     Envelope {
         v: PROTOCOL_VERSION,
@@ -106,7 +102,6 @@ pub fn resync_request(id: &str, from_seq: u64) -> Envelope {
 }
 
 /// Parse the `from_seq` out of a resync request payload.
-#[must_use]
 pub fn parse_resync_request(env: &Envelope) -> Option<u64> {
     if env.kind != Kind::Req || env.name != RESYNC_REQUEST_NAME {
         return None;
@@ -115,7 +110,6 @@ pub fn parse_resync_request(env: &Envelope) -> Option<u64> {
 }
 
 /// Build the resync response carrying the replayed `events`.
-#[must_use]
 pub fn resync_response(request_id: &str, events: &[Envelope]) -> Envelope {
     Envelope {
         v: PROTOCOL_VERSION,
@@ -129,7 +123,6 @@ pub fn resync_response(request_id: &str, events: &[Envelope]) -> Envelope {
 }
 
 /// Parse replayed events out of a resync response payload.
-#[must_use]
 pub fn parse_resync_response(env: &Envelope, request_id: &str) -> Option<Vec<Envelope>> {
     if env.kind != Kind::Res || env.name != RESYNC_REQUEST_NAME || env.id != request_id {
         return None;
@@ -152,7 +145,6 @@ pub struct EventRecorder {
 
 impl EventRecorder {
     /// Create a buffer holding at most `capacity` events (minimum 1).
-    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -172,7 +164,6 @@ impl EventRecorder {
     }
 
     /// All buffered events with `seq >= from_seq`, in order.
-    #[must_use]
     pub fn replay_since(&self, from_seq: u64) -> Vec<Envelope> {
         self.events
             .iter()
@@ -182,19 +173,16 @@ impl EventRecorder {
     }
 
     /// Highest buffered sequence number, if any.
-    #[must_use]
     pub fn high_water(&self) -> Option<u64> {
         self.events.back().and_then(|e| e.seq)
     }
 
     /// Number of buffered events.
-    #[must_use]
     pub fn len(&self) -> usize {
         self.events.len()
     }
 
     /// Whether the buffer holds no events.
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }

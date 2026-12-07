@@ -58,8 +58,9 @@ fn main() {
             Err(_) => std::process::exit(1),
         };
         let len = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize;
-        let Ok(Some(body)) = read_exact_n(&mut inp, len) else {
-            std::process::exit(1);
+        let body = match read_exact_n(&mut inp, len) {
+            Ok(Some(b)) => b,
+            _ => std::process::exit(1),
         };
         pending.extend_from_slice(&chunk);
         pending.extend_from_slice(&body);

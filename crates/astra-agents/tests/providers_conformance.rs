@@ -320,7 +320,7 @@ fn lmstudio_unary_and_stream_conformance() {
         .complete_request(&tool_request(provider.model_id()), &transport)
         .unwrap();
     assert_eq!(response.text, "Local reply.");
-    assert_eq!(response.tool_calls, Vec::new());
+    assert!(response.tool_calls.is_empty());
     assert_eq!(transport.requests()[0].header_value("Authorization"), None);
 
     let transport = RecordingTransport::ok(include_str!("fixtures/lmstudio_stream.txt"));
@@ -606,7 +606,9 @@ fn sse_reader_streams_events_incrementally() {
 // --- Opt-in live smokes (SKIP unless ASTRA_LIVE_SMOKE=1) ---
 
 fn live_enabled() -> bool {
-    std::env::var("ASTRA_LIVE_SMOKE").is_ok_and(|value| value == "1")
+    std::env::var("ASTRA_LIVE_SMOKE")
+        .map(|value| value == "1")
+        .unwrap_or(false)
 }
 
 fn live_request() -> ChatRequest {
@@ -622,7 +624,7 @@ fn live_request() -> ChatRequest {
 
 fn live_hosted(
     name: &str,
-    kind: &ProviderKind,
+    kind: ProviderKind,
     build: impl FnOnce(ApiKey) -> Box<dyn ModelProvider>,
 ) {
     if !live_enabled() {
@@ -641,20 +643,20 @@ fn live_hosted(
     };
     let provider = build(key);
     let mut req = live_request();
-    provider.model_id().clone_into(&mut req.model);
+    req.model = provider.model_id().to_owned();
     match provider.complete_request(&req, &astra_agents::providers::UreqTransport::new()) {
         Ok(response) => assert!(!response.text.is_empty(), "live {name} replies"),
         Err(err) => panic!("live {name} smoke failed: {err}"),
     }
 }
 
-fn live_local(name: &str, provider: &dyn ModelProvider) {
+fn live_local(name: &str, provider: Box<dyn ModelProvider>) {
     if !live_enabled() {
         eprintln!("SKIP live {name} smoke (set ASTRA_LIVE_SMOKE=1 to run)");
         return;
     }
     let mut req = live_request();
-    provider.model_id().clone_into(&mut req.model);
+    req.model = provider.model_id().to_owned();
     match provider.complete_request(&req, &astra_agents::providers::UreqTransport::new()) {
         Ok(response) => assert!(!response.text.is_empty(), "live {name} replies"),
         Err(ProviderError::Transport(_)) => {
@@ -666,7 +668,7 @@ fn live_local(name: &str, provider: &dyn ModelProvider) {
 
 #[test]
 fn live_smoke_anthropic() {
-    live_hosted("anthropic", &ProviderKind::Anthropic, |key| {
+    live_hosted("anthropic", ProviderKind::Anthropic, |key| {
         Box::new(AnthropicProvider::new(
             key,
             ProviderKind::Anthropic.default_model(),
@@ -676,7 +678,7 @@ fn live_smoke_anthropic() {
 
 #[test]
 fn live_smoke_openai() {
-    live_hosted("openai", &ProviderKind::OpenAI, |key| {
+    live_hosted("openai", ProviderKind::OpenAI, |key| {
         Box::new(OpenAiProvider::new(
             key,
             ProviderKind::OpenAI.default_model(),
@@ -686,7 +688,7 @@ fn live_smoke_openai() {
 
 #[test]
 fn live_smoke_gemini() {
-    live_hosted("gemini", &ProviderKind::Gemini, |key| {
+    live_hosted("gemini", ProviderKind::Gemini, |key| {
         Box::new(GeminiProvider::new(
             key,
             ProviderKind::Gemini.default_model(),
@@ -696,7 +698,7 @@ fn live_smoke_gemini() {
 
 #[test]
 fn live_smoke_deepseek() {
-    live_hosted("deepseek", &ProviderKind::DeepSeek, |key| {
+    live_hosted("deepseek", ProviderKind::DeepSeek, |key| {
         Box::new(DeepSeekProvider::new(
             key,
             ProviderKind::DeepSeek.default_model(),
@@ -706,7 +708,7 @@ fn live_smoke_deepseek() {
 
 #[test]
 fn live_smoke_openrouter() {
-    live_hosted("openrouter", &ProviderKind::OpenRouter, |key| {
+    live_hosted("openrouter", ProviderKind::OpenRouter, |key| {
         Box::new(OpenRouterProvider::new(
             key,
             ProviderKind::OpenRouter.default_model(),
@@ -718,11 +720,11 @@ fn live_smoke_openrouter() {
 fn live_smoke_ollama() {
     live_local(
         "ollama",
-        &OllamaProvider::local(ProviderKind::Local.default_model()),
+        Box::new(OllamaProvider::local(ProviderKind::Local.default_model())),
     );
 }
 
 #[test]
 fn live_smoke_lmstudio() {
-    live_local("lmstudio", &LmStudioProvider::local("local-model"));
+    live_local("lmstudio", Box::new(LmStudioProvider::local("local-model")));
 }

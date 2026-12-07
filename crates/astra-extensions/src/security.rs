@@ -179,8 +179,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn line_of(bytes: &[u8], index: usize) -> usize {
     bytes[..index.min(bytes.len())]
-        .split(|byte| *byte == b'\n')
+        .iter()
+        .filter(|b| **b == b'\n')
         .count()
+        + 1
 }
 
 fn snippet(bytes: &[u8], index: usize) -> String {
@@ -227,18 +229,6 @@ fn keep_evidence(findings: &mut Vec<SecurityFinding>, finding: SecurityFinding) 
 
 /// Scan JavaScript/HTML text and the adapted manifest for signals.
 pub fn scan(files: &BTreeMap<String, Vec<u8>>, manifest: &serde_json::Value) -> SecurityReport {
-    fn near(
-        positions: &BTreeMap<&'static str, Vec<usize>>,
-        left: &str,
-        right: &str,
-        window: usize,
-    ) -> bool {
-        let (Some(a), Some(b)) = (positions.get(left), positions.get(right)) else {
-            return false;
-        };
-        a.iter().any(|x| b.iter().any(|y| x.abs_diff(*y) <= window))
-    }
-
     let mut findings: Vec<SecurityFinding> = Vec::new();
     let mut signals = 0usize;
     let mut level = SecurityLevel::None;
@@ -286,6 +276,18 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, manifest: &serde_json::Value) -> 
                 },
             );
         }
+    }
+
+    fn near(
+        positions: &BTreeMap<&'static str, Vec<usize>>,
+        left: &str,
+        right: &str,
+        window: usize,
+    ) -> bool {
+        let (Some(a), Some(b)) = (positions.get(left), positions.get(right)) else {
+            return false;
+        };
+        a.iter().any(|x| b.iter().any(|y| x.abs_diff(*y) <= window))
     }
 
     // Manifest-level signal: a CSP that allows remote script is a hard

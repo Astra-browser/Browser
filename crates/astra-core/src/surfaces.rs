@@ -64,7 +64,6 @@ pub fn clamp_ratio(value: f64) -> Result<f64, SurfaceError> {
 }
 
 /// Only web pages can be a pane, a stored arrangement or a clone.
-#[must_use]
 pub fn is_web_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://")) && lower.len() > 8
@@ -92,7 +91,6 @@ pub fn validate_arrangement(arrangement: &Arrangement) -> Result<(), SurfaceErro
 }
 
 /// Keep the newest peek records; return how many to drop.
-#[must_use]
 pub fn trim_peek_count(current: usize) -> usize {
     current.saturating_sub(MAX_PEEKS)
 }

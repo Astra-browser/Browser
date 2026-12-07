@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-//! `OpenRouter` provider: OpenAI-compatible chat completions at
+//! OpenRouter provider: OpenAI-compatible chat completions at
 //! `openrouter.ai`, reusing the shared parser in [`super::openai`].
 //!
-//! `OpenRouter` asks clients to identify themselves (`HTTP-Referer`,
+//! OpenRouter asks clients to identify themselves (`HTTP-Referer`,
 //! `X-Title`); both are static product strings, never user data.
 
 use super::openai::{chat_request_body, parse_chat_response, stream_chat, KEYCHAIN_ACCOUNT};
@@ -16,10 +16,10 @@ use super::{
 use std::fmt;
 use std::time::Duration;
 
-/// Default endpoint for the hosted `OpenRouter` API.
+/// Default endpoint for the hosted OpenRouter API.
 pub const OPENROUTER_ENDPOINT: &str = "https://openrouter.ai/api/v1/chat/completions";
 
-/// `OpenRouter` provider (hosted OpenAI-compatible gateway).
+/// OpenRouter provider (hosted OpenAI-compatible gateway).
 pub struct OpenRouterProvider {
     model_id: String,
     endpoint: String,
@@ -55,20 +55,19 @@ impl OpenRouterProvider {
     }
 
     /// Override the retry policy.
-    #[must_use]
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
         self
     }
 
-    fn http_request(&self, req: &ChatRequest, stream: bool) -> HttpRequest {
-        HttpRequest::post_json(
+    fn http_request(&self, req: &ChatRequest, stream: bool) -> Result<HttpRequest, ProviderError> {
+        Ok(HttpRequest::post_json(
             self.endpoint.clone(),
             chat_request_body(&req.model, req, stream),
         )
         .header("Authorization", format!("Bearer {}", self.api_key.expose()))
         .header("HTTP-Referer", "https://astra.local")
-        .header("X-Title", "Astra")
+        .header("X-Title", "Astra"))
     }
 }
 
@@ -97,9 +96,9 @@ impl ModelProvider for OpenRouterProvider {
         req: &ChatRequest,
         transport: &dyn HttpTransport,
     ) -> Result<ChatResponse, ProviderError> {
-        let http = self.http_request(req, false);
+        let http = self.http_request(req, false)?;
         let response = post_with_retry(transport, &http, self.retry, &mut |delay: Duration| {
-            std::thread::sleep(delay);
+            std::thread::sleep(delay)
         })?;
         response.error_for_status()?;
         parse_chat_response(&response.body)
@@ -111,6 +110,6 @@ impl ModelProvider for OpenRouterProvider {
         transport: &dyn HttpTransport,
         on_chunk: &mut dyn FnMut(ProviderChunk),
     ) -> Result<ChatResponse, ProviderError> {
-        stream_chat(transport, &self.http_request(req, true), on_chunk)
+        stream_chat(transport, &self.http_request(req, true)?, on_chunk)
     }
 }

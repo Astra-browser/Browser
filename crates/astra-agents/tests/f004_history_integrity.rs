@@ -42,11 +42,8 @@ fn write_lines(path: &std::path::Path, log: &AuditLog, take: usize) {
         .records()
         .iter()
         .take(take)
-        .fold(String::new(), |mut text, record| {
-            text.push_str(&record.to_json().unwrap());
-            text.push('\n');
-            text
-        });
+        .map(|record| format!("{}\n", record.to_json().unwrap()))
+        .collect::<String>();
     std::fs::write(path, text).unwrap();
 }
 

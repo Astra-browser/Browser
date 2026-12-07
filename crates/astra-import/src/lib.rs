@@ -112,7 +112,6 @@ impl Browser {
         Browser::Waterfox,
     ];
 
-    #[must_use]
     pub fn id(self) -> &'static str {
         match self {
             Browser::Arc => "arc",
@@ -135,12 +134,10 @@ impl Browser {
         }
     }
 
-    #[must_use]
     pub fn from_id(id: &str) -> Option<Browser> {
         Browser::ALL.into_iter().find(|browser| browser.id() == id)
     }
 
-    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Browser::Arc => "Arc",
@@ -315,7 +312,6 @@ impl From<rusqlite::Error> for ImportError {
 
 /// Browsers found on this device with at least one profile that has
 /// something to import.
-#[must_use]
 pub fn discover(locations: &Locations) -> Vec<Source> {
     Browser::ALL
         .into_iter()
@@ -324,13 +320,14 @@ pub fn discover(locations: &Locations) -> Vec<Source> {
 }
 
 /// One browser's source, if it is on this device with something to import.
-#[must_use]
 pub fn source(locations: &Locations, browser: Browser) -> Option<Source> {
     let profiles = match browser {
         Browser::Safari => return safari::source(locations),
         Browser::Arc => arc::profiles(locations),
         browser if browser.is_firefox_family() => firefox::profiles(locations, browser),
-        browser => chromium::installed(locations, browser).map_or_default(|(_, profiles)| profiles),
+        browser => chromium::installed(locations, browser)
+            .map(|(_, profiles)| profiles)
+            .unwrap_or_default(),
     };
     (!profiles.is_empty()).then_some(Source {
         browser,
@@ -450,7 +447,7 @@ fn bound(nodes: Vec<ImportNode>, depth: usize, budget: &mut usize) -> Vec<Import
             }
             ImportNode::Folder { children, .. } => kept.extend(bound(children, depth, budget)),
             ImportNode::Link { ref url, .. } if !allow::is_allowed_str(url) => {}
-            link @ ImportNode::Link { .. } => {
+            link => {
                 *budget -= 1;
                 kept.push(link);
             }
@@ -527,10 +524,7 @@ mod tests {
                 Browser::Vivaldi
             ]
         );
-        assert_eq!(
-            discover(&Locations::scratch(Os::Linux, home.path())),
-            [] as [Source; 0]
-        );
+        assert!(discover(&Locations::scratch(Os::Linux, home.path())).is_empty());
     }
 
     #[test]
@@ -618,16 +612,6 @@ mod tests {
     /// Bookmarks and history read from a source land in `astra-store` shapes.
     #[test]
     fn imports_round_trip_into_astra_store() {
-        fn insert(nodes: &[ImportNode], store: &astra_store::Store, now: i64) {
-            for node in nodes {
-                match node {
-                    ImportNode::Link { title, url } => {
-                        store.bookmark_add(url, title, now).unwrap();
-                    }
-                    ImportNode::Folder { children, .. } => insert(children, store, now),
-                }
-            }
-        }
         let home = tempfile::tempdir().unwrap();
         let chrome_root = home.path().join(".config/google-chrome");
         let profile = chrome_root.join("Default");
@@ -653,6 +637,16 @@ mod tests {
 
         let store = astra_store::Store::open_in_memory().unwrap();
         store.migrate().unwrap();
+        fn insert(nodes: &[ImportNode], store: &astra_store::Store, now: i64) {
+            for node in nodes {
+                match node {
+                    ImportNode::Link { title, url } => {
+                        store.bookmark_add(url, title, now).unwrap();
+                    }
+                    ImportNode::Folder { children, .. } => insert(children, store, now),
+                }
+            }
+        }
         insert(&nodes, &store, 1_700_000_000);
         let stored = store.bookmark_list().unwrap();
         assert_eq!(stored.len(), 1);

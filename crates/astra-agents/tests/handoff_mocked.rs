@@ -51,7 +51,8 @@ impl FakeSandbox {
         #[cfg(unix)]
         {
             std::fs::write(&bin, script).expect("fake script");
-            std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
                 .expect("fake executable");
         }
         Self { root, bin }

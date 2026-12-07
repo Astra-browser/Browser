@@ -167,11 +167,7 @@ pub fn parse(accelerator: &str) -> Result<Shortcut, HotkeyError> {
     })
 }
 
-// Win32 hotkey registration is FFI; `RegisterHotKey`, `GetMessageW` and
-// `PostThreadMessageW` have no safe wrapper in `windows-sys`, so this module
-// is the one place the crates call into `unsafe`.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 mod platform {
     use super::{HotkeyError, Shortcut};
     use std::sync::mpsc;
@@ -187,7 +183,6 @@ mod platform {
     const HOTKEY_ID: i32 = 0x4153; // "AS"
     const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(2);
 
-    #[derive(Debug)]
     struct Live {
         thread_id: u32,
         join: JoinHandle<()>,
@@ -195,13 +190,12 @@ mod platform {
 
     /// Owns at most one registration. Setting a new shortcut stops the thread
     /// that held the old one first, so two lifetimes never overlap.
-    #[derive(Debug, Default)]
+    #[derive(Default)]
     pub struct HotkeyService {
         live: Option<Live>,
     }
 
     impl HotkeyService {
-        #[must_use]
         pub fn new() -> Self {
             Self::default()
         }
@@ -229,21 +223,26 @@ mod platform {
                     return;
                 }
                 let mut message: MSG = std::mem::zeroed();
-                while GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    if message.message == WM_HOTKEY
-                        && i32::try_from(message.wParam) == Ok(HOTKEY_ID)
-                    {
+                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                    if message.message == WM_HOTKEY && message.wParam as i32 == HOTKEY_ID {
                         on_press();
                     }
                 }
                 UnregisterHotKey(std::ptr::null_mut(), HOTKEY_ID);
             });
-            if let Ok((thread_id, true)) = registered.recv_timeout(REGISTRATION_TIMEOUT) {
-                self.live = Some(Live { thread_id, join });
-                Ok(())
-            } else {
-                let _ = join.join();
-                Err(HotkeyError::Unavailable)
+            match registered.recv_timeout(REGISTRATION_TIMEOUT) {
+                Ok((thread_id, true)) => {
+                    self.live = Some(Live { thread_id, join });
+                    Ok(())
+                }
+                Ok((_, false)) => {
+                    let _ = join.join();
+                    Err(HotkeyError::Unavailable)
+                }
+                Err(_) => {
+                    let _ = join.join();
+                    Err(HotkeyError::Unavailable)
+                }
             }
         }
 
@@ -270,11 +269,10 @@ mod platform {
 mod platform {
     use super::{HotkeyError, Shortcut};
 
-    #[derive(Debug, Default)]
+    #[derive(Default)]
     pub struct HotkeyService;
 
     impl HotkeyService {
-        #[must_use]
         pub fn new() -> Self {
             Self
         }

@@ -11,7 +11,7 @@ pub const COMMAND_COUNT: usize = 279;
 /// Number of event channels in the v1 surface (ipc-surface.md: 37).
 pub const EVENT_COUNT: usize = 37;
 
-/// Every command wire name (`snake_case`, stable).
+/// Every command wire name (snake_case, stable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandName {
     AboutInfo,
@@ -660,10 +660,8 @@ pub const EVENTS: &[&str] = &[
     "astra:work-models-changed",
 ];
 
-#[rustfmt::skip]
 impl CommandName {
     /// Canonical wire name, e.g. `CommandName::TabsOpen.as_str() == "tabs_open"`.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             CommandName::AboutInfo => "about_info",
@@ -948,7 +946,6 @@ impl CommandName {
         }
     }
     /// Parse a wire name; unknown names fail (fail fast, Appendix C).
-    #[must_use]
     pub fn from_name(s: &str) -> Option<CommandName> {
         match s {
             "about_info" => Some(CommandName::AboutInfo),
@@ -1235,10 +1232,8 @@ impl CommandName {
     }
 }
 
-#[rustfmt::skip]
 impl EventChannel {
     /// Canonical channel name.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             EventChannel::EvtBlockerStatusChanged => "blocker-status-changed",

@@ -3356,34 +3356,3 @@ ADR-level decision.
 | Task | Description | State | Agent | Branch | Notes |
 |---|---|---|---|---|---|
 | T-118 | Locked promises for closed-bug regression tests | doing | orchestrator-lane | chore/promises-lock | Adds `tools/promises.mjs`, `promises.lock`, `tests/contract/promises.mjs`, the `promises` CI job and the `bun run check` entry. Contract suite proves delete, rename and loosened assertions fail and a reformat passes. |
-
-## Workspace lint gate: the twelve Rust crates are checked, not reviewed (#122)
-
-Rust carried the same asymmetry ADR-0002 warns about: `tools/no-any.mjs` failed
-the build on a TypeScript `any`, while the root `Cargo.toml` had no
-`[workspace.lints]` and no job ran clippy. Issue #122 puts Rust behind the
-same bar.
-
-| ID | Task | Status | Agent | Branch | Notes |
-|---|---|---|---|---|---|
-| P0-T122 | Workspace lint set + clippy/fmt CI gate (GitLab #122, GitHub #210) | doing | orchestrator-lane | chore/workspace-lints | `[workspace.lints]` in the root `Cargo.toml` (`unsafe_code` deny, `unused`, `rust_2018_idioms`, `missing_debug_implementations`, `clippy::all` + `clippy::pedantic`), `[lints] workspace = true` in all twelve crates, CI job `rust-lints` with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, pinned by `tests/contract/rust_lints.mjs`. Two pedantic rules are allowed with a recorded reason (`missing_errors_doc`, `too_many_lines`); every other warning is fixed in code. |
-
-**Verification (2026-12-07, `chore/workspace-lints`):** `cargo clippy
---workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
-clean; `cargo test --workspace` green (every crate, 0 failed); contracts 86
-suites: 85 passed, 1 skipped (`sidecar_spike`), 5 369 checks, 0 failed;
-`node tests/contract/rust_lints.mjs` 31/31; `no-any`, `state-check` (94 rows)
-and `brand-lint` clean. Negative fixture: an unused variable added to
-`astra-time` made `cargo clippy -p astra-time -- -D warnings` exit 101, then
-was removed. `comment-rules` is red only on four pre-existing lines
-(`.github/workflows/ci-fast.yml` 43-44, `tools/corrections.mjs` 6-9) that this
-change does not touch; both ADR-0002 tools report the same 215 and 5 hits on
-this branch as on the PR base (zero new files or lines).
-
-**Review round:** CI runs clippy 1.100 (this host has 1.99.1), so its
-`map_unwrap_or` findings on `map(..).unwrap_or_default()` are fixed with
-`map_or_default`; the directory scan matches extensions by suffix so a script
-named `.js` is scanned; `save` returns the conflict copy it wrote instead of a
-lexicographic guess; the blocker shrinkage boundary has 3→1 / 3→2 / 2→1 checks;
-`Cargo.toml` sits at 17.1% comment density and the contract suite pins each
-lint's effective level and the `rust-lints` job's own steps.
