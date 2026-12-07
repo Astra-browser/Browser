@@ -484,6 +484,17 @@ frame loop. The JSON has the same shape as the console lines (`frames`,
 `commands`, `blocking`, `longTasks`, `budget`, `retained`, `dumpPath`), so a
 perf runner reads it instead of parsing text.
 
+### Live proof
+
+`tools/marionette-probe/strict-private-probe.py` bundles the module, launches
+the packaged dev build with a throwaway profile, and loads the bundle into a
+normal chrome window and a private one. On the packaged Windows dev build the
+probe passed: the normal window armed, sampled 8 frames within the 8 ms budget
+and wrote `astra-strict-2026-12-07T10-54-41-863Z.json`; the private window
+reported `PrivateBrowsingUtils.isWindowPrivate` true with no
+`privatebrowsingmode` marker, did not arm, exposed no `__astraStrict` and
+recorded nothing. That run is the exact fallback-only private case.
+
 ### Teardown
 
 The frame sampler is cancelled, the `longtask` observer disconnected, the
