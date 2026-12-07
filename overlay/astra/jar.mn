@@ -91,6 +91,7 @@ astra.jar:
   content/astra/res/host/System.sys.mjs (host/System.sys.mjs)
   content/astra/res/host/TabGroups.sys.mjs (host/TabGroups.sys.mjs)
   content/astra/res/host/TabHistory.sys.mjs (host/TabHistory.sys.mjs)
+  content/astra/res/host/TabPolicy.sys.mjs (host/TabPolicy.sys.mjs)
   content/astra/res/host/Tabs.sys.mjs (host/Tabs.sys.mjs)
   content/astra/res/host/Time.sys.mjs (host/Time.sys.mjs)
   content/astra/res/host/WebExtensions.sys.mjs (host/WebExtensions.sys.mjs)

@@ -91,6 +91,7 @@ test("a tab's right-click is Astra's menu, with rows the projection supports", a
       "Copy Link",
       "Duplicate Tab",
       "Add to Essentials",
+      "Unload This Space",
       "Open in Split View",
       "Group with This Tab",
       "Mute Tab",

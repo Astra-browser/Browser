@@ -88,6 +88,9 @@ export const COMMAND_MANIFEST: readonly CommandEntry[] = [
   // are the explicit verbs for a surface or a live probe to use the same path.
   { name: "tabs_discard", module: "Tabs", method: "discard", args: "idToAstraTabId", state: "routed", reason: null },
   { name: "tabs_wakeup", module: "Tabs", method: "wakeup", args: "idToAstraTabId", state: "routed", reason: null },
+  // One decision over a Space or folder, applied through the same per-tab
+  // discard path; the ineligible tabs come back in the result.
+  { name: "tabs_unload_scope", module: "Performance", method: "unloadGroup", args: "none", state: "routed", reason: null },
   // Native split view: the engine's gBrowser owns the panes and their
   // geometry; these routes only ask it to create/move/end the split.
   { name: "tabs_split", module: "SplitView", method: "open", args: "none", state: "routed", reason: null },

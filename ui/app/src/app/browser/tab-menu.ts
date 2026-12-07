@@ -7,6 +7,8 @@ import {
   createTabGroup,
   splitSaveArrangement,
   ungroupTabs,
+  unloadGroup,
+  type GroupUnloadResult,
 } from "$shared/ipc/surfaces";
 import { peek } from "$domain/peek";
 import { preferences } from "$domain/preferences";
@@ -25,6 +27,18 @@ function splitAction(id: string): { label: string; disabled?: boolean } | null {
   const max = Number(preferences.value("split.max-panes")) || 3;
   if (group.members.length >= max) return { label: "Split view full", disabled: true };
   return { label: "Add Pane to Split View…" };
+}
+
+/** The result line: how many slept, and which exclusions kept the rest. */
+function unloadSummary(result: GroupUnloadResult, folder: boolean): string {
+  const place = folder ? "folder" : "Space";
+  if (result.considered === 0) return `No tabs to unload in this ${place}`;
+  const unloaded = result.unloaded.length;
+  const kept = result.kept.length;
+  const base = unloaded === 1 ? "Unloaded 1 tab" : `Unloaded ${unloaded} tabs`;
+  if (kept === 0) return `${base} in this ${place}`;
+  const reasons = [...new Set(result.kept.map((entry) => entry.reason))].join(", ");
+  return `${base} in this ${place}. Kept ${kept}: ${reasons}`;
 }
 
 /** The shape `openAt` accepts, so the rows are checked against the renderer. */
@@ -65,6 +79,8 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
   const muted = tab.audio?.muted ?? false;
   const others = tabs.profileSpaces().filter((space) => space.id !== tabs.activeSpaceId());
   const splitRow = splitAction(id);
+  const folder = tabs.folderFor(id);
+  const space = tabs.activeSpaceId();
   const rows: MenuItems = [
     { kind: "item", id: "tab.new", label: m.native_new_tab() },
     ...(page
@@ -84,6 +100,15 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
       id: "tab.keep",
       label: kept ? m.native_remove_from_essentials() : m.native_add_to_essentials(),
     },
+    ...(folder !== null || space !== null
+      ? [
+          {
+            kind: "item" as const,
+            id: "tab.unloadGroup",
+            label: folder !== null ? "Unload This Folder" : "Unload This Space",
+          },
+        ]
+      : []),
     ...(splitRow
       ? [
           {
@@ -171,6 +196,16 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
         if (copied) notices.show(m.notice_link_copied());
       });
     else if (choice === "tab.keep") void tabs.setKept(id, !kept);
+    else if (choice === "tab.unloadGroup") {
+      const scope = folder !== null ? { folderId: folder } : { spaceId: space };
+      void unloadGroup(scope).then(
+        (result) => {
+          if (result.unavailable) notices.show("Unloading is unavailable in this window");
+          else notices.show(unloadSummary(result, folder !== null));
+        },
+        () => notices.show("Those tabs could not be unloaded"),
+      );
+    }
     else if (choice === "tab.duplicate") {
       // The command duplicates the tab in front of this window, so put this
       // row's tab in front first: the two relay calls reach the host in that

@@ -39,6 +39,13 @@ import {
   __sleepState,
 } from "./Tabs.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
+import {
+  exclusionReason,
+  selectForUnload,
+  tabState,
+} from "./TabPolicy.sys.mjs";
+
+export { exclusionReason, selectForUnload, tabState } from "./TabPolicy.sys.mjs";
 
 /** `crates/astra-core/src/sleeping.rs`. */
 export const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -62,27 +69,6 @@ export const MEMORY_PRESSURE = Object.freeze({
   "keep-ready": "keep-ready",
 });
 
-/** State of one tab the policy reasons over (`TabState`). */
-export function tabState({
-  id = "",
-  last_active_ms = 0,
-  active = false,
-  audible = false,
-  pinned = false,
-  devtools_open = false,
-  discarded = false,
-} = {}) {
-  return {
-    id,
-    last_active_ms,
-    active: active === true,
-    audible: audible === true,
-    pinned: pinned === true,
-    devtools_open: devtools_open === true,
-    discarded: discarded === true,
-  };
-}
-
 /** Effective idle timeout under pressure (Rust `effective_timeout_ms`).
  *  A negative delay reads as 0, so the rounded half cannot differ between the
  *  two mirrors (Rust truncates, JS `Math.floor` does not). */
@@ -91,18 +77,6 @@ export function effectiveTimeoutMs(idleMs, pressure = "none") {
   if (pressure === "moderate") return Math.floor(base / 2) + (base % 2);
   if (pressure === "critical") return 0;
   return base;
-}
-
-/** The exclusion for a tab, or null (`StayReason` in the Rust policy). Shared
- *  by `shouldSleep` and `selectForSleep` so the keep-warm ranking and the
- *  per-tab test cannot drift apart. */
-function exclusionReason(tab) {
-  if (tab.active) return "active";
-  if (tab.discarded) return "already-discarded";
-  if (tab.audible) return "audible";
-  if (tab.pinned) return "pinned";
-  if (tab.devtools_open) return "devtools";
-  return null;
 }
 
 /** Pure policy: should this tab sleep at `nowMs`? (Rust `should_sleep`). */
@@ -400,6 +374,61 @@ async function runTick(nowMs) {
   return { considered: states.length, slept, unavailable: false };
 }
 
+/**
+ * One Host action: unload every eligible tab in a Space or folder. The pure
+ * decision is `selectForUnload`; this method only supplies native facts and
+ * applies the discard. Ineligible tabs are reported with their reason and are
+ * never touched.
+ */
+async function unloadGroup({ space_id = null, folder_id = null } = {}) {
+  const scope = { space_id, folder_id };
+  const gb = nativeBrowser();
+  const result = {
+    scope,
+    considered: 0,
+    unloaded: [],
+    kept: [],
+    unavailable: false,
+  };
+  if (!gb) {
+    result.unavailable = true;
+    return result;
+  }
+  const natives = nativeTabs(gb);
+  const states = __sleepState()
+    .filter((tab) => natives.has(tab.id))
+    .map((tab) => enrich(tab, natives.get(tab.id)))
+    .map((tab) => tabState(tab));
+  result.considered = states.filter(
+    (tab) =>
+      (space_id !== null && space_id !== "" && tab.space_id === space_id) ||
+      (folder_id !== null && folder_id !== "" && tab.folder_id === folder_id),
+  ).length;
+  const decision = selectForUnload(states, scope);
+  result.kept = decision.kept;
+  for (const id of decision.unload) {
+    const before = await Tabs.discard({ astra_tab_id: id });
+    if (!before || before.accepted !== true) {
+      result.kept.push({ id, reason: "engine_refused" });
+      continue;
+    }
+    const native = natives.get(id);
+    let applied = true;
+    try {
+      applied = !native || native.hasAttribute("discarded");
+    } catch {
+      applied = false;
+    }
+    if (!applied) {
+      __applyExternalUpdate(id, { discarded: false });
+      result.kept.push({ id, reason: "engine_refused" });
+      continue;
+    }
+    result.unloaded.push(id);
+  }
+  return result;
+}
+
 export const Performance = {
   /**
    * Start the background driver. Safe to call twice; the first window wins
@@ -458,6 +487,11 @@ export const Performance = {
     } finally {
       ticking = false;
     }
+  },
+
+  /** One group-unload action over a Space or a folder. */
+  async unloadGroup(scope = {}) {
+    return unloadGroup(scope);
   },
 
   /** Release the interval, the listener and the process-wide guard. */
