@@ -7,7 +7,8 @@
 // Exit 0 on PASS, 1 on FAIL. Stdlib only.
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { HOST, check, finish } from "./lib/harness.mjs";
+import fs from "node:fs";
+import { HOST, ROOT, check, finish } from "./lib/harness.mjs";
 
 const mod = await import(
   pathToFileURL(path.join(HOST, "Occlusion.sys.mjs")).href
@@ -61,6 +62,17 @@ const {
   check("an occluded window is covered", windowCovered(occluded) === true);
   check("a visible occlusion state is on screen", windowCovered(onScreen) === false);
   check("a torn-down window reads as visible", windowCovered(null) === false);
+}
+
+// A covered window must not become the trigger for an automatic PiP player.
+// Firefox only auto-opens one on occlusion when this pref is on; Astra leaves
+// it at its shipping false and only enables the tab-switch variant.
+{
+  const cfg = fs.readFileSync(path.join(ROOT, "overlay", "astra", "mozilla.cfg"), "utf8");
+  check(
+    "occlusion never enables Firefox's occluded auto-PiP",
+    !/enable-when-occluded\.enabled/u.test(cfg),
+  );
 }
 
 // --- binding: one listener set, one timer ---------------------------------

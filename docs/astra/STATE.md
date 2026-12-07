@@ -23,11 +23,15 @@ lock it: no other agent may touch that task, its files, or its branch.
 timer, all released together on teardown or `unload`. `Content.mount` binds it
 and parks every page browser (`applyTabActivation` with no active ids), marks
 each browser and the document root `inert`/`data-astra-occluded`, and restores
-through the existing `reassertSelected` on reveal. Activation paths (`selectTab`,
-`TabSelect`, `reassertSelected`) skip the active write while inert, a browser
-admitted during the covered period is parked and marked on bind, and a closing
-Picture-in-Picture player no longer reactivates its source in a covered window.
-State is in memory only, so a private window records nothing.
+through the existing `reassertSelected` on reveal. The document root is made
+`inert` while covered, activation paths (`selectTab`, `TabSelect`,
+`reassertSelected`) skip the active write while inert, a browser admitted during
+the covered period is parked and marked on bind, and a closing Picture-in-Picture
+player no longer reactivates its source in a covered window. Detach forces the
+selected page back even when the window is still hidden. Occlusion never enables
+Firefox's occluded auto-PiP (the pref stays at its shipping false; the contract
+pins it), so parking cannot start a player. State is in memory only, so a private
+window records nothing.
 
 **Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
 exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
@@ -59,8 +63,8 @@ bound. The report names the first table that exceeded its bound; a deliberate
 extra tab per session is proven to fail the check naming `tabs_org`.
 
 **Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
-skipped, 0 failed (5343 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
-New: `occlusion_model` 30 checks, `unload_group` 23 checks. `sleep_model`
+skipped, 0 failed (5348 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 31 checks, `unload_group` 27 checks. `sleep_model`
 114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
 `spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
 pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit

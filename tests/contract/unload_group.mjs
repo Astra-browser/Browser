@@ -183,6 +183,53 @@ async function addTab(url, { selected = false } = {}) {
 {
   TabsMod.__resetTabsForTests();
   __resetPerformanceForTests();
+  natives.clear();
+  refused.clear();
+  const active = await addTab("https://front.example/", { selected: true });
+  const idle = await addTab("https://idle.example/");
+  const other = await addTab("https://other.example/");
+  const state = TabsMod.__tabsState().tabs;
+  for (const id of [active, idle, other]) state.get(id).space_id = "space-a";
+  const win = { gBrowser: browser([active, idle, other].map(nativeFor)) };
+  natives.get(other).attrs.add("attention");
+  const priorWindow = globalThis.window;
+  const priorServices = globalThis.Services;
+  globalThis.window = win;
+  globalThis.Services = {
+    astraWindows: {
+      windows: new Map([
+        ["win-1", { window_id: "win-1", focused: true, fullscreen: false, private: false, title: "Astra" }],
+      ]),
+      native: new Map([["win-1", win]]),
+      ids: new WeakMap([[win, "win-1"]]),
+      next: 2,
+      focused: "win-1",
+    },
+  };
+  try {
+    const nulled = await Performance.unloadGroup({ space_id: "space-a", window_id: null });
+    check(
+      "a null window id reads as omitted",
+      nulled.unavailable === false && nulled.scope.window_id === "win-1",
+    );
+    check("a null window id still unloads the eligible tab", nulled.unloaded.includes(idle));
+    const foreign = await Performance.unloadGroup({ space_id: "space-a", window_id: "win-2" });
+    check(
+      "an explicit foreign window id is refused",
+      foreign.unavailable === true && foreign.unloaded.length === 0,
+    );
+    check("the foreign window left its tab awake", state.get(other).discarded === false);
+  } finally {
+    if (priorWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWindow;
+    if (priorServices === undefined) delete globalThis.Services;
+    else globalThis.Services = priorServices;
+  }
+}
+
+{
+  TabsMod.__resetTabsForTests();
+  __resetPerformanceForTests();
   __setBrowserForTests(() => null);
   const result = await Performance.unloadGroup({ space_id: "space-a" });
   check("a window without a browser reports unavailable", result.unavailable === true && result.unloaded.length === 0);

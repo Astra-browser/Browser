@@ -1789,9 +1789,9 @@ export const Content = {
     // takes no input until something selects a tab again. Re-assert the tab
     // the model already has in front: activation for its panes, and the deck
     // panel if the engine's deck drifted during the hidden period.
-    const reassertSelected = () => {
+    const reassertSelected = (force = false) => {
       try {
-        if (win.document.hidden || windowInert) return;
+        if (force !== true && (win.document.hidden || windowInert)) return;
         const tab = gb.selectedTab;
         const id = idOfTab(tab);
         if (!id) return;
@@ -1821,9 +1821,10 @@ export const Content = {
           else browser.removeAttribute?.("inert");
         }
         const root = win.document?.documentElement;
+        if (root) root.inert = inert === true;
         if (inert) root?.setAttribute("data-astra-occluded", "true");
         else root?.removeAttribute("data-astra-occluded");
-        if (!inert) reassertSelected();
+        if (!inert) reassertSelected(true);
       } catch {
         // A window torn down while it was covered.
       }
