@@ -11,6 +11,7 @@
 // suite scans whatever is staged (the tracked files always, the generated
 // bundle when a build exists). The stage audit is the same check at the point
 // the bundle is produced.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -78,6 +79,14 @@ check(
   "both release packaging paths run the absence audit",
   packagers.every((text) => text.replaceAll("\\", "/").includes("tools/strict-absence.mjs")),
 );
+for (const [label, text] of [
+  ["Linux", packagers[0]],
+  ["Windows", packagers[1]],
+]) {
+  const auditLine =
+    text.split(/\r?\n/).find((line) => line.includes("strict-absence.mjs")) ?? "";
+  check(`${label} packaging audits only the selected dist`, !auditLine.includes("overlay"));
+}
 
 const fixture = mkdtempSync(path.join(os.tmpdir(), "astra-strict-absence-"));
 try {
@@ -89,6 +98,33 @@ try {
     "the absence scan fails on an introduced reference",
     fixtureHits.length === 1 && fixtureHits[0].file === path.join("assets", "dirty.js"),
     fixtureHits.map((hit) => hit.file).join(", "),
+  );
+
+  let missingRootFailed = false;
+  try {
+    findForbidden(path.join(fixture, "missing"));
+  } catch {
+    missingRootFailed = true;
+  }
+  check("the absence scan fails on a missing root", missingRootFailed);
+
+  let uninspectableRootFailed = false;
+  try {
+    findForbidden(path.join(fixture, "assets", "clean.js"));
+  } catch {
+    uninspectableRootFailed = true;
+  }
+  check("the absence scan fails on a root it cannot inspect", uninspectableRootFailed);
+
+  const missingCli = spawnSync(
+    process.execPath,
+    [path.join("tools", "strict-absence.mjs"), path.join(fixture, "missing")],
+    { encoding: "utf8" },
+  );
+  check(
+    "the absence CLI exits nonzero for a missing root",
+    missingCli.status === 1 && (missingCli.stderr ?? "").includes("cannot inspect"),
+    `status ${missingCli.status}`,
   );
 } finally {
   rmSync(fixture, { recursive: true, force: true });

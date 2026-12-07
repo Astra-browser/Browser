@@ -9,9 +9,11 @@
 //
 //   node tools/strict-absence.mjs <dir> [<dir> ...]
 //
-// Exit 0 clean, 1 a forbidden token was found, 2 usage. Symlinks are followed
-// because the dist tree links the overlay files into place and those links are
-// exactly what `mach package` packs.
+// Exit 0 clean, 1 a forbidden token was found or a required path could not be
+// inspected, 2 usage. Symlinks are followed because the dist tree links the
+// overlay files into place and those links are exactly what `mach package`
+// packs. A missing or unreadable root, subtree or file fails the audit; a
+// clean verdict only means every required byte was read.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,12 +22,17 @@ export const FORBIDDEN_TOKENS = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
 
 const SKIP_DIRS = new Set([".git", "node_modules", "target"]);
 
+function fail(pathname, error) {
+  const reason = error instanceof Error ? error.message : String(error);
+  throw new Error(`cannot inspect ${pathname}: ${reason}`);
+}
+
 function walk(root, dir, files, seen) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
+  } catch (error) {
+    fail(dir, error);
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -41,15 +48,15 @@ function walk(root, dir, files, seen) {
     let real;
     try {
       real = statSync(full);
-    } catch {
-      continue;
+    } catch (error) {
+      fail(full, error);
     }
     if (real.isDirectory()) {
       let canonical;
       try {
         canonical = realpathSync(full);
-      } catch {
-        continue;
+      } catch (error) {
+        fail(full, error);
       }
       if (!seen.has(canonical)) {
         seen.add(canonical);
@@ -69,8 +76,8 @@ export function findForbidden(root, tokens = FORBIDDEN_TOKENS) {
     let data;
     try {
       data = readFileSync(file);
-    } catch {
-      continue;
+    } catch (error) {
+      fail(file, error);
     }
     for (const token of tokens) {
       if (data.includes(token)) {
@@ -89,16 +96,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   let failed = false;
   for (const root of roots) {
-    const hits = findForbidden(root);
-    if (hits.length === 0) {
-      console.log(`strict-absence: clean (${root})`);
-      continue;
+    try {
+      const hits = findForbidden(root);
+      if (hits.length === 0) {
+        console.log(`strict-absence: clean (${root})`);
+        continue;
+      }
+      failed = true;
+      for (const hit of hits.slice(0, 20)) {
+        console.error(`strict-absence: ${path.join(root, hit.file)}: ${hit.token}`);
+      }
+      if (hits.length > 20) console.error(`strict-absence: ... ${hits.length - 20} more`);
+    } catch (error) {
+      failed = true;
+      console.error(
+        `strict-absence: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-    failed = true;
-    for (const hit of hits.slice(0, 20)) {
-      console.error(`strict-absence: ${path.join(root, hit.file)}: ${hit.token}`);
-    }
-    if (hits.length > 20) console.error(`strict-absence: ... ${hits.length - 20} more`);
   }
   process.exit(failed ? 1 : 0);
 }

@@ -41,7 +41,7 @@ if (-not (Test-Path (Join-Path $Dist 'astra-core.exe'))) {
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) { throw 'package-windows: node is required for the release absence audit' }
 Write-Host "== release absence audit"
-& $node.Source (Join-Path $root 'tools\strict-absence.mjs') (Join-Path $root 'overlay\astra') $Dist
+& $node.Source (Join-Path $root 'tools\strict-absence.mjs') $Dist
 if ($LASTEXITCODE -ne 0) {
     throw 'package-windows: release bundle carries a debug or Tauri runtime reference'
 }

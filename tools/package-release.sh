@@ -70,7 +70,7 @@ command -v node >/dev/null 2>&1 || {
   exit 1
 }
 echo "== release absence audit"
-node "$ROOT/tools/strict-absence.mjs" "$ROOT/overlay/astra" "$DIST/bin"
+node "$ROOT/tools/strict-absence.mjs" "$DIST/bin"
 
 echo "== packaging manifest fixes"
 "$PYTHON" - "$ROOT" <<'PY'
