@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const FORBIDDEN_TOKENS = ["ASTRA_STRICT", "__TAURI_INTERNALS__"];
+export const FORBIDDEN_NAME = "chrome-strict";
 
 const DEFAULT_IO = { readdirSync, readFileSync, realpathSync, statSync };
 
@@ -73,6 +74,10 @@ export function findForbidden(root, tokens = FORBIDDEN_TOKENS, io = DEFAULT_IO) 
   walk(root, root, files, new Set(), io);
   const hits = [];
   for (const file of files) {
+    const relative = path.relative(root, file);
+    if (path.basename(file).includes(FORBIDDEN_NAME)) {
+      hits.push({ file: relative, token: FORBIDDEN_NAME });
+    }
     let data;
     try {
       data = io.readFileSync(file);
@@ -81,7 +86,7 @@ export function findForbidden(root, tokens = FORBIDDEN_TOKENS, io = DEFAULT_IO) 
     }
     for (const token of tokens) {
       if (data.includes(token)) {
-        hits.push({ file: path.relative(root, file), token });
+        hits.push({ file: relative, token });
       }
     }
   }

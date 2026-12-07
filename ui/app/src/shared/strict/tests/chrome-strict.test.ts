@@ -11,7 +11,10 @@ interface FakeIo {
   write: ReturnType<typeof vi.fn>;
 }
 
-function fakeWindow(marker: string | null, privateBrowsingUtils: (win: unknown) => boolean) {
+function fakeWindow(
+  marker: string | null,
+  privateBrowsingUtils: ((win: unknown) => boolean) | null,
+) {
   const io: FakeIo = {
     writeUTF8: vi.fn(async () => 1),
     write: vi.fn(async () => 1),
@@ -46,7 +49,8 @@ function fakeWindow(marker: string | null, privateBrowsingUtils: (win: unknown) 
     },
   );
   vi.stubGlobal("ChromeUtils", {
-    importESModule: () => ({ PrivateBrowsingUtils: { isWindowPrivate: privateBrowsingUtils } }),
+    importESModule: () =>
+      privateBrowsingUtils ? { PrivateBrowsingUtils: { isWindowPrivate: privateBrowsingUtils } } : {},
   });
   return io;
 }
@@ -85,6 +89,24 @@ describe("strict private-window detection", () => {
   it("keeps the marker check as the first private signal", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const io = fakeWindow("temporary", () => false);
+    const handle = startChromeStrict(new Bridge({ mode: "mock" }));
+    expect(handle).toBeNull();
+    expect(io.writeUTF8).not.toHaveBeenCalled();
+  });
+
+  it("does not arm when privacy cannot be determined", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const io = fakeWindow(null, null);
+    const handle = startChromeStrict(new Bridge({ mode: "mock" }));
+    expect(handle).toBeNull();
+    expect(io.writeUTF8).not.toHaveBeenCalled();
+  });
+
+  it("does not arm when the privacy lookup throws", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const io = fakeWindow(null, () => {
+      throw new Error("privacy lookup failed");
+    });
     const handle = startChromeStrict(new Bridge({ mode: "mock" }));
     expect(handle).toBeNull();
     expect(io.writeUTF8).not.toHaveBeenCalled();

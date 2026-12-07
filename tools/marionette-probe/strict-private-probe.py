@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import quote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools", "perf", "stress"))
@@ -58,7 +59,10 @@ class M:
         n = int(data.split(b":")[0])
         rest = data.split(b":", 1)[1]
         while len(rest) < n:
-            rest += self.f.read(n - len(rest))
+            chunk = self.f.read(n - len(rest))
+            if not chunk:
+                raise EOFError("closed-mid")
+            rest += chunk
         return json.loads(rest.decode())
 
     def cmd(self, method, params=None):
@@ -132,6 +136,7 @@ def main() -> int:
         m = M(PORT)
         m.cmd("WebDriver:NewSession", {"capabilities": {}})
         m.cmd("Marionette:SetContext", {"value": "chrome"})
+        probe_url = f"resource://astra-strict-probe/{quote(os.path.basename(bundle))}"
         script = f"""
         return (async () => {{
           const bundleDir = {json.dumps(os.path.dirname(bundle))};
@@ -143,7 +148,7 @@ def main() -> int:
             "astra-strict-probe",
             Services.io.newFileURI(new FileUtils.File(bundleDir)),
           );
-          const probeUrl = "resource://astra-strict-probe/strict-probe.js";
+          const probeUrl = {json.dumps(probe_url)};
           const wins = Services.wm.getEnumerator("navigator:browser");
           let win = null;
           while (wins.hasMoreElements()) {{
@@ -157,7 +162,7 @@ def main() -> int:
             invoke: async () => null,
           }});
           const normalArmed = handle !== null;
-          await new Promise((resolve) => win.setTimeout(resolve, 150));
+          await new Promise((resolve) => win.setTimeout(resolve, 300));
           const report = handle ? await handle.report() : null;
           if (handle) handle.stop();
 
@@ -194,11 +199,18 @@ def main() -> int:
         if report_path and os.path.exists(report_path):
             with open(report_path, encoding="utf-8") as f:
                 report = json.load(f)
-            report_ok = report.get("version") == 1 and report.get("budget", {}).get("frameMs") == 8
+            frames = report.get("frames", {}).get("count", 0)
+            report_ok = (
+                report.get("version") == 1
+                and report.get("budget", {}).get("frameMs") == 8
+                and isinstance(frames, int)
+                and frames > 0
+            )
             print("report:", json.dumps({"version": report.get("version"), "frames": report.get("frames")}))
         ok = (
             result["normalArmed"] is True
             and report_ok
+            and result.get("reportFrames", 0) > 0
             and result["privateArmed"] is False
             and result["privateGlobal"] is False
             and result["privateByUtils"] is True

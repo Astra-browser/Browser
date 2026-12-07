@@ -56,11 +56,13 @@ function strictEnvFlag(): boolean {
   return false;
 }
 
-function inPrivateWindow(): boolean {
+type PrivacyState = "private" | "public" | "unknown";
+
+function privacyState(): PrivacyState {
   for (const win of chromeWindows()) {
     try {
       if (win.document.documentElement.getAttribute("privatebrowsingmode") === "temporary")
-        return true;
+        return "private";
     } catch {
       // No document to read in this scope.
     }
@@ -69,10 +71,13 @@ function inPrivateWindow(): boolean {
     const pbu = globalThis.ChromeUtils?.importESModule(
       "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
     )?.PrivateBrowsingUtils;
-    return pbu?.isWindowPrivate(window.parent ?? window) === true;
+    const result = pbu?.isWindowPrivate(window.parent ?? window);
+    if (result === true) return "private";
+    if (result === false) return "public";
   } catch {
-    return false;
+    // A failed lookup is not a positive public answer.
   }
+  return "unknown";
 }
 
 function chromeIo(): {
@@ -92,8 +97,14 @@ function chromeIo(): {
 
 export function startChromeStrict(bridge: Bridge): StrictHandle | null {
   if (!strictEnvFlag()) return null;
-  if (inPrivateWindow()) {
-    console.warn(PREFIX, "disabled in a private window; nothing is recorded");
+  const privacy = privacyState();
+  if (privacy !== "public") {
+    console.warn(
+      PREFIX,
+      privacy === "private"
+        ? "disabled in a private window; nothing is recorded"
+        : "disabled: window privacy could not be determined; nothing is recorded",
+    );
     return null;
   }
 

@@ -418,7 +418,7 @@ Host API call that lost time.
 
 | Signal | Definition | Budget |
 |---|---|---|
-| Frame busy | A `requestAnimationFrame` callback start to the task that runs after the browser painted that frame. This covers the chrome document's own script, style, layout and paint work. It starts at the callback, so a task that blocked the main thread before the callback is not in that sample; Firefox 160 exposes no `longtask` entry, so that interval has no always-on signal. | 8 ms |
+| Frame busy | Elapsed time from a `requestAnimationFrame` callback start to the `setTimeout(0)` callback that runs after it. It includes the chrome document's script, style, layout and paint work, any other task that runs before the timer, and any wait for the main thread. It starts at the callback, so a task that blocked the main thread before the callback is not in that sample; Firefox 160 exposes no `longtask` entry, so that interval has no always-on signal. | 8 ms |
 | Blocking frame | A frame whose busy time is over 8 ms, recorded with the most recent Host API call and its caller when that call landed within 250 ms of the frame. | 8 ms |
 | Host call | Duration and caller of every `invoke` through the bridge, keyed by command name (`tabs_bootstrap`, `setting_get`, ...). | 16 ms |
 | Long task | A `longtask` `PerformanceObserver` entry, when the engine supports that entry type. Firefox 160 does not, so the frame sampler is the detector that always runs; the report says `unsupported` instead of pretending. | 8 ms |
@@ -453,11 +453,24 @@ unchanged. A private window records no samples and writes no file.
 Build a debug bundle and arm it:
 
 ```sh
+# Linux/macOS
 VITE_ASTRA_STRICT=1 bun run --filter @astra/frame build:chrome
 (cd forge/astra-forge && cargo run -q -- overlay)
 (cd forge/astra-forge && cargo run -q -- build --faster)
-ASTRA_STRICT=1 ./tools/run-dev.sh          # Windows: .\tools\run-dev.ps1
+ASTRA_STRICT=1 ./tools/run-dev.sh
 ```
+
+```powershell
+# Windows PowerShell
+$env:VITE_ASTRA_STRICT = "1"
+bun run --filter @astra/frame build:chrome
+(cd forge/astra-forge; cargo run -q -- overlay)
+(cd forge/astra-forge; cargo run -q -- build --faster)
+$env:ASTRA_STRICT = "1"
+.\tools\run-dev.ps1
+```
+
+The variables are per shell. A new terminal needs them set again.
 
 `build:chrome` updates the overlay only. The overlay and the incremental
 dist refresh are the two `forge` steps above; without them `run-dev` launches

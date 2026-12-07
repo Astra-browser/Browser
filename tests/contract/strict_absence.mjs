@@ -15,7 +15,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { findForbidden } from "../../tools/strict-absence.mjs";
+import { FORBIDDEN_NAME, findForbidden } from "../../tools/strict-absence.mjs";
 import { check, finish } from "./lib/harness.mjs";
 
 const BUNDLE = path.join("overlay", "astra", "chrome");
@@ -115,6 +115,15 @@ try {
     "the absence scan fails on an introduced reference",
     fixtureHits.length === 1 && fixtureHits[0].file === path.join("assets", "dirty.js"),
     fixtureHits.map((hit) => hit.file).join(", "),
+  );
+
+  writeFileSync(path.join(fixture, "assets", "chrome-strict-stale.js"), "export {};\n");
+  const nameHits = findForbidden(fixture).filter((hit) => hit.token === FORBIDDEN_NAME);
+  check(
+    "the absence scan rejects a chrome-strict filename",
+    nameHits.length === 1 &&
+      nameHits[0].file === path.join("assets", "chrome-strict-stale.js"),
+    nameHits.map((hit) => hit.file).join(", "),
   );
 
   let missingRootFailed = false;

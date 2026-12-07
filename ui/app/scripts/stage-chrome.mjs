@@ -26,7 +26,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { htmlAssetRefs, jsImportRefs, resolveRelative } from "./bundle-closure.mjs";
-import { FORBIDDEN_TOKENS } from "../../../tools/strict-absence.mjs";
+import { FORBIDDEN_NAME, FORBIDDEN_TOKENS } from "../../../tools/strict-absence.mjs";
 
 const appRoot = new URL(".", import.meta.url);
 const appDir = fileURLToPath(new URL("../../../overlay/astra/chrome/app", appRoot));
@@ -113,6 +113,7 @@ if (process.env.VITE_ASTRA_STRICT !== "1") {
   try {
     const found = [];
     for (const rel of files) {
+      if (rel.includes(FORBIDDEN_NAME)) found.push(`${rel}: ${FORBIDDEN_NAME} filename`);
       const text = await readFile(join(appDir, rel), "utf8");
       for (const token of FORBIDDEN_TOKENS) {
         if (text.includes(token)) found.push(`${rel}: ${token}`);

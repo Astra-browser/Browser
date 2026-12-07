@@ -52,10 +52,11 @@ export interface FrameClock {
 }
 
 /**
- * Sample one frame per animation frame. The busy time is measured from the
- * frame callback to the task that runs after the browser painted it, so it
- * covers this document's main-thread work without ever sleeping or delaying
- * a frame.
+ * Sample one frame per animation frame. The busy time is elapsed time from the
+ * frame callback to the deferred `setTimeout(0)` callback, so it includes this
+ * document's script, style, layout and paint work and any other task or
+ * main-thread wait that runs before the timer. It never sleeps or delays a
+ * frame.
  */
 export function startFrameSampler(
   clock: FrameClock,
