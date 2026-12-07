@@ -47,7 +47,8 @@ if (-not $Version) {
 
 $name = "Astra-$Version-windows-x86_64"
 $release = New-Item -ItemType Directory -Force -Path $Out
-$mutexName = 'AstraPackage-' + ($Out -replace '[\\/:*?"<>|]', '_')
+$Out = $release.FullName.TrimEnd('\', '/')
+$mutexName = 'AstraPackage-' + ($Out.ToLowerInvariant() -replace '[\\/:*?"<>|]', '_')
 $mutex = New-Object System.Threading.Mutex($false, $mutexName)
 $mutexOwned = $false
 try {
@@ -63,14 +64,14 @@ trap {
     if ($mutexOwned) { $mutex.ReleaseMutex(); $mutex.Dispose() }
     break
 }
-$stageRoot = Join-Path $Out 'stage-windows'
-$app = Join-Path $stageRoot 'Astra'
-if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $app | Out-Null
 $manifest = Join-Path $Out 'windows-package.json'
 if (Test-Path $manifest) {
     Remove-Item $manifest -Force -ErrorAction Stop
 }
+$stageRoot = Join-Path $Out 'stage-windows'
+$app = Join-Path $stageRoot 'Astra'
+if (Test-Path $stageRoot) { Remove-Item $stageRoot -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $app | Out-Null
 
 Write-Host "== staging $Dist -> $app"
 # /MIR gives a fresh tree; /NFL /NDL keep the console readable, /NJH /NJS

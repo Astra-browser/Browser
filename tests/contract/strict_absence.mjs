@@ -120,11 +120,15 @@ const manifestRemoveIndex = windowsLines.findIndex(
   (line, index) => index > manifestAssignIndex && line.includes("Remove-Item $manifest"),
 );
 const stagingIndex = windowsLines.findIndex((line) => line.includes("== staging"));
+const stageRootRemoveIndex = windowsLines.findIndex((line) =>
+  line.includes("Remove-Item $stageRoot"),
+);
 check(
-  "Windows packaging removes the previous manifest before staging",
+  "Windows packaging withdraws the manifest before changing the stage",
   manifestAssignIndex !== -1 &&
     manifestRemoveIndex > manifestAssignIndex &&
-    stagingIndex > manifestRemoveIndex,
+    stageRootRemoveIndex > manifestRemoveIndex &&
+    stagingIndex > stageRootRemoveIndex,
 );
 const auditIndex = windowsLines.findIndex((line) => line.includes("strict-absence.mjs"));
 const failIndex = windowsLines.findIndex(
@@ -149,6 +153,11 @@ check(
   packagers[1].includes("System.Threading.Mutex") &&
     packagers[1].includes("WaitOne(0)") &&
     packagers[1].includes("ReleaseMutex"),
+);
+check(
+  "Windows mutex is keyed to the resolved output path",
+  packagers[1].includes("$Out = $release.FullName.TrimEnd") &&
+    packagers[1].includes("$Out.ToLowerInvariant()"),
 );
 const guardedReleases = (
   packagers[1].match(/if \(\$mutexOwned\) \{ \$mutex\.ReleaseMutex\(\)/g) || []
