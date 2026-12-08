@@ -575,12 +575,16 @@ def chrome_extension_active(session, extension):
     """, [extension])
 
 
-def check_chrome_store(session, extension):
-    listing = f"https://chromewebstore.google.com/detail/dark-reader/{extension}"
+def check_chrome_store(session, extension, slug, review_title, review_timeout=45):
+    listing = f"https://chromewebstore.google.com/detail/{slug}/{extension}"
     wait_for("the packaged core starts without a console", lambda: session.js("""
         return document.querySelector('.astra-frame').dataset.core === 'running';
     """))
     tab = session.js("return Services.astraHost.Tabs.create({url: arguments[0]});", [listing])
+    wait_for("the browser commits the Chrome Store listing", lambda: session.js("""
+        const browser = gBrowser.selectedBrowser;
+        return browser?.currentURI.spec.startsWith(arguments[0]);
+    """, [listing]))
     wait_for("the Store action fits in the sidebar without overflowing the top bar", lambda: app(
         session, """
         const button = d.querySelector('[data-store-callout] [data-extension-store-install]');
@@ -599,9 +603,10 @@ def check_chrome_store(session, extension):
         """)
         if result and result.get("error"):
             raise AssertionError(result["error"])
-        return result and result.get("name") == "Dark Reader"
+        return result and result.get("name") == review_title
 
-    wait_for("the Chrome Web Store download opens Astra's permission review", review, timeout=45)
+    wait_for("the Chrome Web Store download opens Astra's permission review", review,
+             timeout=review_timeout)
     wait_for("Astra's Add button confirms the reviewed package", lambda: app(session, """
         const dialog = d.querySelector('[aria-labelledby="web-extension-review-title"]');
         const add = [...(dialog?.querySelectorAll('button') ?? [])]
@@ -632,11 +637,17 @@ def check_chrome_store(session, extension):
 
 def main():
     astra_env.require()
-    if sys.argv[1:] == ["--chrome-store"]:
-        extension = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+    store_fixtures = {
+        "--chrome-store": ("eimadpbcbfnmbkopoojfekhnkhdbieeh", "dark-reader", "Dark Reader", 45),
+        "--chrome-store-large": (
+            "aomkpefnllinimbhddlfhelelngakbbn", "ultimate-car-driving-game", "__MSG_appName__", 95,
+        ),
+    }
+    if len(sys.argv) == 2 and sys.argv[1] in store_fixtures:
+        extension, slug, review_title, timeout = store_fixtures[sys.argv[1]]
         with test_profile(layout="new") as (profile, port):
             with launch(profile, port) as session:
-                check_chrome_store(session, extension)
+                check_chrome_store(session, extension, slug, review_title, timeout)
             with launch(profile, port) as session:
                 wait_for("Astra restores the installed extension after restart",
                          lambda: chrome_extension_active(session, extension))

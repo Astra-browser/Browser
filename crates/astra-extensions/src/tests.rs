@@ -140,6 +140,38 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 }
 
 #[test]
+fn stages_large_assets_within_the_package_budget() {
+    let directory = tempfile::tempdir().expect("temp");
+    let source = directory.path().join("large.zip");
+    let output = std::fs::File::create(&source).expect("create source");
+    let mut writer = ZipWriter::new(output);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    writer
+        .start_file("manifest.json", options)
+        .expect("manifest");
+    writer
+        .write_all(br#"{"manifest_version":3,"name":"Large asset","version":"1.0"}"#)
+        .expect("write manifest");
+    writer
+        .start_file("assets/game.data", options)
+        .expect("asset");
+    let chunk = vec![0; 1024 * 1024];
+    for _ in 0..65 {
+        writer.write_all(&chunk).expect("write asset");
+    }
+    writer.finish().expect("finish source");
+
+    let staged = crate::stage(&source, Source::File, &directory.path().join("stage"), None)
+        .expect("stage large asset");
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(staged.xpi_path).expect("open XPI"))
+        .expect("read XPI");
+    assert_eq!(
+        archive.by_name("assets/game.data").expect("asset").size(),
+        65 * 1024 * 1024
+    );
+}
+
+#[test]
 fn stage_preserves_nested_archive_names() {
     let directory = tempfile::tempdir().expect("temp");
     let source = directory.path().join("nested.zip");

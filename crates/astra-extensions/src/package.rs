@@ -20,7 +20,7 @@ use crate::types::PackageSummary;
 
 pub const MAX_ENTRIES: usize = 20_000;
 pub const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
-pub const MAX_ENTRY: u64 = 64 * 1024 * 1024;
+pub const MAX_ENTRY: u64 = 128 * 1024 * 1024;
 pub const MAX_MANIFEST: u64 = 2 * 1024 * 1024;
 /// Files whose text the analyzers read (JS/HTML). The rest is only extracted.
 pub const MAX_SCAN_TOTAL: u64 = 24 * 1024 * 1024;
@@ -34,7 +34,7 @@ pub enum PackageError {
     TooManyEntries(usize),
     #[error("package is too large uncompressed ({0} bytes)")]
     TooLarge(u64),
-    #[error("entry {0} is too large")]
+    #[error("entry {0} exceeds the {limit} MiB per-file limit", limit = MAX_ENTRY / (1024 * 1024))]
     EntryTooLarge(String),
     #[error("entry {0} has a suspicious compression ratio")]
     SuspiciousRatio(String),
