@@ -325,12 +325,6 @@
   }
 }
 
-/* Light-only depth. The dark theme lifts a surface by brightening it, which
-   reads on its own; on light paper the same lift is only a few percent, so a
-   raised surface also has to seat itself with an edge and a contact shadow.
-   Everything below is scoped to the light new layout so the dark theme keeps
-   the flat lift it was designed around. */
-
 :root[data-ui-layout="new"][data-theme="light"] .shell[data-caption] {
   background: var(--shell-ground);
 }
@@ -374,6 +368,7 @@
 }
 
 :root[data-ui-layout="new"][data-theme="light"] .newtab[data-command-card] .field {
+  font-family: var(--font-sans);
   border-color: var(--layout-edge);
   background: var(--layout-surface);
   box-shadow:
@@ -404,7 +399,7 @@
 
 :root[data-ui-layout="new"][data-theme="light"] .settings-page .ui-settings-section > h2,
 :root[data-ui-layout="new"][data-theme="light"] .settings-navigation-list .settings-nav-group h2 {
-  color: color-mix(in srgb, var(--color-text) 64%, transparent);
+  color: var(--color-muted);
   font-weight: 600;
 }
 
@@ -429,4 +424,16 @@
 
 :root[data-ui-layout="new"][data-theme="light"] :is(.download-card, .pdf-fallback, .private-bar) {
   box-shadow: var(--shadow-card);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] :is(input, textarea)::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .browser-sidebar [data-under-panel],
+:root[data-ui-layout="new"][data-theme="light"]
+  .browser-sidebar:has(.sidebar-softens[data-open="true"])
+  [data-under-panel] {
+  opacity: 1;
 }
