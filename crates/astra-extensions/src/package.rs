@@ -113,6 +113,23 @@ pub fn safe_name(name: &str) -> Result<String, PackageError> {
     Ok(name.to_string())
 }
 
+pub(crate) fn archive_name(path: &Path) -> Result<String, PackageError> {
+    let mut name = String::new();
+    for component in path.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(PackageError::UnsafePath(path.display().to_string()));
+        };
+        let part = part
+            .to_str()
+            .ok_or_else(|| PackageError::UnsafePath(path.display().to_string()))?;
+        if !name.is_empty() {
+            name.push('/');
+        }
+        name.push_str(part);
+    }
+    safe_name(&name)
+}
+
 fn looks_like_symlink(mode: Option<u32>) -> bool {
     matches!(mode, Some(mode) if mode & 0o170000 == 0o120000)
 }
@@ -302,10 +319,7 @@ pub fn write_xpi(dir: &Path, dest: &Path) -> Result<(), PackageError> {
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
     for relative in files {
-        let name = relative
-            .to_str()
-            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
-        safe_name(name)?;
+        let name = archive_name(&relative)?;
         let mut input = fs::File::open(dir.join(&relative))?;
         writer.start_file(name, options)?;
         // Stream entry by entry: a legitimate blocker can carry 300 MiB of
@@ -358,14 +372,11 @@ pub fn copy_directory(source: &Path, dest: &Path) -> Result<PackageSummary, Pack
     };
     let mut total = 0u64;
     for relative in files {
-        let name = relative
-            .to_str()
-            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
-        safe_name(name)?;
+        let name = archive_name(&relative)?;
         let from = source.join(&relative);
         let size = fs::metadata(&from)?.len();
         if size > MAX_ENTRY {
-            return Err(PackageError::EntryTooLarge(name.into()));
+            return Err(PackageError::EntryTooLarge(name));
         }
         total = total.saturating_add(size);
         if total > MAX_UNCOMPRESSED {

@@ -140,6 +140,26 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 }
 
 #[test]
+fn stage_preserves_nested_archive_names() {
+    let directory = tempfile::tempdir().expect("temp");
+    let source = directory.path().join("nested.zip");
+    let manifest = r#"{"manifest_version":3,"name":"Nested","version":"1.0"}"#;
+    std::fs::write(
+        &source,
+        zip(&[
+            ("manifest.json", manifest),
+            ("_locales/en/messages.json", "{}"),
+        ]),
+    )
+    .expect("write");
+    let staged =
+        crate::stage(&source, Source::File, &directory.path().join("stage"), None).expect("stage");
+    let file = std::fs::File::open(staged.xpi_path).expect("open XPI");
+    let mut archive = zip::ZipArchive::new(file).expect("read XPI");
+    assert!(archive.by_name("_locales/en/messages.json").is_ok());
+}
+
+#[test]
 fn stage_refuses_a_source_that_changed_after_review() {
     let dir = tempfile::tempdir().expect("temp");
     let source = dir.path().join("probe.zip");

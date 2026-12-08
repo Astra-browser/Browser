@@ -96,9 +96,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn directory_tree_sha256(dir: &Path) -> Result<String, ExtensionsError> {
     let mut context = digest::Context::new(&digest::SHA256);
     for relative in package::list_files(dir)? {
-        let name = relative
-            .to_str()
-            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
+        let name = package::archive_name(&relative)?;
         let mut file = fs::File::open(dir.join(&relative))?;
         if !file.metadata()?.is_file() {
             return Err(PackageError::UnsafePath(relative.display().to_string()).into());
@@ -252,10 +250,8 @@ fn scan_directory(dir: &Path) -> Result<PackageScan, ExtensionsError> {
             let relative = path
                 .strip_prefix(root)
                 .map_err(|_| PackageError::UnsafePath(path.display().to_string()))?;
-            let name = relative
-                .to_str()
-                .ok_or_else(|| PackageError::UnsafePath(path.display().to_string()))?;
-            package::safe_name(name)?;
+            let name = package::archive_name(relative)?;
+            let name = name.as_str();
             if metadata.file_type().is_symlink() {
                 return Err(PackageError::Symlink(name.into()).into());
             }
