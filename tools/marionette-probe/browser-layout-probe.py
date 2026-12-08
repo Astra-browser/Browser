@@ -5,11 +5,13 @@
 """Exercise Settings → Appearance → Browser layout on a packaged build."""
 
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -39,7 +41,7 @@ def wait_for(description, predicate, timeout=20):
 
 
 @contextmanager
-def launch(profile, port):
+def launch(profile, port, wait_for_browser=True):
     proc = subprocess.Popen(
         [astra_env.BINARY, "-no-remote", "-profile", str(profile),
          "-remote-allow-system-access", "--marionette", "about:blank"],
@@ -53,9 +55,10 @@ def launch(profile, port):
         session.cmd("WebDriver:NewSession", {"capabilities": {}})
         session.cmd("Marionette:SetContext", {"value": "chrome"})
         session.cmd("WebDriver:SetWindowRect", {"width": 1280, "height": 860})
-        wait_for("the browser frame has finished booting", lambda: session.js(
-            "return document.querySelector('.astra-frame')?.dataset.appBooted === 'true';"
-        ), timeout=45)
+        if wait_for_browser:
+            wait_for("the browser frame has finished booting", lambda: session.js(
+                "return document.querySelector('.astra-frame')?.dataset.appBooted === 'true';"
+            ), timeout=45)
         yield session
     finally:
         if session is not None:
@@ -217,8 +220,155 @@ def check_downloads(session):
     """))
 
 
-def main():
-    astra_env.require()
+def invoke_command(session, name):
+    result = session.js("return Services.astraHost.Commands.run({id: arguments[0]});", [name])
+    if not result or not result.get("accepted"):
+        raise AssertionError(f"Browser command {name} was refused")
+
+
+def check_remaining_pages(session):
+    for page, body in (
+        ("extensions", ".extension-search input"),
+        ("gallery", ".gallery-shell"),
+        ("notes", ".notes-page .column-head"),
+        ("tasks", ".task-page .page-nav"),
+        ("time", ".library-shell .internal-toolbar"),
+    ):
+        invoke_command(session, f"browser.{page}")
+        wait_for(f"{page} opens its own page", lambda: app(session, """
+            return !!d.querySelector(`[data-page="${arguments[0]}"] ${arguments[1]}`);
+        """, page, body))
+        if page == "extensions":
+            wait_for("extension search filters the catalog to the named extension", lambda: app(
+                session, """
+                const field = d.querySelector('.extension-search input');
+                if (field.value !== 'Bitwarden') {
+                  field.value = 'Bitwarden';
+                  field.dispatchEvent(new d.defaultView.Event('input', {bubbles: true}));
+                }
+                const items = [...d.querySelectorAll('[data-page="extensions"] .catalog > li')];
+                return items.length === 1 && items[0].textContent.includes('Bitwarden');
+            """))
+        invoke_command(session, "browser.return")
+        wait_for(f"{page} returns to the active tab", lambda: app(session, """
+            return d.querySelector('.shell')?.dataset.astraSurface === 'browse';
+        """))
+
+
+def check_side_tools(session):
+    for tool in ("bookmarks", "history", "downloads", "notes", "tasks", "time"):
+        invoke_command(session, f"tool.{tool}")
+        wait_for(f"{tool} opens in the side panel", lambda: app(session, """
+            return !!d.querySelector(`.sidebar-tool-panel [data-tool="${arguments[0]}"]`);
+        """, tool))
+        if tool == "downloads":
+            wait_for("sidebar downloads exposes its search", lambda: app(session, """
+                return !!d.querySelector('[data-tool="downloads"] input[type="search"]');
+            """))
+        if tool == "history":
+            wait_for("sidebar History finishes reading the fresh profile", lambda: app(session, """
+                return d.querySelector('[data-tool="history"] .ui-empty h3')?.textContent.trim()
+                    === 'Your browsing history belongs here';
+            """))
+        if tool == "bookmarks":
+            wait_for("sidebar Bookmarks finishes reading the fresh profile", lambda: app(session, """
+                return d.querySelector('[data-tool="bookmarks"] .ui-empty h3')?.textContent.trim()
+                    === arguments[0];
+            """, "No bookmarks yet"))
+        wait_for(f"{tool} closes from its own toolbar", lambda: app(session, """
+            const close = d.querySelector(
+              `[data-tool="${arguments[0]}"] button[aria-label="Close tool"]`);
+            if (!close) return false;
+            close.click();
+            return true;
+        """, tool))
+        wait_for(f"{tool} leaves the side panel", lambda: app(session, """
+            return !d.querySelector(`.sidebar-tool-panel [data-tool="${arguments[0]}"]`);
+        """, tool))
+
+
+def check_source(session):
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<!doctype html><title>Layout probe</title><p>Source fixture</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            session.js("return Services.astraHost.Tabs.create({url: arguments[0]});", [url])
+            wait_for("a real page loads in the New layout", lambda: session.js("""
+                return gBrowser.selectedBrowser?.currentURI.spec === arguments[0] &&
+                  !gBrowser.selectedBrowser?.webProgress.isLoadingDocument;
+            """, [url]))
+            invoke_command(session, "page.viewSource")
+            wait_for("Page Source displays the live page as text", lambda: app(session, """
+                return d.querySelector('[data-page="source"] .viewer')?.textContent
+                  .includes('<p>Source fixture</p>');
+            """))
+            invoke_command(session, "browser.return")
+            wait_for("Page Source returns to the active tab", lambda: app(session, """
+                return d.querySelector('.shell')?.dataset.astraSurface === 'browse';
+            """))
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def check_private(session):
+    private_window = """
+        const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
+          'resource://gre/modules/PrivateBrowsingUtils.sys.mjs');
+        const wins = Services.wm.getEnumerator('navigator:browser');
+        let privateWindow = null;
+        while (wins.hasMoreElements()) {
+          const candidate = wins.getNext();
+          if (!candidate.closed && PrivateBrowsingUtils.isWindowPrivate(candidate)) {
+            privateWindow = candidate;
+            break;
+          }
+        }
+    """
+    created = session.js("""
+        return Services.astraHost.Windows.create({request_id: 'layout-private', private: true});
+    """)
+    if not created or created.get("private") is not True:
+        raise AssertionError(f"Private window creation failed: {created}")
+    try:
+        wait_for("the private window's browser frame is ready", lambda: session.js(
+            private_window + "return privateWindow?.document.querySelector('.astra-frame')"
+            "?.dataset.appBooted === 'true';"
+        ))
+        session.js(private_window + """
+            const host = Services.astraHosts.get(privateWindow);
+            return host.Tabs.create({window_id: arguments[0], url: 'about:blank'});
+        """, [created["window_id"]])
+        wait_for("the private window paints its disclosure without personal widgets",
+                 lambda: session.js(private_window + """
+            const d = privateWindow?.document
+              .querySelector('iframe[data-astra-app-frame]')?.contentDocument;
+            const page = d?.querySelector('[data-astra-new-tab] .newtab');
+            return d?.documentElement.dataset.uiLayout === 'new' &&
+              !!page?.querySelector('.private-info') &&
+              !page.querySelector('.figures');
+        """))
+    finally:
+        session.js(private_window + "privateWindow?.close();")
+    wait_for("the private window closes independently",
+             lambda: session.js(private_window + "return privateWindow === null;"))
+
+
+@contextmanager
+def test_profile(layout=None, onboarding="skip"):
     with tempfile.TemporaryDirectory(prefix="astra-layout-") as directory:
         profile = Path(directory)
         with socket.socket() as reserved:
@@ -226,11 +376,35 @@ def main():
             port = reserved.getsockname()[1]
         (profile / "user.js").write_text(
             f'user_pref("marionette.port", {port});\n'
-            'user_pref("astra.onboarding.force", "skip");\n'
+            f'user_pref("astra.onboarding.force", "{onboarding}");\n'
             'user_pref("astra.settings.ui.main-bar", "always");\n'
-            'user_pref("astra.settings.ui.language", "en");\n',
+            'user_pref("astra.settings.ui.language", "en");\n'
+            + (f'user_pref("astra.ui.layout", "{layout}");\n' if layout else ""),
             encoding="utf-8",
         )
+        yield profile, port
+
+
+def check_onboarding(session):
+    wait_for("onboarding renders in the New layout with the system font", lambda: app(session, """
+        return d.documentElement.dataset.uiLayout === 'new' &&
+          d.documentElement.dataset.font === 'system' &&
+          !!d.querySelector('.onboarding[data-step="welcome"]');
+    """))
+    wait_for("onboarding's welcome button is available", lambda: app(session, """
+        const button = d.querySelector('.onboarding:is([data-phase="formed"], [data-phase="still"]) .welcome button');
+        if (!button) return false;
+        button.click();
+        return true;
+    """))
+    wait_for("the welcome button advances onboarding", lambda: app(session, """
+        return !!d.querySelector('.onboarding:not([data-step="welcome"])');
+    """))
+
+
+def main():
+    astra_env.require()
+    with test_profile() as (profile, port):
         with launch(profile, port) as session:
             check_layout(session, "old", ".browser-sidebar", "astra")
             check_new_tab(session, "old")
@@ -253,6 +427,15 @@ def main():
                      lambda: app(session, """
                          return !!d.querySelector('.dock [data-essentials-drop]');
                      """))
+    with test_profile(layout="new") as (profile, port), launch(profile, port) as session:
+        check_private(session)
+        check_source(session)
+    with test_profile(layout="new", onboarding="show") as (profile, port):
+        with launch(profile, port, wait_for_browser=False) as session:
+            check_onboarding(session)
+    with test_profile(layout="new") as (profile, port), launch(profile, port) as session:
+        check_remaining_pages(session)
+        check_side_tools(session)
     return 0
 
 

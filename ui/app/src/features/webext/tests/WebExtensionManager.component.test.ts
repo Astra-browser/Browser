@@ -10,7 +10,10 @@ vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({ webExtensionList: native.list, webExtensionRetry: native.retry });
 });
-vi.mock("$domain/surface", () => ({ surface: { close: native.close } }));
+vi.mock("$domain/surface", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("$domain/surface")>();
+  return { ...actual, surface: { ...actual.surface, close: native.close } };
+});
 vi.mock("../lib/catalog", () => ({ catalog: [], storeListing: () => "" }));
 
 const extension: WebExtensionView = {

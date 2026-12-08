@@ -387,7 +387,7 @@
     </svg>
   {/if}
 
-  {#if newLayout && !showWordmark && !showClock && !showGreeting}
+  {#if newLayout && !incognito && !showWordmark && !showClock && !showGreeting}
     <div class="emblem" aria-hidden="true" style:top={`${page.field.y - 89}px`}>
       <img src={`${import.meta.env.BASE_URL}astra-symbol.svg`} alt="" />
     </div>
@@ -482,7 +482,15 @@
   {/if}
 
   <!-- A private window has no figures; what it promises stands in their place. -->
-  {#if incognito}
+  {#if incognito && newLayout}
+    <div class="private-info" style:top={`${page.field.y + page.field.h + 24}px`}>
+      <Icon icon={Shield01Icon} size={18} />
+      <div>
+        <strong>{m.private_title()}</strong>
+        <p>{m.ntp_private()}</p>
+      </div>
+    </div>
+  {:else if incognito}
     <p class="note">{m.ntp_private()}</p>
   {:else if figures.length}
     <!-- The day in figures, along the foot of the page; they step aside
@@ -737,6 +745,25 @@
     inline-size: 72px;
     block-size: 72px;
     opacity: 0.23;
+  }
+
+  .private-info {
+    position: absolute;
+    inset-inline: max(16px, calc((100% - 420px) / 2));
+    display: flex;
+    align-items: start;
+    justify-content: center;
+    gap: 10px;
+    color: var(--color-muted);
+    font-size: var(--text-body);
+  }
+
+  .private-info strong {
+    color: var(--color-text);
+  }
+
+  .private-info p {
+    margin: 3px 0 0;
   }
 
   :global([data-theme="dark"]) .emblem img {

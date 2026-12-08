@@ -16,7 +16,8 @@ import { frameConfig } from "./vite.frame.ts";
 // plugin like vite.chrome.ts does — stage-chrome.mjs owns the chrome audits.
 
 const chromeOutDir = fileURLToPath(new URL("../../overlay/astra/chrome/app", import.meta.url));
-const shim = fileURLToPath(new URL("../packages/bridge/src/tauri-shim.ts", import.meta.url));
+const bridgeSource = new URL("../packages/bridge/src/", import.meta.url);
+const shim = fileURLToPath(new URL("tauri-shim.ts", bridgeSource));
 
 function chromeSanitizeFileName(name: string): string {
   // jar.mn entries allow [\w\d.\-_/+@] only; Vite joins merged chunk names
@@ -44,6 +45,7 @@ export default defineConfig(({ mode }) => {
       ...base.resolve,
       alias: {
         ...alias,
+        "@astra/bridge": fileURLToPath(new URL("index.ts", bridgeSource)),
         "@tauri-apps/api/core": shim,
         "@tauri-apps/api/event": shim,
         "@tauri-apps/api/window": shim,

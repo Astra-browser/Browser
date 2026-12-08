@@ -140,6 +140,14 @@ export function value(key: PreferenceKey) {
     ? options[values["ui.layout"] === "new" ? 1 : 0]
     : stored;
 }
+export function interfaceFont() {
+  const font = value("ui.font");
+  return font === "layout" || font === ""
+    ? value("ui.layout") === "new"
+      ? "system"
+      : "astra"
+    : font;
+}
 export const saving = () => pending !== null;
 export const saveFailed = () => failed;
 /** AI: models, agents and dictation. Off — by build flag or preference — no AI
