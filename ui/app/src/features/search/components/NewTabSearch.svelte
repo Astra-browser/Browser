@@ -2,7 +2,9 @@
   import { onMount, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { reducedMotion } from "$shared/lib/motion";
-  import { Cancel01Icon } from "@hugeicons/core-free-icons";
+  import { Add01Icon, ArrowUp01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
+  import { preferences } from "$domain/preferences";
+  import { commands } from "$shared/ipc/bindings";
   import * as m from "$shared/i18n/messages";
   import SearchField from "$shared/ui/SearchField";
   import IconButton from "$shared/ui/IconButton";
@@ -40,6 +42,7 @@
   let available = $state(420);
 
   let active = $derived(surface.query.trim().length > 0);
+  let commandCard = $derived(preferences.value("ui.layout") === "new");
   let visible = $derived(
     surface.open &&
       active &&
@@ -116,6 +119,7 @@
 <div
   bind:this={root}
   class="dock"
+  data-command-card={commandCard || undefined}
   data-active={active}
   data-open={visible}
   style:--available={`${available}px`}
@@ -172,6 +176,24 @@
     {/if}
   </div>
 
+  {#if commandCard}
+    <div class="command-actions">
+      <IconButton
+        icon={Add01Icon}
+        label={m.launcher_shortcut()}
+        shape="circle"
+        onclick={() => void commands.runCommand("launcher.toggle").catch(() => {})}
+      />
+      <IconButton
+        icon={ArrowUp01Icon}
+        label={m.launcher_open()}
+        shape="circle"
+        disabled={!active}
+        onclick={() => surface.submit()}
+      />
+    </div>
+  {/if}
+
   {#if visible}
     <div
       class="sheet"
@@ -222,6 +244,25 @@
   .bar {
     position: relative;
     inline-size: 100%;
+  }
+
+  .dock[data-command-card] {
+    flex-direction: column;
+    align-items: stretch;
+    padding-block: 9px 8px;
+  }
+
+  .command-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: end;
+    flex: 1;
+    padding-inline: 13px;
+  }
+
+  .command-actions :global(button:last-child:not(:disabled)) {
+    color: var(--color-on-accent);
+    background: var(--color-accent);
   }
 
   /* The notch is the field's shape and material, so the field inside it is
@@ -297,6 +338,13 @@
      next answer comes mid-way. */
   .sheet[data-measured="true"] {
     transition: block-size var(--motion-slow) var(--ease-emphasized);
+  }
+
+  .dock[data-command-card] .sheet {
+    --gap: 8px;
+
+    border: 1px solid var(--layout-edge);
+    background: var(--layout-surface);
   }
 
   /* It unfolds out of the field: the edge travels down from the top while

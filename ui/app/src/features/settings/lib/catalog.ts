@@ -219,6 +219,16 @@ export const fields = {
     description: m.zoom_levels_help,
     initial: "",
   },
+  "appearance.layout": {
+    section: "appearance",
+    label: m.pref_appearance_layout,
+    description: m.pref_appearance_layout_help,
+    initial: "old",
+    options: [
+      { value: "old", label: m.pref_appearance_layout_old },
+      { value: "new", label: m.pref_appearance_layout_new },
+    ],
+  },
   "appearance.density": {
     section: "appearance",
     label: m.pref_appearance_density,
@@ -236,6 +246,7 @@ export const fields = {
     initial: "sky",
     options: [
       { value: "sky", label: m.ntp_sky },
+      { value: "solid", label: m.ntp_solid },
       { value: "image", label: m.ntp_own_image },
     ],
   },

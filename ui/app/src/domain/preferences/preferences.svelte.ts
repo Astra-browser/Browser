@@ -17,21 +17,22 @@ const defaults = {
   "ui.reduce-motion": "false",
   "ui.newtab-greeting": "false",
   "ui.newtab-name": "false",
-  "ui.newtab-clock": "true",
+  "ui.newtab-clock": "layout",
   "ui.newtab-clock-format": "system",
-  "ui.newtab-tasks": "true",
-  "ui.newtab-background": "sky",
+  "ui.newtab-tasks": "layout",
+  "ui.newtab-background": "layout",
   "ui.newtab-image": "",
   "ui.newtab-dim": "false",
-  "ui.newtab-wordmark": "true",
-  "ui.newtab-trackers": "true",
-  "ui.newtab-focus": "true",
+  "ui.newtab-wordmark": "layout",
+  "ui.newtab-trackers": "layout",
+  "ui.newtab-focus": "layout",
   "ui.tab-layout": "vertical",
   "ai.enabled": "true",
   "work.enabled": "true",
   "work.screenshots": "true",
   "ui.language": "system",
   "ui.density": "comfortable",
+  "ui.layout": "old",
   "ui.contrast": "false",
   "search.history": "true",
   "tabs.new-position": "end",
@@ -57,7 +58,7 @@ const defaults = {
   "ui.theme": "astra",
   "ui.theme-custom": "",
   "ui.window-tint": "0",
-  "ui.font": "astra",
+  "ui.font": "layout",
   "ui.font-size": "13",
   // The page bar carries the window's own controls on Windows, so it ships
   // pinned there: the controls have a panel to belong to, and the address
@@ -119,12 +120,26 @@ const defaults = {
   "tabs.clone-background": "true",
 } as const;
 export type PreferenceKey = keyof typeof defaults;
+const newTabLayoutDefaults: Partial<Record<PreferenceKey, readonly [old: string, next: string]>> = {
+  "ui.newtab-background": ["sky", "solid"],
+  "ui.newtab-clock": ["true", "false"],
+  "ui.newtab-wordmark": ["true", "false"],
+  "ui.newtab-trackers": ["true", "false"],
+  "ui.newtab-focus": ["true", "false"],
+  "ui.newtab-tasks": ["true", "false"],
+};
 const values = $state<Record<PreferenceKey, string>>({ ...defaults });
 let pending = $state<PreferenceKey | null>(null);
 let failed = $state(false);
 let lifetime: AbortController | null = null;
 const versions: Partial<Record<PreferenceKey, number>> = {};
-export const value = (key: PreferenceKey) => values[key];
+export function value(key: PreferenceKey) {
+  const stored = values[key];
+  const options = newTabLayoutDefaults[key];
+  return options && (stored === "layout" || stored === "")
+    ? options[values["ui.layout"] === "new" ? 1 : 0]
+    : stored;
+}
 export const saving = () => pending !== null;
 export const saveFailed = () => failed;
 /** AI: models, agents and dictation. Off — by build flag or preference — no AI

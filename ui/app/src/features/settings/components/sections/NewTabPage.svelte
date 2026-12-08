@@ -92,6 +92,7 @@
       disabled={busy}
       options={[
         { value: "sky", label: m.ntp_sky() },
+        { value: "solid", label: m.ntp_solid() },
         { value: "image", label: m.ntp_own_image() },
       ]}
     />

@@ -46,7 +46,8 @@ export function layout(
     controls,
     clock,
     wordmark = true,
-  }: { controls: readonly number[]; clock: boolean; wordmark?: boolean },
+    commandCard = false,
+  }: { controls: readonly number[]; clock: boolean; wordmark?: boolean; commandCard?: boolean },
 ): Layout {
   // Both top corners stay clear of the notch's flare for the controls in
   // one of them, so the group stays centred however wide they are.
@@ -75,16 +76,19 @@ export function layout(
   // Even width so the name is centred on a whole pixel.
   const markW = wordmark ? 2 * Math.round((markH * WORDMARK.width) / WORDMARK.height / 2) : 0;
   const clockGap = wordmark ? WHEN.gap : 0;
+  const fieldHeight = commandCard ? 104 : FIELD.height;
+  const fieldGap = commandCard ? 20 : FIELD.gap;
   const group =
-    markH +
-    (clock ? clockGap + WHEN.height : 0) +
-    (wordmark || clock ? FIELD.gap : 0) +
-    FIELD.height;
-  const top = Math.max(TITLE_BAND + 16, Math.round((height - group) / 2));
+    markH + (clock ? clockGap + WHEN.height : 0) + (wordmark || clock ? fieldGap : 0) + fieldHeight;
+  const top = commandCard
+    ? Math.max(120, Math.round((height - group) / 2 - 58))
+    : Math.max(TITLE_BAND + 16, Math.round((height - group) / 2));
   const mark = { x: Math.round((width - markW) / 2), y: top, w: markW, h: markH };
   const when = clock ? top + markH + clockGap : null;
-  const fieldW = Math.round(Math.min(FIELD.width, Math.max(FIELD.min, width * 0.8)));
-  const fieldY = (when ?? top + markH) + (wordmark || clock ? FIELD.gap : 0);
+  const fieldW = commandCard
+    ? Math.max(0, Math.min(652, width - 32))
+    : Math.round(Math.min(FIELD.width, Math.max(FIELD.min, width * 0.8)));
+  const fieldY = (when ?? top + markH) + (wordmark || clock ? fieldGap : 0);
 
   return {
     notch,
@@ -96,7 +100,7 @@ export function layout(
       x: Math.round((width - fieldW) / 2),
       y: fieldY,
       w: fieldW,
-      h: FIELD.height,
+      h: fieldHeight,
     },
   };
 }

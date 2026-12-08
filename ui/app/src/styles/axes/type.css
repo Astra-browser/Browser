@@ -1,9 +1,18 @@
 /* The interface face and size, and the face code is set in. Astra's own face
    is bundled (`fonts.css`); the rest are system faces. */
-:root[data-font="astra"] {
-  --font-sans:
+:root {
+  --font-system: system-ui, sans-serif;
+  --font-astra:
     "InterVariable", "Inter", -apple-system, blinkmacsystemfont, system-ui,
     "Segoe UI Variable Text", "Segoe UI", "Noto Sans", "Cantarell", sans-serif;
+}
+
+:root[data-font="astra"] {
+  --font-sans: var(--font-astra);
+}
+
+:root[data-font="system"] {
+  --font-sans: var(--font-system);
 }
 
 :root[data-font="rounded"] {

@@ -3,6 +3,7 @@
   import { preferences } from "$domain/preferences";
 
   const faces = [
+    { value: "layout", label: m.look_font_layout },
     { value: "astra", label: m.look_font_astra },
     { value: "system", label: m.look_font_system },
     { value: "rounded", label: m.look_font_rounded },
@@ -145,13 +146,16 @@
     letter-spacing: -0.01em;
   }
 
+  .face[data-face="layout"] .sample {
+    font-family: var(--layout-font, var(--font-astra));
+  }
+
   .face[data-face="astra"] .sample {
-    font-family: var(--font-sans);
+    font-family: var(--font-astra);
   }
 
   .face[data-face="system"] .sample {
-    font-family:
-      -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    font-family: var(--font-system);
   }
 
   .face[data-face="rounded"] .sample {

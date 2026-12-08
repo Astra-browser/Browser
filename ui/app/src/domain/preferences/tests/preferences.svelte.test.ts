@@ -41,6 +41,45 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 describe("preference observation lifecycle", () => {
+  it("changes New Tab defaults with the layout and preserves explicit choices", async () => {
+    native.get.mockImplementation(async (key: string) =>
+      key === "ui.newtab-clock" ? "true" : null,
+    );
+    const preferences = await import("../preferences.svelte");
+    await preferences.init();
+    expect(preferences.value("ui.newtab-background")).toBe("sky");
+    expect(preferences.value("ui.newtab-wordmark")).toBe("true");
+
+    native.preferenceListener?.({ payload: { key: "ui.layout", value: "new" } });
+    expect(preferences.value("ui.newtab-background")).toBe("solid");
+    expect(preferences.value("ui.newtab-wordmark")).toBe("false");
+    expect(preferences.value("ui.newtab-clock")).toBe("true");
+
+    native.preferenceListener?.({ payload: { key: "ui.newtab-background", value: "image" } });
+    native.preferenceListener?.({ payload: { key: "ui.layout", value: "old" } });
+    expect(preferences.value("ui.newtab-background")).toBe("image");
+    expect(preferences.value("ui.newtab-wordmark")).toBe("true");
+    expect(native.set).not.toHaveBeenCalled();
+    preferences.dispose();
+  });
+
+  it("resets New Tab to the defaults of the current layout", async () => {
+    native.get.mockImplementation(async (key: string) =>
+      key === "ui.layout" ? "new" : key === "ui.newtab-background" ? "sky" : null,
+    );
+    native.set.mockImplementation(async (key: string, value: string) => {
+      native.preferenceListener?.({ payload: { key, value } });
+      return { accepted: true, operation_id: null };
+    });
+    const preferences = await import("../preferences.svelte");
+    await preferences.init();
+    expect(preferences.value("ui.newtab-background")).toBe("sky");
+    expect(await preferences.resetNewTab()).toBe(true);
+    expect(preferences.value("ui.newtab-background")).toBe("solid");
+    expect(native.set).toHaveBeenCalledExactlyOnceWith("ui.newtab-background", "layout");
+    preferences.dispose();
+  });
+
   it.each([null, "continue", "pages", "new-tab"])(
     "defaults startup to a new tab while preserving the stored choice %s",
     async (choice) => {

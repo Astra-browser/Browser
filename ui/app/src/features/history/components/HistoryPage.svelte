@@ -11,6 +11,7 @@
   import Select from "$shared/ui/Select";
   import { surface as browser } from "$domain/surface";
   import { tabs } from "$domain/tabs";
+  import { preferences } from "$domain/preferences";
   import * as m from "$shared/i18n/messages";
   import { historySession } from "../lib/history-session.svelte";
   import HistoryList from "./HistoryList.svelte";
@@ -18,6 +19,7 @@
   let profile = $derived(tabs.profile()?.id ?? "unbound");
   let session = $state.raw(untrack(() => historySession(profile, "page")));
   let query = $state("");
+  let newLayout = $derived(preferences.value("ui.layout") === "new");
   let armed = $state(false);
 
   // Only the owning profile decides which session this is. Starting one reads
@@ -70,46 +72,49 @@
   }}
 />
 
+{#snippet historyControls()}
+  <div class="bar">
+    <SearchField
+      label={m.history_search()}
+      placeholder={m.history_search()}
+      size="chrome"
+      value={query}
+      oninput={(value) => {
+        query = value;
+        session.search(value);
+      }}
+    />
+    <Select
+      label={m.history_range()}
+      labelHidden
+      options={ranges}
+      value={session.range}
+      onchange={(value) => {
+        armed = false;
+        session.scope(value as HistoryRange);
+      }}
+    />
+    <Button
+      variant={armed ? "danger" : "secondary"}
+      disabled={session.busy || session.empty}
+      onblur={() => (armed = false)}
+      onclick={clear}>{armed ? confirmLabel : m.history_clear()}</Button
+    >
+  </div>
+{/snippet}
+
 <section class="library-shell">
-  <header class="internal-toolbar">
+  <header class="internal-toolbar" class:with-search={newLayout}>
     <IconButton
       icon={ArrowLeft02Icon}
       label={m.settings_back()}
       onclick={() => void browser.close()}
     /><span class="toolbar-current">{m.browser_history_title()}</span>
+    {#if newLayout}{@render historyControls()}{/if}
   </header>
 
   <div class="content">
-    <div class="controls">
-      <div class="bar">
-        <SearchField
-          label={m.history_search()}
-          placeholder={m.history_search()}
-          size="chrome"
-          value={query}
-          oninput={(value) => {
-            query = value;
-            session.search(value);
-          }}
-        />
-        <Select
-          label={m.history_range()}
-          labelHidden
-          options={ranges}
-          value={session.range}
-          onchange={(value) => {
-            armed = false;
-            session.scope(value as HistoryRange);
-          }}
-        />
-        <Button
-          variant={armed ? "danger" : "secondary"}
-          disabled={session.busy || session.empty}
-          onblur={() => (armed = false)}
-          onclick={clear}>{armed ? confirmLabel : m.history_clear()}</Button
-        >
-      </div>
-    </div>
+    {#if !newLayout}<div class="controls">{@render historyControls()}</div>{/if}
 
     {#if session.error}
       <div class="empty">
@@ -170,6 +175,29 @@
   .bar :global(.ui-search) {
     flex: 1;
     min-width: 0;
+  }
+
+  .with-search {
+    flex-wrap: wrap;
+    block-size: auto;
+    padding-block: 10px;
+  }
+
+  .with-search .bar {
+    flex: 1 1 28rem;
+    padding-block: 0;
+    max-inline-size: 680px;
+    margin-inline: auto;
+  }
+
+  @container (width <= 540px) {
+    .with-search .bar {
+      flex-wrap: wrap;
+    }
+
+    .with-search .bar :global(.ui-search) {
+      flex-basis: 100%;
+    }
   }
 
   .empty {

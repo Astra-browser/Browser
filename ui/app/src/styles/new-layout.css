@@ -1,0 +1,180 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+:root[data-ui-layout="new"] {
+  --layout-font: var(--font-system);
+  --font-display: var(--font-sans);
+  --layout-page: var(--color-page);
+  --layout-chrome: var(--color-chrome);
+  --layout-surface: var(--color-raised);
+  --layout-edge: color-mix(in srgb, var(--color-text) 14%, transparent);
+  --layout-toolbar: color-mix(in srgb, var(--layout-page) 95%, var(--color-text));
+  --layout-tile: color-mix(in srgb, var(--layout-surface) 58%, transparent);
+  --layout-card-radius: 18px;
+  --shell-ground: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--layout-chrome) 89%, var(--color-accent)),
+    var(--layout-chrome) 74%
+  );
+}
+
+:root[data-ui-layout="new"][data-theme="light"]:not([data-palette]) {
+  --layout-page: var(--gray-0);
+  --layout-chrome: var(--gray-100);
+  --layout-surface: var(--gray-50);
+}
+
+:root[data-ui-layout="new"][data-theme="dark"]:not([data-palette]) {
+  --layout-page: var(--gray-800);
+  --layout-chrome: var(--gray-750);
+  --layout-surface: var(--gray-700);
+}
+
+:root[data-ui-layout="new"][data-code-font="system"] {
+  --font-mono: "Menlo", ui-monospace, "Cascadia Mono", "Consolas", monospace;
+}
+
+[data-ui-layout="new"] .shell .browser-sidebar:not([data-hidden], [data-leaving], [data-handing]) {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] .sidebar-pinned-sites {
+  margin-block: 4px 8px;
+}
+
+[data-ui-layout="new"] .sidebar-browser-column {
+  --row-active: color-mix(in srgb, var(--layout-surface) 88%, transparent);
+}
+
+[data-ui-layout="new"] .sidebar-foot-utilities {
+  margin-inline: var(--sidebar-inset);
+  padding-block: 6px 4px;
+  border-block-start: 1px solid var(--layout-edge);
+  container-type: inline-size;
+}
+
+[data-ui-layout="new"] .sidebar-foot-utilities .ui-disclosure-panel[data-align] {
+  inset-block: auto calc(100% + 6px);
+  transform-origin: bottom left;
+}
+
+[data-ui-layout="new"] .essential > button[data-plate] {
+  border: 1px solid var(--layout-edge);
+  background: var(--layout-tile);
+}
+
+[data-ui-layout="new"] .essential > button[data-plate]:hover,
+[data-ui-layout="new"] .essential > button[data-plate][aria-current="page"] {
+  background: var(--color-raised);
+}
+
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .content-bar {
+  margin-inline-start: var(--main-bar-inset);
+  padding-inline-start: 8px;
+  border-start-start-radius: var(--content-radius);
+  border-start-end-radius: var(--content-radius);
+  background: var(--layout-toolbar);
+  box-shadow: inset 0 -1px var(--layout-edge);
+}
+
+[data-ui-layout="new"] .content-bar-field {
+  max-inline-size: none;
+}
+
+[data-ui-layout="new"] .address-field {
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 1px var(--layout-edge);
+}
+
+[data-ui-layout="new"] .address-field:focus-within {
+  box-shadow: var(--shadow-field-focus);
+}
+
+[data-ui-layout="new"] .settings-page .ui-settings-group {
+  border: 1px solid var(--layout-edge);
+  background: var(--layout-tile);
+}
+
+[data-ui-layout="new"] .settings-shell {
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .settings-sidebar-search {
+  border: 1px solid var(--layout-edge);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] .settings-page-heading h1 {
+  font-size: var(--text-title);
+  font-weight: 650;
+}
+
+[data-ui-layout="new"] .library-shell {
+  container-type: inline-size;
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .library-shell .internal-toolbar {
+  min-block-size: 60px;
+  padding-inline-start: clamp(12px, 3cqi, 24px);
+  border-block-end: 1px solid var(--layout-edge);
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .library-shell .toolbar-current {
+  color: var(--color-text);
+  font-size: var(--text-title);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+[data-ui-layout="new"] .library-shell .ui-empty h3 {
+  font-size: var(--text-page-title);
+}
+
+[data-ui-layout="new"] .library-shell .ui-empty > div:first-child {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] :is(.shell-menu, .ui-menu, .prompt-sheet, [data-astra-page-dialog]) {
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--content-radius);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] .shell-menu {
+  --menu-row: 28px;
+}
+
+[data-ui-layout="new"] [data-launcher-overlay] {
+  padding-block-start: 20vh;
+}
+
+[data-ui-layout="new"] [data-launcher-overlay] [role="dialog"] {
+  inline-size: min(652px, calc(100vw - 32px));
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--layout-card-radius);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] [data-launcher-overlay] .field {
+  min-block-size: 58px;
+  padding-inline: 18px;
+}
+
+[data-ui-layout="new"] [data-astra-page-permission-prompt][aria-modal="true"] {
+  border-color: var(--layout-edge);
+  border-radius: var(--layout-card-radius);
+  background: var(--layout-surface);
+}
+
+@media (forced-colors: active) {
+  [data-ui-layout="new"] .address-field,
+  [data-ui-layout="new"] .essential > button[data-plate],
+  [data-ui-layout="new"] .settings-page .ui-settings-group {
+    outline: 1px solid ButtonBorder;
+  }
+}

@@ -20,6 +20,7 @@
     activeId,
     pageTab,
     extras,
+    favorites,
   }: {
     pinned: SidebarEntry[];
     today: SidebarEntry[];
@@ -31,6 +32,7 @@
     pageTab?: Snippet;
     /** Set beside the way to open a tab: pinned extensions. */
     extras?: Snippet | undefined;
+    favorites?: Snippet | undefined;
   } = $props();
 
   // Private browsing keeps one space, so it has no switcher.
@@ -78,15 +80,17 @@
   Pinned tabs are named by their section label, and their rows carry the
   difference themselves by having no close control.
 -->
-{#if spaced}
-  <SpaceBar {extras} />
-{:else if extras}
-  <!-- A window with one space has no space row, so pinned extensions keep the
-       slot the row would have given them. -->
-  <div class="new-tab-slot" data-cascade style:--cascade={0}>
-    {@render extras()}
-  </div>
-{/if}
+{#snippet spaceControls()}
+  {#if spaced}
+    <SpaceBar {extras} />
+  {:else if extras}
+    <div class="new-tab-slot" data-cascade style:--cascade={0}>
+      {@render extras()}
+    </div>
+  {/if}
+{/snippet}
+
+{#if !favorites}{@render spaceControls()}{/if}
 
 <div
   bind:this={stage}
@@ -103,6 +107,7 @@
       class="tab-scroller scroll-edges"
       data-glide-scroller
     >
+      {@render favorites?.()}
       <TabList
         entries={pinned}
         section="pinned"
@@ -146,6 +151,8 @@
     {#if peeking && after}<SpacePeek space={after} side="next" />{/if}
   </div>
 </div>
+
+{#if favorites}{@render spaceControls()}{/if}
 
 <style>
   /* The spaces side by side as one sheet; only the middle one is the list. */

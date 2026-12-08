@@ -72,7 +72,9 @@
   let signInWidth = $state(0);
   let profile = $derived(tabs.profile()?.id ?? null);
   let picture = $derived(newTabImage());
-  let useSky = $derived(picture === null);
+  let newLayout = $derived(preferences.value("ui.layout") === "new");
+  let solid = $derived(preferences.value("ui.newtab-background") === "solid");
+  let useSky = $derived(picture === null && !solid);
   let background = $derived.by(() => {
     const selected = picture;
     return selected
@@ -197,6 +199,7 @@
       controls,
       clock: showClock,
       wordmark: showWordmark,
+      commandCard: newLayout,
     }),
   );
   const at = ({ x, y, w, h }: Box) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
@@ -329,7 +332,9 @@
   class="newtab"
   class:arriving={useSky && arriving}
   class:entering={useSky && !arriving}
-  class:custom={!useSky}
+  class:custom={picture !== null}
+  data-background={solid ? "solid" : picture ? "image" : "sky"}
+  data-command-card={newLayout || undefined}
   data-scene={scene}
   data-ready={!useSky || shown === scene}
   aria-label={m.new_tab()}
@@ -340,7 +345,11 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
 >
-  {#if ground}<div class="page" aria-hidden="true" style:clip-path={`path(evenodd, "${ground}")`}>
+  {#if !solid && ground}<div
+      class="page"
+      aria-hidden="true"
+      style:clip-path={`path(evenodd, "${ground}")`}
+    >
       {#if picture && width > 0 && height > 0}
         {#key picture.key}
           {@const selected = picture}
@@ -376,6 +385,12 @@
       </defs>
       <path d={lip} stroke={`url(#${id}-lip)`} />
     </svg>
+  {/if}
+
+  {#if newLayout && !showWordmark && !showClock && !showGreeting}
+    <div class="emblem" aria-hidden="true" style:top={`${page.field.y - 89}px`}>
+      <img src={`${import.meta.env.BASE_URL}astra-symbol.svg`} alt="" />
+    </div>
   {/if}
 
   <!-- The name, drawn only as large as itself. -->
@@ -549,7 +564,8 @@
     --sky-edge-faint: var(--sky-night-edge-faint);
   }
 
-  :global(:root:not([data-material="none"])[data-material]) .newtab {
+  :global(:root:not([data-material="none"])[data-material])
+    .newtab:where(:not([data-background="solid"])) {
     background: transparent;
   }
 
@@ -557,7 +573,7 @@
      the day sky. The sky asset remains the dark theme's page. */
   /* stylelint-disable-next-line no-descending-specificity -- the paper tokens
      deliberately override the day scene after it has been declared. */
-  :global(:root[data-theme="light"]) .newtab {
+  :global(:root[data-theme="light"]) .newtab:where(:not([data-background="solid"])) {
     --sky-day-paper: var(--shell-ground);
     --sky-ink: var(--color-text);
     --sky-ink-hover: var(--color-label-secondary);
@@ -572,7 +588,7 @@
 
   /* stylelint-disable-next-line no-descending-specificity -- the black field
      deliberately overrides the night scene after it has been declared. */
-  :global(:root[data-theme="dark"]) .newtab {
+  :global(:root[data-theme="dark"]) .newtab:where(:not([data-background="solid"])) {
     --sky-night-paper: var(--shell-ground);
     --sky-shadow: transparent;
     --sky-edge: transparent;
@@ -685,15 +701,52 @@
     background: var(--color-address-hover);
   }
 
+  .field:focus-within {
+    border-color: var(--color-border-strong);
+    background: var(--color-address-hover);
+  }
+
+  .newtab[data-background="solid"] {
+    --sky-name: var(--color-text);
+    --sky-ink: var(--color-text);
+    --sky-ink-hover: var(--color-label-secondary);
+
+    background: var(--layout-page, var(--color-page));
+  }
+
+  .newtab[data-command-card] .field {
+    border-radius: var(--layout-card-radius);
+    border-color: var(--layout-edge);
+    background: var(--layout-surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  .newtab[data-command-card] .field:focus-within {
+    border-color: var(--color-border-strong);
+  }
+
+  .emblem {
+    position: absolute;
+    inset-inline: 0;
+    display: grid;
+    justify-items: center;
+    pointer-events: none;
+  }
+
+  .emblem img {
+    inline-size: 72px;
+    block-size: 72px;
+    opacity: 0.23;
+  }
+
+  :global([data-theme="dark"]) .emblem img {
+    filter: invert(1);
+  }
+
   /* The search fills the box the page gives it. */
   .field > :global(:first-child) {
     flex: 1;
     min-inline-size: 0;
-  }
-
-  .field:focus-within {
-    border-color: var(--color-border-strong);
-    background: var(--color-address-hover);
   }
 
   @media (prefers-reduced-motion: reduce) {

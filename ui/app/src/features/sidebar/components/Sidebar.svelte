@@ -32,6 +32,7 @@
   import { duration, reducedMotion } from "$shared/lib/motion";
   import SidebarResizeHandle from "./SidebarResizeHandle.svelte";
   import { UtilityBar } from "$features/rail";
+  import { preferences } from "$domain/preferences";
 
   let {
     settingsNavigation,
@@ -98,6 +99,7 @@
   let navigating = $derived(settings);
   let paneled = $derived(settings || tools.activeTool() !== null);
   let compact = $derived(navigating || railPage || isCompact() || tools.activeTool() !== null);
+  let utilitiesAtFoot = $derived(preferences.value("ui.layout") === "new" && !compact && !settings);
   // Work, Tasks, Settings and the tools want the column in view as their rail.
   $effect(() => {
     holdShown(navigating || railPage || tools.activeTool() !== null);
@@ -563,6 +565,8 @@
   one attribute covers the bar's panels, the address tray, the spaces stack and
   menus opened from a tab row.
 -->
+{#snippet headerUtilities()}<UtilityBar />{/snippet}
+
 <aside
   bind:this={aside}
   data-hidden={away || undefined}
@@ -619,8 +623,9 @@
         pageControls={!inWork}
         {nav}
         {field}
-        ontoggle={toggleShape}>{#snippet utilities()}<UtilityBar />{/snippet}</SidebarHeader
-      >{/if}
+        ontoggle={toggleShape}
+        utilities={utilitiesAtFoot ? undefined : headerUtilities}
+      />{/if}
     {#if compact && (!paneled || (settings && settingsExtent === 0))}<div
         class="sidebar-compact-utilities"
       >
@@ -639,6 +644,7 @@
           ></div>{/if}
         {@render browserBody(compact)}
         {@render dock(compact)}
+        {#if utilitiesAtFoot}<div class="sidebar-foot-utilities"><UtilityBar /></div>{/if}
       </div>
       {#if settings && settingsExtent > 0}<div class="sidebar-tool-host">
           <div class="sidebar-tool-utilities"><UtilityBar /></div>
