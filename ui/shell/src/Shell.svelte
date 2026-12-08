@@ -11,6 +11,8 @@
   import { createShellMenu } from "./menu.js";
   import { slotStateFor } from "./content/slot-state.js";
   import { stageRectOf, stageStateFor, stageStyle } from "./content/stage-rect.js";
+  import { installPrintPanel } from "./content/print-panel.js";
+  import "./content/print-panel.css";
   import "./urlbar.css";
   import "./frame/frame.css";
   import "./tabs/tab-strip.css";
@@ -266,6 +268,7 @@
     }
     const doc = frameRoot.ownerDocument;
     const win = doc.defaultView ?? null;
+    const detachPrint = installPrintPanel(win, frameRoot);
     // A native drag region has to be a XUL box in this chrome document; an
     // HTML element with the same CSS is ignored by the Windows widget.
     // No left edge box: the hidden sidebar's own reveal strip lives in the
@@ -1421,6 +1424,7 @@
     const onSizeMode = () => mirrorFullscreen(win.fullScreen === true);
     win.addEventListener("sizemodechange", onSizeMode);
     teardown = () => {
+      detachPrint();
       try {
         off();
       } catch {

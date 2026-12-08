@@ -1,0 +1,122 @@
+.astra-print-panel {
+  --print-text: #f1f2f4;
+  --print-muted: #b0b3bb;
+  --print-panel: var(--shell-app-ground-color, #23252a);
+  --print-control: color-mix(
+    in srgb,
+    var(--print-panel) 91%,
+    var(--print-text)
+  );
+  --print-edge: color-mix(in srgb, var(--print-text) 17%, transparent);
+  box-sizing: border-box;
+  width: min(1050px, calc(100% - 32px));
+  height: min(800px, calc(100% - 32px));
+  padding: 0;
+  color: var(--print-text);
+  background: var(--print-panel);
+  border: 1px solid var(--print-edge);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 80px #0007;
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+
+[data-astra-theme="light"] .astra-print-panel {
+  --print-text: #20222a;
+  --print-muted: #555964;
+  --print-panel: var(--shell-app-ground-color, #f5f6f8);
+  color-scheme: light;
+}
+
+.astra-print-panel[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 285px);
+}
+
+.astra-print-panel::backdrop {
+  background: #0008;
+}
+
+.astra-print-preview {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--print-control);
+}
+
+.astra-print-preview > browser {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.astra-print-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  border-inline-start: 1px solid var(--print-edge);
+}
+
+.astra-print-controls > h1 {
+  margin: 0;
+  font-size: 21px;
+}
+
+.astra-print-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.astra-print-controls label:has(input[type="checkbox"]) {
+  flex-direction: row-reverse;
+  justify-content: start;
+  align-items: center;
+}
+
+.astra-print-controls details > label {
+  margin-block-start: 10px;
+}
+
+.astra-print-controls :is(select, input:not([type="checkbox"]), button) {
+  min-height: 34px;
+  border: 1px solid var(--print-edge);
+  border-radius: 8px;
+  background: var(--print-control);
+  color: inherit;
+  padding-inline: 9px;
+  font: inherit;
+}
+
+.astra-print-controls button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--print-control) 88%, var(--print-text));
+}
+
+.astra-print-controls button:disabled {
+  opacity: 0.5;
+}
+
+.astra-print-controls > [role="status"] {
+  margin: 0;
+  color: var(--print-muted);
+}
+
+.astra-print-controls > footer {
+  display: flex;
+  justify-content: end;
+  gap: 8px;
+  margin-block-start: auto;
+}
+
+@media (max-width: 600px) {
+  .astra-print-panel[open] {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(130px, 1fr) minmax(0, 1fr);
+  }
+}

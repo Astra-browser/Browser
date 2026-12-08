@@ -289,7 +289,7 @@ async function goHome(window_id = "") {
 // --- Printing --------------------------------------------------------------
 //
 // The live content binding owns the browser elements and is the only module
-// that can reach PrintUtils. It registers one seam per mounted window here, so
+// that can reach the print surface. It registers one seam per mounted window here, so
 // a page.print names that window's tab and can report whether the engine's
 // print preview really opened. A press with no mounted window is refused
 // rather than admitted as a print that never happened.

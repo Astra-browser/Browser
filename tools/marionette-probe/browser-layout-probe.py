@@ -290,7 +290,10 @@ def check_side_tools(session):
 def check_source(session):
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = b"<!doctype html><title>Layout probe</title><p>Source fixture</p>"
+            body = (
+                b"<!doctype html><title>Layout probe</title><p>Source fixture</p>"
+                b'<button id="print" onclick="window.print()">Print</button>'
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -319,9 +322,172 @@ def check_source(session):
             wait_for("Page Source returns to the active tab", lambda: app(session, """
                 return d.querySelector('.shell')?.dataset.astraSurface === 'browse';
             """))
+            check_sidebar_hover(session)
+            check_print(session)
         finally:
             server.shutdown()
             thread.join()
+
+
+def check_sidebar_hover(session):
+    def edge(near):
+        app(session, """
+            d.defaultView.dispatchEvent(new d.defaultView.CustomEvent('astra:sidebar-edge', {
+                detail: {near: arguments[0]},
+            }));
+        """, near)
+
+    def toggle():
+        wait_for("the sidebar mode toggle is available", lambda: app(session, """
+            const button = d.querySelector('.sidebar-top-row > button:last-child');
+            if (!button) return false;
+            button.click();
+            return true;
+        """))
+
+    def snapshot():
+        return app(session, """
+            const bar = d.querySelector('.stage-bar .content-bar');
+            const side = d.querySelector('.browser-sidebar');
+            const slot = document.querySelector('.astra-content').getBoundingClientRect();
+            const style = d.defaultView.getComputedStyle(side);
+            return {
+                barLeft: bar.getBoundingClientRect().left,
+                address: !!bar.querySelector('[data-astra-address]'),
+                stage: [slot.left, slot.top, slot.width, slot.height],
+                frost: style.backgroundImage.includes('url('),
+                animates: style.transitionProperty.includes('translate') &&
+                    parseFloat(style.transitionDuration) > 0,
+                sidebarLeft: side.getBoundingClientRect().left,
+                peek: side.hasAttribute('data-peek'),
+                hidden: side.hasAttribute('data-hidden'),
+                hiding: side.hasAttribute('data-covering') || side.hasAttribute('data-leaving'),
+            };
+        """)
+
+    wait_for("the pinned toolbar aligns with the native page", lambda:
+             (lambda s: abs(s["barLeft"] - s["stage"][0]) <= 1)(snapshot()))
+    check_sidebar_resize(session)
+    toggle()
+    wait_for("putting the sidebar away leaves the top bar aligned", lambda:
+             (lambda s: s["hidden"] and abs(s["barLeft"] - s["stage"][0]) <= 1)(snapshot()))
+    before = snapshot()
+    edge(True)
+    wait_for("hover keeps the same address field and page geometry with the themed sidebar",
+             lambda: (lambda s: s["peek"] and s["address"] and s["animates"]
+                      and not s["frost"] and s["stage"] == before["stage"]
+                      and s["barLeft"] == before["barLeft"])(snapshot()))
+    edge(False)
+    wait_for("the hover card retracts to the left without moving the page", lambda:
+             (lambda s: not s["peek"] and s["sidebarLeft"] < 0
+              and s["stage"] == before["stage"])(snapshot()))
+    edge(True)
+    wait_for("the hidden sidebar can be brought back", lambda: snapshot()["peek"])
+    toggle()
+    wait_for("pinning the hover card docks it on the left", lambda:
+             (lambda s: not s["hidden"] and 0 <= s["sidebarLeft"] <= 10
+              and abs(s["barLeft"] - s["stage"][0]) <= 1)(snapshot()))
+    toggle()
+    wait_for("unpinning puts the sidebar directly into hover mode", lambda:
+             (lambda s: s["hidden"] and not s["hiding"] and s["sidebarLeft"] < 0)(snapshot()))
+
+    session.js("return Services.astraHost.Settings.set({key:'ui.main-bar', value:'auto'});")
+    wait_for("Auto makes the top bar float over the live page", lambda: session.js("""
+        return document.querySelector('.astra-frame').dataset.astraBar === 'overlay';
+    """))
+
+    def top_edge(hover):
+        app(session, """
+            d.defaultView.dispatchEvent(new d.defaultView.MessageEvent('message', {
+                data: {ns: 'astra-shell', kind: 'bar-hover', hover: arguments[0]},
+            }));
+        """, hover)
+
+    def floating_bar_open():
+        return session.js("""
+            return document.querySelector('.astra-frame').dataset.astraBarOpen === 'true';
+        """)
+
+    top_edge(True)
+    wait_for("the top edge reveals the floating bar", floating_bar_open)
+    edge(True)
+    wait_for("the sidebar opens beside the floating bar", lambda: snapshot()["peek"])
+    top_edge(False)
+    time.sleep(0.35)
+    if not floating_bar_open():
+        raise AssertionError("the floating bar vanished while the sidebar was open")
+    print("PASS the revealed floating bar stays open during the sidebar peek", flush=True)
+    edge(False)
+    wait_for("the floating bar hides when both hover targets are left", lambda:
+             not floating_bar_open() and not snapshot()["peek"])
+
+
+def check_sidebar_resize(session):
+    target = app(session, """
+        const handle = d.querySelector('.browser-sidebar [role="separator"]').getBoundingClientRect();
+        const side = d.querySelector('.browser-sidebar').getBoundingClientRect();
+        const frame = document.querySelector('iframe[data-astra-app-frame]').getBoundingClientRect();
+        return [frame.left + handle.left + handle.width / 2,
+                frame.top + handle.top + handle.height / 2, side.width];
+    """)
+    x, y, width = target
+
+    def pointer(*actions):
+        session.cmd("WebDriver:PerformActions", {"actions": [{
+            "type": "pointer", "id": "sidebar-mouse",
+            "parameters": {"pointerType": "mouse"}, "actions": list(actions),
+        }]})
+
+    def move(offset):
+        return {"type": "pointerMove", "x": round(x + offset), "y": round(y)}
+
+    try:
+        pointer(move(0), {"type": "pointerDown", "button": 0}, move(56))
+        wait_for("the sidebar and native page follow a live resize together", lambda: app(session, """
+            const side = d.querySelector('.browser-sidebar').getBoundingClientRect();
+            const bar = d.querySelector('.stage-bar .content-bar').getBoundingClientRect();
+            const page = document.querySelector('.astra-content').getBoundingClientRect();
+            return Math.abs(side.width - arguments[0]) <= 1 && Math.abs(bar.left - page.left) <= 1;
+        """, width + 56))
+    finally:
+        pointer({"type": "pointerUp", "button": 0}, move(300))
+
+
+def check_print(session):
+    def preview_ready():
+        return session.js("""
+            const panel = document.querySelector('.astra-print-panel[open]');
+            const print = gBrowser.getTabDialogBox(gBrowser.selectedBrowser).getTabDialogManager();
+            return panel?.querySelector('[role="status"]')?.textContent === '1 sheet' &&
+                !panel.querySelector('button[type="submit"]').disabled &&
+                !print.dialogs.some(dialog => dialog._box.querySelector('.printSettingsBrowser'));
+        """)
+
+    def dismiss():
+        session.js("document.querySelector('.astra-print-panel button[type=button]').click();")
+        wait_for("closing Astra Print releases its preview browser", lambda: session.js("""
+            return !document.querySelector('.astra-print-panel');
+        """))
+
+    invoke_command(session, "page.print")
+    wait_for("the browser Print command renders a live page in Astra Print", preview_ready)
+    dismiss()
+    handle = session.js("""
+        const { NavigableManager } = ChromeUtils.importESModule(
+          'chrome://remote/content/shared/NavigableManager.sys.mjs');
+        return NavigableManager.getIdForBrowser(gBrowser.selectedBrowser);
+    """)
+    session.cmd("WebDriver:SwitchToWindow", {"handle": handle, "focus": True})
+    session.cmd("Marionette:SetContext", {"value": "content"})
+    session.js("""
+        const button = document.getElementById('print');
+        button.onclick = () => window.setTimeout(() => window.print(), 0);
+    """)
+    button = session.cmd("WebDriver:FindElement", {"using": "css selector", "value": "#print"})
+    session.cmd("WebDriver:ElementClick", {"id": button["value"]["element-6066-11e4-a52e-4f735466cecf"]})
+    session.cmd("Marionette:SetContext", {"value": "chrome"})
+    wait_for("a website's print button uses the same Astra preview", preview_ready)
+    dismiss()
 
 
 def check_private(session):
