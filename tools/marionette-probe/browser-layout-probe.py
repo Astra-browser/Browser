@@ -568,8 +568,79 @@ def check_onboarding(session):
     """))
 
 
+def chrome_extension_active(session, extension):
+    return session.js("""
+        const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
+        return AddonManager.getAddonByID(arguments[0] + '@chrome.astra').then(addon => addon?.isActive);
+    """, [extension])
+
+
+def check_chrome_store(session, extension):
+    listing = f"https://chromewebstore.google.com/detail/dark-reader/{extension}"
+    wait_for("the packaged core starts without a console", lambda: session.js("""
+        return document.querySelector('.astra-frame').dataset.core === 'running';
+    """))
+    tab = session.js("return Services.astraHost.Tabs.create({url: arguments[0]});", [listing])
+    wait_for("the Store action fits in the sidebar without overflowing the top bar", lambda: app(
+        session, """
+        const button = d.querySelector('[data-store-callout] [data-extension-store-install]');
+        const field = d.querySelector('.stage-bar [data-astra-address]');
+        const bar = d.querySelector('.stage-bar')?.getBoundingClientRect();
+        const address = field?.getBoundingClientRect();
+        return !!button && !!address && !!bar && address.top >= bar.top &&
+          address.bottom <= bar.bottom && !d.querySelector('.stage-bar [data-extension-store-install]');
+    """))
+    app(session, "d.querySelector('[data-store-callout] [data-extension-store-install]').click();")
+
+    def review():
+        result = app(session, """
+            return {name: d.querySelector('#web-extension-review-title')?.textContent,
+                    error: d.querySelector('[data-store-callout] [role="alert"]')?.textContent};
+        """)
+        if result and result.get("error"):
+            raise AssertionError(result["error"])
+        return result and result.get("name") == "Dark Reader"
+
+    wait_for("the Chrome Web Store download opens Astra's permission review", review, timeout=45)
+    wait_for("Astra's Add button confirms the reviewed package", lambda: app(session, """
+        const dialog = d.querySelector('[aria-labelledby="web-extension-review-title"]');
+        const add = [...(dialog?.querySelectorAll('button') ?? [])]
+          .find(button => button.textContent.trim() === 'Add');
+        if (!add) return false;
+        add.click();
+        return true;
+    """))
+    def installed():
+        failure = app(session, """
+            return d.querySelector('[aria-labelledby="web-extension-review-title"] [role="alert"]')
+              ?.textContent;
+        """)
+        if failure:
+            raise AssertionError(failure)
+        return chrome_extension_active(session, extension)
+
+    wait_for("the reviewed extension is active in Gecko", installed)
+    wait_for("the completed installation closes the permission review", lambda: app(session, """
+        return !d.querySelector('#web-extension-review-title');
+    """))
+    session.js("return Services.astraHost.Tabs.select({astra_tab_id: arguments[0]});",
+               [tab["astra_tab_id"]])
+    wait_for("the sidebar reports the extension is installed", lambda: app(session, """
+        return d.querySelector('[data-store-callout]')?.textContent.includes('Installed in Astra');
+    """))
+
+
 def main():
     astra_env.require()
+    if sys.argv[1:] == ["--chrome-store"]:
+        extension = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+        with test_profile(layout="new") as (profile, port):
+            with launch(profile, port) as session:
+                check_chrome_store(session, extension)
+            with launch(profile, port) as session:
+                wait_for("Astra restores the installed extension after restart",
+                         lambda: chrome_extension_active(session, extension))
+        return 0
     with test_profile() as (profile, port):
         with launch(profile, port) as session:
             check_layout(session, "old", ".browser-sidebar", "astra")

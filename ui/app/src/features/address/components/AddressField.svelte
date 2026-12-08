@@ -1,5 +1,4 @@
 <script lang="ts">
-  import * as attention from "$session/attention.svelte";
   import * as m from "$shared/i18n/messages";
   import {
     Alert02Icon,
@@ -9,15 +8,12 @@
     Search01Icon,
   } from "@hugeicons/core-free-icons";
   import { settle } from "$domain/operations";
-  import { extensions } from "$domain/extensions";
-  import { webext } from "$domain/webext";
   import { tabs } from "$domain/tabs";
   import { surface } from "$domain/surface";
   import { uiCommands as ui } from "$domain/ui-commands";
   import { commands, type SearchResult } from "$shared/ipc/bindings";
   import { events } from "$shared/ipc/native-events";
   import Icon from "$shared/ui/Icon";
-  import Button from "$shared/ui/Button";
   import IconButton from "$shared/ui/IconButton";
   import CaptureControl from "$shared/ui/CaptureControl";
   import { preferences } from "$domain/preferences";
@@ -78,33 +74,6 @@
   // The page in front using the camera or microphone says so where its
   // address is, as well as on its tab.
   let activeCapture = $derived(tabs.activeTab()?.capture ?? null);
-  // Only a store page actually in front, never one behind Settings or another
-  // browser page, offers to install.
-  let listedId = $derived(
-    webext.isAvailable() && surface.currentPage() === null
-      ? extensions.chromeStoreListingId(activeUrl)
-      : null,
-  );
-  let listedInstalled = $derived(listedId === null ? null : webext.named(listedId));
-  let removing = $state(false);
-  $effect(() => {
-    void listedId;
-    removing = false;
-  });
-  $effect(() => {
-    if (compact || listedInstalled === null || !webext.isRemovalAsked(listedInstalled.id)) return;
-    removing = true;
-    webext.settleRemovalAsk();
-  });
-  // Asked from the store's own page, the question waits in the field; a
-  // hidden column comes out with it.
-  $effect(() => {
-    if (!removing) return;
-    return attention.hold();
-  });
-  $effect(() => {
-    if (webext.error() !== null && webext.review() === null) attention.pulse(4000);
-  });
   let placeholder = $derived(
     activeContent === "extension_owned"
       ? "Extension page — enter an address to open a new tab"
@@ -579,60 +548,6 @@
       {/each}
     </div>
   {/if}
-  {#if !compact && listedInstalled}
-    {#if removing}
-      <div
-        class="store-remove"
-        role="group"
-        aria-label={m.webext_remove_confirm({ name: listedInstalled.name })}
-      >
-        <span>{m.webext_remove_confirm({ name: listedInstalled.name })}</span>
-        <Button size="compact" variant="secondary" onclick={() => (removing = false)}
-          >{m.webext_keep()}</Button
-        >
-        <Button
-          size="compact"
-          variant="danger"
-          onclick={() => {
-            removing = false;
-            if (listedInstalled) void webext.uninstall(listedInstalled.id);
-          }}>{m.webext_remove()}</Button
-        >
-      </div>
-    {:else}
-      <Button
-        variant="secondary"
-        size="compact"
-        class="mt-2 w-full"
-        onclick={() => (removing = true)}>{m.webext_store_remove()}</Button
-      >
-    {/if}
-  {:else if !compact && listedId !== null}
-    <p class="store-hint" role="note">{m.webext_store_chrome_hint()}</p>
-    <Button
-      variant="primary"
-      size="compact"
-      class="mt-2 w-full"
-      pending={webext.isInstalling()}
-      data-extension-store-install
-      title="Install this extension in Astra"
-      onclick={() => {
-        // The listing is the tab whose URL produced this button. Asking the
-        // selection again can be a frame behind it during a tab switch.
-        const id = tabs.activeTab()?.id;
-        if (id !== undefined) void webext.prepare(id);
-      }}
-    >
-      {webext.isPreparing()
-        ? "Preparing…"
-        : webext.isInstalling()
-          ? m.webext_store_installing()
-          : m.webext_store_install()}
-    </Button>
-    {#if webext.error() !== null && webext.review() === null}
-      <p class="mt-1 text-[11px] leading-4 text-danger" role="alert">{webext.error()}</p>
-    {/if}
-  {/if}
   {#if failed}<p id="address-error" role="alert" class="sr-only">{m.browser_nav_failed()}</p>{/if}
   {#if pageRequest && compact}
     <p class="popup-notice" role="status" title={m.page_request_waiting()}>
@@ -646,28 +561,6 @@
 </form>
 
 <style>
-  .store-hint {
-    margin: 8px 0 0;
-    font-size: var(--text-caption);
-    line-height: 1.4;
-    color: var(--color-muted);
-  }
-
-  .store-remove {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-block-start: 8px;
-    color: var(--color-label-secondary);
-    font-size: 11px;
-    line-height: 14px;
-  }
-
-  .store-remove > span {
-    flex: 1;
-    min-inline-size: 0;
-  }
-
   .popup-notice {
     display: flex;
     align-items: center;

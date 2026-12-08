@@ -7,13 +7,14 @@
   import Icon from "$shared/ui/Icon";
   import * as m from "$shared/i18n/messages";
 
+  let { toolbar = false }: { toolbar?: boolean } = $props();
   let listedId = $derived(
     webext.isAvailable() && surface.currentPage() === null
       ? extensions.chromeStoreListingId(tabs.activeTab()?.url ?? "")
       : null,
   );
   let listing = $derived(listedId !== null);
-  let installed = $derived(listedId === null ? null : webext.named(listedId));
+  let installed = $derived(listedId === null ? null : webext.forChromeListing(listedId));
   // Removal deletes the extension's data, so the rail asks for a second click.
   let armed = $state(false);
   $effect(() => {
@@ -21,7 +22,7 @@
     armed = false;
   });
   $effect(() => {
-    if (installed === null || !webext.isRemovalAsked(installed.id)) return;
+    if (toolbar || installed === null || !webext.isRemovalAsked(installed.id)) return;
     armed = true;
     webext.settleRemovalAsk();
   });
@@ -45,6 +46,7 @@
   <button
     type="button"
     class="install remove"
+    class:toolbar
     class:armed
     title={armed ? m.webext_store_remove_again({ name }) : m.webext_store_remove()}
     aria-label={armed ? m.webext_store_remove_again({ name }) : m.webext_store_remove()}
@@ -60,6 +62,7 @@
   <button
     type="button"
     class="install"
+    class:toolbar
     title={busy ? m.webext_store_installing() : (failure ?? m.webext_store_install())}
     aria-label={busy ? m.webext_store_installing() : m.webext_store_install()}
     aria-busy={busy || undefined}
@@ -105,6 +108,18 @@
 
   .install:disabled:not([aria-busy]) {
     opacity: 0.6;
+  }
+
+  .install.toolbar {
+    inline-size: 28px;
+    block-size: 28px;
+    margin: 0;
+    background: var(--color-raised);
+    color: var(--color-text);
+  }
+
+  .install.toolbar:hover:not(:disabled) {
+    background: var(--row-hover);
   }
 
   /* The tab favicon's loading arc, at icon size. */

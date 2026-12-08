@@ -853,6 +853,7 @@
 {#snippet addressField()}
   <AddressField>
     {#snippet trailing(page)}
+      {#if isHidden() && !sidebarCardShown()}<StoreInstallRail toolbar />{/if}
       <UtilityTray
         label={page === null
           ? m.utilities()

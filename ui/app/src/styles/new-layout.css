@@ -95,8 +95,9 @@
   margin-inline-start: var(--main-bar-inset);
 }
 
-[data-ui-layout="new"] .content-bar-field {
+[data-ui-layout="new"] .stage-column .content-bar-field {
   max-inline-size: none;
+  margin-block-end: 0;
 }
 
 [data-ui-layout="new"] .address-field {
