@@ -575,6 +575,32 @@ def chrome_extension_active(session, extension):
     """, [extension])
 
 
+def check_game_launch(session, selected_only=False):
+    handle = wait_for("the extension opens its game tab", lambda: session.js("""
+        const candidates = arguments[0] ? [gBrowser.selectedBrowser] : [...gBrowser.browsers];
+        const browser = candidates.find(candidate => {
+          const uri = candidate.currentURI;
+          return uri.schemeIs('moz-extension') && uri.filePath === '/Game_Source/index.html';
+        });
+        const { NavigableManager } = ChromeUtils.importESModule(
+          'chrome://remote/content/shared/NavigableManager.sys.mjs');
+        return browser && NavigableManager.getIdForBrowser(browser);
+    """, [selected_only]))
+    session.cmd("WebDriver:SwitchToWindow", {"handle": handle, "focus": True})
+    session.cmd("Marionette:SetContext", {"value": "content"})
+    try:
+        wait_for("Unity finishes loading and shows the game canvas", lambda: session.js("""
+            return document.querySelector('#loadingBlock')?.style.display === 'none' &&
+              document.querySelector('#gameCanvas')?.width > 0;
+        """), timeout=90)
+        wait_for("the game still has an opaque origin and no extension APIs", lambda: session.js("""
+            const page = window.wrappedJSObject ?? window;
+            return page.origin === 'null' && !page.browser?.runtime && !page.chrome?.runtime;
+        """))
+    finally:
+        session.cmd("Marionette:SetContext", {"value": "chrome"})
+
+
 def check_chrome_store(session, extension, slug, review_title, review_timeout=45):
     listing = f"https://chromewebstore.google.com/detail/{slug}/{extension}"
     wait_for("the packaged core starts without a console", lambda: session.js("""
@@ -648,9 +674,22 @@ def main():
         with test_profile(layout="new") as (profile, port):
             with launch(profile, port) as session:
                 check_chrome_store(session, extension, slug, review_title, timeout)
+                if sys.argv[1] == "--chrome-store-large":
+                    check_game_launch(session)
             with launch(profile, port) as session:
                 wait_for("Astra restores the installed extension after restart",
                          lambda: chrome_extension_active(session, extension))
+                if sys.argv[1] == "--chrome-store-large":
+                    count = session.js("return gBrowser.tabs.length;")
+                    result = session.js("""
+                        return Services.astraHost.WebExtensions.invokeAction({
+                            install_id: arguments[0] + '@chrome.astra',
+                        });
+                    """, [extension])
+                    assert result["accepted"]
+                    wait_for("the toolbar action creates a new game tab",
+                             lambda: session.js("return gBrowser.tabs.length;") > count)
+                    check_game_launch(session, selected_only=True)
         return 0
     with test_profile() as (profile, port):
         with launch(profile, port) as session:

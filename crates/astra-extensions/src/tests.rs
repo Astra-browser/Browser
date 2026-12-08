@@ -140,6 +140,47 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 }
 
 #[test]
+fn unity_adapter_keeps_the_sandbox_and_exposes_only_its_binary_assets() {
+    let mut manifest = serde_json::json!({
+        "manifest_version": 3,
+        "sandbox": { "pages": ["Game/index.html"] },
+        "content_security_policy": { "extension_pages": "script-src 'self';" }
+    });
+    let names = [
+        "Game/index.html",
+        "Game/Build/Game World.loader.js",
+        "Game/Build/Game World.data",
+        "Game/Build/Game World.wasm",
+        "Game/Build/Game World.framework.js",
+        "Other/Build/World.loader.js",
+        "Other/Build/World.data",
+        "Other/Build/World.wasm",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert!(crate::manifest::adapt_unity_sandbox(&mut manifest, &names).is_some());
+    assert_eq!(
+        manifest["sandbox"]["pages"],
+        serde_json::json!(["Game/index.html"])
+    );
+    assert_eq!(
+        manifest["content_security_policy"]["extension_pages"],
+        "script-src 'self';"
+    );
+    assert_eq!(
+        manifest["web_accessible_resources"][0]["resources"],
+        serde_json::json!([
+            "Game/Build/Game%20World.data",
+            "Game/Build/Game%20World.wasm"
+        ])
+    );
+    let explicit_policy = manifest.clone();
+    assert!(crate::manifest::adapt_unity_sandbox(&mut manifest, &names).is_none());
+    assert_eq!(manifest, explicit_policy);
+}
+
+#[test]
 fn stages_large_assets_within_the_package_budget() {
     let directory = tempfile::tempdir().expect("temp");
     let source = directory.path().join("large.zip");

@@ -71,6 +71,7 @@ impl From<std::io::Error> for PackageError {
 pub struct PackageScan {
     pub summary: PackageSummary,
     pub manifest: Vec<u8>,
+    pub archive_names: std::collections::HashSet<String>,
     /// `.js`, `.mjs`, `.cjs`, `.html`, `.htm` files, bounded.
     pub scan: BTreeMap<String, Vec<u8>>,
     pub truncated: Vec<String>,
@@ -239,6 +240,7 @@ pub fn scan_zip(bytes: &[u8]) -> Result<PackageScan, PackageError> {
     Ok(PackageScan {
         summary,
         manifest,
+        archive_names: names,
         scan,
         truncated,
         rule_resources,

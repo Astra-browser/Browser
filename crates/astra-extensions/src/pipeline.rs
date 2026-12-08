@@ -344,6 +344,7 @@ fn scan_directory(dir: &Path) -> Result<PackageScan, ExtensionsError> {
     Ok(PackageScan {
         summary,
         manifest,
+        archive_names: Default::default(),
         scan,
         truncated,
         rule_resources,
@@ -644,7 +645,16 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
         parsed.summary.has_sidebar || apis.iter().any(|u| u.namespace == "sidePanel"),
     );
 
-    let (mut adapted, adaptations) = manifest::adapt(&parsed, &identity, needs_prelude);
+    let (mut adapted, mut adaptations) = manifest::adapt(&parsed, &identity, needs_prelude);
+    if parsed.kind.is_chrome()
+        && crx_info
+            .as_ref()
+            .is_some_and(|(_, signature)| matches!(signature, SignatureStatus::Verified))
+    {
+        if let Some(adaptation) = manifest::adapt_unity_sandbox(&mut adapted, &scan.archive_names) {
+            adaptations.push(adaptation);
+        }
+    }
 
     // Expand static importScripts before the manifest lists scripts.
     let mut rewrites = BTreeMap::new();
@@ -746,6 +756,12 @@ fn analyze(path: &Path, source: Source) -> Result<Analysis, ExtensionsError> {
     };
 
     let mut warnings = Vec::new();
+    if adaptations.iter().any(|note| note.kind == "unity_sandbox") {
+        warnings.push(
+            "Websites can read the packaged Unity data and WebAssembly used by the sandboxed game."
+                .into(),
+        );
+    }
     if security.level >= SecurityLevel::Medium {
         warnings.push(security.summary.clone());
     }
