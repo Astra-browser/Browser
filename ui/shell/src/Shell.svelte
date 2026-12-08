@@ -225,7 +225,7 @@
           arguments: ["--db", database],
         }).then(
           (launched) => {
-            frameRoot.dataset.core = launched?.state ?? "started";
+            frameRoot.dataset.core = launched?.error?.code ?? launched?.state ?? "unavailable";
             if (frameRoot) frameRoot.dataset.bootCore = String(Math.round(performance.now()));
           },
           (e) => {

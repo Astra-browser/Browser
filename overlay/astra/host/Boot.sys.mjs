@@ -24,6 +24,11 @@ import { HOST_API_VERSION, err, ok } from "./Envelope.sys.mjs";
 import { __ensureDefaultWindow, __windowIdFor } from "./Windows.sys.mjs";
 import { PageDialogs } from "./PageDialogs.sys.mjs";
 
+const timers =
+  typeof globalThis.setTimeout === "function"
+    ? globalThis
+    : ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+
 const FRAME_CAP = 16 * 1024 * 1024;
 const HANDSHAKE_TIMEOUT_MS = 5000;
 const SHUTDOWN_TIMEOUT_MS = 5000;
@@ -224,24 +229,25 @@ export class SidecarFrame {
  * itself so Node tests can construct one with a stub.
  */
 export class BootSidecar {
-  static async launch(command, { stderr = "ignore", subprocess = null, arguments: args = [] } = {}) {
+  static async launch(command, { subprocess = null, arguments: args = [] } = {}) {
     // Lazy: a Node import of this module must not resolve resource://.
     // `subprocess` is a test seam; production resolves the native module.
     const Subprocess =
       subprocess ?? (await import("resource://gre/modules/Subprocess.sys.mjs")).Subprocess;
-    const proc = await Subprocess.call({ command, arguments: args, stderr });
+    const proc = await Subprocess.call({ command, arguments: args, stderr: "pipe" });
+    void BootSidecar.drainDiagnostics(proc.stderr);
     const sidecar = new BootSidecar(proc);
     try {
       let timer = 0;
       const hello = await Promise.race([
         sidecar.call("boot.handshake", { core_version: 1 }),
         new Promise((_, reject) => {
-          timer = setTimeout(
+          timer = timers.setTimeout(
             () => reject(new Error("Sidecar handshake timed out")),
             HANDSHAKE_TIMEOUT_MS,
           );
         }),
-      ]).finally(() => clearTimeout(timer));
+      ]).finally(() => timers.clearTimeout(timer));
       if (hello.kind !== "res" || hello.error) {
         throw new Error(
           hello?.error?.message ? `Sidecar handshake rejected: ${hello.error.message}` : "Sidecar handshake rejected",
@@ -257,6 +263,15 @@ export class BootSidecar {
       throw e;
     }
     return sidecar;
+  }
+
+  static async drainDiagnostics(pipe) {
+    if (!pipe) return;
+    try {
+      while ((await pipe.read()).byteLength > 0) {}
+    } catch {
+      // Gecko rejects the last read when the process closes its pipe.
+    }
   }
 
   constructor(proc) {
@@ -313,7 +328,7 @@ export class BootSidecar {
       if (this.alive) {
         await Promise.race([
           this.call("core.shutdown", {}).catch(() => {}),
-          new Promise((resolve) => setTimeout(resolve, timeout)),
+          new Promise((resolve) => timers.setTimeout(resolve, timeout)),
         ]);
       }
     } finally {
@@ -556,6 +571,7 @@ export const Boot = {
    * a missing core as "unavailable", never as success.
    */
   async coreCall({ request_id = "", name = "", payload = {}, timeout = 8000 } = {}) {
+    if (!currentCore()?.alive) await currentLaunch()?.catch(() => {});
     const core = currentCore();
     if (!core?.alive) {
       return { request_id, error: { code: "core_unavailable", message: "the core is not running" } };
@@ -566,13 +582,13 @@ export const Boot = {
       return await Promise.race([
         core.call(name, payload),
         new Promise((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error(`core request timed out after ${timeoutMs}ms`)), timeoutMs);
+          timer = timers.setTimeout(() => reject(new Error(`core request timed out after ${timeoutMs}ms`)), timeoutMs);
         }),
       ]);
     } catch (e) {
       return { request_id, error: { code: "core_failed", message: String(e) } };
     } finally {
-      clearTimeout(timer);
+      timers.clearTimeout(timer);
     }
   },
 
@@ -633,7 +649,7 @@ export const Boot = {
         try {
           await Promise.race([
             currentLaunch(),
-            new Promise((resolve) => setTimeout(resolve, SHUTDOWN_TIMEOUT_MS)),
+            new Promise((resolve) => timers.setTimeout(resolve, SHUTDOWN_TIMEOUT_MS)),
           ]);
         } catch {
           // Launch failure already cleared the handle.
