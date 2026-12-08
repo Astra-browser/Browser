@@ -51,9 +51,12 @@ function applyTheme(mode: "light" | "dark"): void {
 }
 
 async function boot(): Promise<void> {
+  await import("../src/styles/new-layout.css");
   // theme.init() adopts the stored appearance; align the bag first so the
   // requested theme survives init.
   settings["appearance.theme"] = THEME();
+  if (LAYOUT() === "new") settings["ui.layout"] = "new";
+  document.documentElement.dataset.uiLayout = LAYOUT();
   await theme.init();
   await preferences.init();
   await surface.init();
@@ -143,6 +146,8 @@ function markReady(): void {
 const THEME = () =>
   (new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light") as
     "light" | "dark";
+
+const LAYOUT = () => (new URLSearchParams(location.search).get("layout") === "new" ? "new" : "old");
 
 async function shellScreen(): Promise<void> {
   await import("../src/styles/global.css");
