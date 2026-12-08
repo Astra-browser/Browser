@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+@import "./tokens/layout-light.css";
+
 :root[data-ui-layout="new"] {
   --layout-font: var(--font-system);
   --font-display: var(--font-sans);
@@ -17,12 +19,6 @@
     color-mix(in srgb, var(--layout-chrome) 89%, var(--color-accent)),
     var(--layout-chrome) 74%
   );
-}
-
-:root[data-ui-layout="new"][data-theme="light"]:not([data-palette]) {
-  --layout-page: var(--gray-0);
-  --layout-chrome: var(--gray-100);
-  --layout-surface: var(--gray-50);
 }
 
 :root[data-ui-layout="new"][data-theme="dark"]:not([data-palette]) {
@@ -327,4 +323,110 @@
   [data-ui-layout="new"] .settings-page .ui-settings-group {
     outline: 1px solid ButtonBorder;
   }
+}
+
+/* Light-only depth. The dark theme lifts a surface by brightening it, which
+   reads on its own; on light paper the same lift is only a few percent, so a
+   raised surface also has to seat itself with an edge and a contact shadow.
+   Everything below is scoped to the light new layout so the dark theme keeps
+   the flat lift it was designed around. */
+
+:root[data-ui-layout="new"][data-theme="light"] .shell[data-caption] {
+  background: var(--shell-ground);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .shell .browser-sidebar[data-hidden] {
+  background: var(--layout-surface);
+  box-shadow: var(--shadow-menu);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .sidebar-browser-column {
+  --row-hover: color-mix(in srgb, var(--color-text) 4%, transparent);
+  --row-active: var(--layout-selection);
+  --row-rim: var(--shadow-raise), inset 0 0 0 1px var(--layout-selection-edge);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .essential > button[data-plate] {
+  border-color: var(--layout-edge);
+  background: var(--layout-tile);
+  box-shadow: var(--shadow-raise);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .essential > button[data-plate]:hover,
+:root[data-ui-layout="new"][data-theme="light"]
+  .essential
+  > button[data-plate][aria-current="page"] {
+  background: var(--layout-surface);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .content-bar {
+  box-shadow:
+    var(--shadow-card),
+    inset 0 -1px var(--layout-edge);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .address-field {
+  box-shadow: var(--shadow-raise);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .address-field:focus-within {
+  box-shadow: var(--shadow-field-focus);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .newtab[data-command-card] .field {
+  border-color: var(--layout-edge);
+  background: var(--layout-surface);
+  box-shadow:
+    var(--shadow-float),
+    inset 0 1px 0 var(--white-a85);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .newtab[data-command-card] .field:focus-within {
+  border-color: var(--layout-focus-edge);
+  box-shadow: var(--shadow-float), var(--shadow-field-focus);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .newtab .emblem img {
+  opacity: 0.3;
+}
+
+:root[data-ui-layout="new"][data-theme="light"]
+  .settings-nav-item[data-plate][aria-current="page"] {
+  background: var(--layout-surface);
+  box-shadow: var(--shadow-raise);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .settings-page .ui-settings-group,
+:root[data-ui-layout="new"][data-theme="light"] .settings-callout {
+  background: var(--layout-surface);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] .settings-page .ui-settings-section > h2,
+:root[data-ui-layout="new"][data-theme="light"] .settings-navigation-list .settings-nav-group h2 {
+  color: color-mix(in srgb, var(--color-text) 64%, transparent);
+  font-weight: 600;
+}
+
+/* The task and note stages are sheets: the column beside them stays on the
+   page tone, so the working surface reads as the paper you are writing on. */
+:root[data-ui-layout="new"][data-theme="light"] .task-page .page-stage,
+:root[data-ui-layout="new"][data-theme="light"] .notes-page .notes-stage {
+  background: var(--layout-surface);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] [data-page="extensions"] :is(.catalog, .group),
+:root[data-ui-layout="new"][data-theme="light"] [data-page="time"] :is(.controls, section.card),
+:root[data-ui-layout="new"][data-theme="light"] :is(.notes-page, .task-page) {
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-ui-layout="new"][data-theme="light"]
+  :is(.shell-menu, .ui-menu, .prompt-sheet, [data-astra-page-dialog]),
+:root[data-ui-layout="new"][data-theme="light"] [data-launcher-overlay] [role="dialog"] {
+  box-shadow: var(--shadow-menu);
+}
+
+:root[data-ui-layout="new"][data-theme="light"] :is(.download-card, .pdf-fallback, .private-bar) {
+  box-shadow: var(--shadow-card);
 }

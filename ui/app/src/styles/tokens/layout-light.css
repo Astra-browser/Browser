@@ -1,0 +1,46 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/* Light reads the palette's warm paper as one ladder: the frame recedes, the
+   page sits above it, and cards are the brightest thing on screen. Every rung
+   derives from the live palette so a custom theme keeps its hue. */
+:root[data-ui-layout="new"][data-theme="light"] {
+  --layout-chrome: color-mix(in oklab, var(--color-page) 88%, var(--color-text));
+  --layout-page: color-mix(in oklab, var(--color-page) 96%, var(--color-text));
+  --layout-surface: var(--gray-0);
+  --layout-toolbar: color-mix(in oklab, var(--layout-chrome) 58%, var(--layout-page));
+  --layout-tile: color-mix(in oklab, var(--layout-surface) 58%, var(--layout-page));
+  --layout-edge: color-mix(in srgb, var(--color-text) 13%, transparent);
+  --layout-selection: var(--layout-surface);
+  --layout-selection-edge: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  --layout-focus-edge: color-mix(in srgb, var(--color-accent) 68%, transparent);
+  --shell-ground: linear-gradient(
+    150deg,
+    color-mix(in oklab, var(--layout-chrome) 90%, var(--color-accent)),
+    var(--layout-chrome) 58%,
+    color-mix(in oklab, var(--layout-chrome) 94%, var(--color-accent))
+  );
+  --color-address: var(--layout-surface);
+  --color-address-hover: color-mix(in oklab, var(--layout-surface) 97%, var(--color-accent));
+  --shadow-card:
+    0 0 0 0.5px color-mix(in srgb, var(--color-text) 8%, transparent),
+    0 1px 2px color-mix(in srgb, var(--color-text) 9%, transparent),
+    0 2px 3px color-mix(in srgb, var(--color-text) 5%, transparent);
+  --shadow-raise:
+    0 1px 2px color-mix(in srgb, var(--color-text) 13%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--color-text) 9%, transparent),
+    inset 0 1px 0 var(--white-a70);
+  --shadow-float:
+    0 20px 48px -16px color-mix(in srgb, var(--color-text) 30%, transparent),
+    0 8px 20px -10px color-mix(in srgb, var(--color-text) 14%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--color-text) 10%, transparent);
+  --shadow-menu:
+    0 0 0 0.5px color-mix(in srgb, var(--color-text) 9%, transparent),
+    0 18px 44px -14px color-mix(in srgb, var(--color-text) 24%, transparent),
+    0 6px 16px -8px color-mix(in srgb, var(--color-text) 12%, transparent);
+  --shadow-sheet: 0 -12px 40px -20px color-mix(in srgb, var(--color-text) 22%, transparent);
+  --shadow-field-focus:
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent),
+    0 0 0 1px var(--layout-focus-edge);
+}
