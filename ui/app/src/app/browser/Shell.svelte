@@ -578,6 +578,7 @@
   let barMode = $derived(preferences.value("ui.main-bar"));
   let barHover = $state(false);
   let barFocused = $state(false);
+  let barHeldForPeek = $state(false);
   let barHideTimer: ReturnType<typeof setTimeout> | null = null;
   let barElement = $state<HTMLElement | null>(null);
   // A floating bar has two pointer homes, in two documents: the shell's
@@ -636,6 +637,7 @@
     barFocused = false;
     clearBarHide();
     barHover = false;
+    barHeldForPeek = false;
   }
   $effect(() => () => clearBarHide());
   // A pinned bar never hides, so its hover/focus latches never get the
@@ -656,6 +658,7 @@
       barFocused = false;
       barRevealHover = false;
       barPointerInside = false;
+      barHeldForPeek = false;
     });
   });
   let pageShown = $derived.by(() => {
@@ -677,11 +680,8 @@
   // A hidden column has no head to carry the field; the floating bar is the
   // only place the address can live while it is away.
   //
-  // The new layout puts a pinned bar above the page. An auto or hidden bar
-  // keeps the address reachable in the full sidebar. A peek card always
-  // carries its own address field while it is shown.
   let sidebarOwnsBar = $derived(
-    !columnCompact && (isHidden() ? sidebarCardShown() : !newLayout || barMode !== "always"),
+    !newLayout && !columnCompact && (!isHidden() || sidebarCardShown()),
   );
   // On Windows the window's own controls live at the page bar's trailing end,
   // so that bar has to exist in the full-column shape too even when it no
@@ -691,11 +691,21 @@
   let barPresent = $derived(!sidebarOwnsBar || IS_WINDOWS || barMode === "always");
   let barVisible = $derived(
     barPresent &&
-      (barMode === "always" || (barMode === "auto" && !pageShown) || barHover || barFocused),
+      (barMode === "always" ||
+        (barMode === "auto" && !pageShown) ||
+        barHover ||
+        barFocused ||
+        barHeldForPeek),
   );
   // The bar floats whenever it is not pinned to a row: over a web page in
   // `auto`, and everywhere in `hidden`.
   let barOverPage = $derived(barMode === "hidden" || (barMode === "auto" && pageShown));
+  $effect(() => {
+    const peek = newLayout && barOverPage && isHidden() && sidebarCardShown();
+    untrack(() => {
+      barHeldForPeek = peek && (barHeldForPeek || barHover || barFocused);
+    });
+  });
   // A missed pointerleave (a surface torn down under the pointer, a window
   // blur) must not leave a source latched on and pin the bar down forever.
   $effect(() => {
@@ -713,11 +723,14 @@
     // A layout read, not a reactive value: the density setting can change the
     // bar's height and the shell's clip has to follow it.
     const height = Math.round(barElement?.getBoundingClientRect().height ?? 0);
-    const key = `${overlay}:${shown}:${height}`;
+    const key = `${overlay}:${shown}:${height}:${newLayout}`;
     if (barPosted === key) return;
     barPosted = key;
     try {
-      window.parent.postMessage({ ns: "astra-shell", kind: "bar", overlay, shown, height }, "*");
+      window.parent.postMessage(
+        { ns: "astra-shell", kind: "bar", overlay, shown, height, newLayout },
+        "*",
+      );
     } catch {
       // No shell: the bar lives in this document.
     }
@@ -909,6 +922,7 @@
   <Sidebar
     nav={sidebarOwnsBar ? pageNav : undefined}
     field={sidebarOwnsBar ? addressField : undefined}
+    peekBelowBar={barVisible}
     >{#snippet browserBody(compact)}
       {#if !compact && !inWork}<StoreInstallBanner />{/if}
       {#if compact && (inWork || paneled)}
@@ -1059,7 +1073,7 @@
           />{/snippet}</LazyView
       >{/snippet}</Sidebar
   >
-  <div class="stage-column" data-bar-overlay={barOverPage}>
+  <div class="stage-column" data-bar-overlay={barOverPage} data-sidebar-docked={!isHidden()}>
     {#if barPresent}
       <!-- The page's own bar: navigation and the one address field, above the
            stage. The field is composed once at the top of this file, with the

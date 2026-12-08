@@ -25,6 +25,7 @@ vi.mock("$shared/ipc/bindings", async () => {
     sidebarSetWidth: async () => {},
     sidebarPeek: async () => {},
     settingGet: async (key: string) => native.settings[key] ?? null,
+    settingSet: async () => ({ accepted: true, operation_id: null }),
   });
 });
 

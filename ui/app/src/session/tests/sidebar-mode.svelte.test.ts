@@ -159,6 +159,8 @@ describe("which width changes the page travels with", () => {
     // ...and the page is told where the live edge is, without travel.
     publishSidebarResize();
     expect(last()).toEqual([total(315), false]);
+    publishSidebarResize();
+    expect(native.width.mock.calls.length).toBe(before + 1);
 
     previewSidebarResize(340);
     publishSidebarResize();

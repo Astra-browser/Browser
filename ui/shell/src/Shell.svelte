@@ -382,7 +382,8 @@
         const rect = stageRectOf(slot);
         const vars = stageStyle(rect);
         for (const [key, value] of Object.entries(vars)) {
-          gbrowserRoot.style.setProperty(key, value);
+          if (gbrowserRoot.style.getPropertyValue(key) !== value)
+            gbrowserRoot.style.setProperty(key, value);
         }
         const mounted = gbrowserRoot.getAttribute("data-astra-native-mounted") === "true";
         const state = mounted
@@ -393,7 +394,7 @@
               internal: slot.dataset.internal === "true",
             })
           : "app";
-        gbrowserRoot.setAttribute("data-astra-stage", state);
+        if (gbrowserRoot.dataset.astraStage !== state) gbrowserRoot.dataset.astraStage = state;
       };
       stageObserver = new ResizeObserver(applyStage);
       stageObserver.observe(slot);
@@ -1014,13 +1015,18 @@
         const hidden = event.data?.hidden === true;
         const peeking = event.data?.peeking === true;
         const column = hidden || typeof width !== "number" || !Number.isFinite(width) ? 0 : width;
-        frameRoot.style.setProperty("--astra-sidebar-width", `${Math.max(0, column)}px`);
+        const columnSize = `${Math.max(0, column)}px`;
+        const columnChanged = frameRoot.style.getPropertyValue("--astra-sidebar-width") !== columnSize;
+        if (columnChanged)
+          frameRoot.style.setProperty("--astra-sidebar-width", columnSize);
         // The card keeps the column's reported width even while hidden (the
         // page takes the gutter, not the column's room). The peek clip below
         // needs that width: it is the only part of the chrome that may sit
         // over the page and take the pointer.
         const card = typeof width === "number" && Number.isFinite(width) ? Math.max(0, width) : 0;
-        frameRoot.style.setProperty("--astra-sidebar-card-width", `${card}px`);
+        const cardSize = `${card}px`;
+        if (frameRoot.style.getPropertyValue("--astra-sidebar-card-width") !== cardSize)
+          frameRoot.style.setProperty("--astra-sidebar-card-width", cardSize);
         // A hidden column peeks as a card over the page. The app frame holds
         // the card, so it has to come above the page surface and let the page
         // show through around it; the app clears its own ground for the same
@@ -1030,11 +1036,16 @@
         // the person is looking at, so clipping it to the card left only a
         // dark strip. With no page the card simply slides inside the app.
         const overPage = slot.dataset.hasPage === "true";
-        frameRoot.dataset.astraSidebarPeek = hidden && peeking && overPage ? "true" : "false";
+        const peekState = String(hidden && peeking && overPage);
+        if (frameRoot.dataset.astraSidebarPeek !== peekState)
+          frameRoot.dataset.astraSidebarPeek = peekState;
         // Put away, the shell owns the window's left gutter: the page covers
         // everything else, and the frame is clipped away from it.
-        frameRoot.dataset.astraSidebarHidden = hidden ? "true" : "false";
-        if (!hidden) postSidebarEdge(false);
+        const visibilityChanged = frameRoot.dataset.astraSidebarHidden !== String(hidden);
+        if (visibilityChanged) {
+          frameRoot.dataset.astraSidebarHidden = String(hidden);
+          if (!hidden) postSidebarEdge(false);
+        }
         // `animate` marks a deliberate change of shape (the app's `travel`): a
         // toggle, a snap, a tool opening, the column held out for a
         // destination. A drag reports false and the page tracks the pointer
@@ -1051,7 +1062,10 @@
         const deliberate =
           event.data?.animate === true && !swapJustNow && activeTabId === shownTabAtPublish;
         shownTabAtPublish = activeTabId;
-        frameRoot.dataset.astraSidebarAnimate = deliberate ? "true" : "false";
+        const animate = String(deliberate &&
+          (frameRoot.dataset.astraUiLayout !== "new" || (!visibilityChanged && columnChanged)));
+        if (frameRoot.dataset.astraSidebarAnimate !== animate)
+          frameRoot.dataset.astraSidebarAnimate = animate;
       } else if (event.type === "ui-command") {
         // Work, Settings, Tasks, Notes and Time are the app's own pages: the
         // real page surface must get out of their way. This command is only
@@ -1363,6 +1377,7 @@
       if (data.kind === "bar") {
         const overlay = data.overlay === true;
         const shown = data.shown === true;
+        frameRoot.dataset.astraUiLayout = data.newLayout === true ? "new" : "old";
         frameRoot.dataset.astraBar = overlay ? "overlay" : "flow";
         frameRoot.dataset.astraBarShown = shown ? "true" : "false";
         // Raise only while the bar is actually down. A hidden floating bar is
@@ -2042,6 +2057,20 @@
   :global(.astra-frame[data-astra-sidebar-hidden="true"]) .astra-sidebar-reveal {
     display: block;
   }
+  :global(.astra-frame[data-astra-ui-layout="new"]) .astra-sidebar-reveal {
+    inline-size: 28px;
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-bar="flow"]) .astra-sidebar-reveal {
+    --astra-reveal-top: var(--astra-bar-height, 40px);
+    clip-path: polygon(
+      0 0,
+      8px 0,
+      8px var(--astra-reveal-top),
+      100% var(--astra-reveal-top),
+      100% 100%,
+      0 100%
+    );
+  }
   /* The hidden column's card is inside the app frame; over a live page the
      frame comes above the page surface with only the card painted. */
   :global(.astra-frame[data-astra-sidebar-peek="true"] .astra-app-mount) {
@@ -2063,6 +2092,21 @@
       8px calc(100% - var(--astra-sidebar-card-width, 240px) - 24px) 8px 8px
     );
     pointer-events: auto;
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-sidebar-peek="true"] .astra-app-frame) {
+    --astra-peek-width: min(100%, calc(var(--astra-sidebar-card-width, 240px) + 36px));
+    clip-path: inset(0 calc(100% - var(--astra-peek-width)) 0 0);
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-sidebar-peek="true"][data-astra-bar="flow"] .astra-app-frame) {
+    --astra-peek-bar: calc(8px + var(--astra-bar-height, 40px));
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% var(--astra-peek-bar),
+      var(--astra-peek-width) var(--astra-peek-bar),
+      var(--astra-peek-width) 100%,
+      0 100%
+    );
   }
   /* The floating page bar lives in the app frame, which normally sits under
      the page. Raise the frame while the bar floats and clip it to the bar's
@@ -2109,6 +2153,19 @@
   }
   :global(.astra-frame[data-astra-bar-open="true"][data-astra-sidebar-peek="true"] .astra-app-frame) {
     --astra-bar-keep-left: calc(var(--astra-sidebar-card-width, 240px) + 24px);
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-bar-open="true"][data-astra-sidebar-peek="true"] .astra-app-frame) {
+    --astra-bar-keep-left: var(--astra-peek-width);
+    --astra-peek-bar: var(--astra-bar-clip, 16px);
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% var(--astra-peek-bar),
+      var(--astra-peek-width) var(--astra-peek-bar),
+      var(--astra-peek-width) 100%,
+      0 100%
+    );
+    transition: none;
   }
   :global(.astra-frame[data-astra-bar-open="true"][data-astra-bar-shown="true"] .astra-app-frame) {
     --astra-bar-clip: calc(8px + var(--astra-bar-height, 40px));

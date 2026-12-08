@@ -30,8 +30,13 @@ export const SNAP_THRESHOLD = 140;
 let mode = $state.raw<SidebarMode>("default");
 let desiredMode: SidebarMode = "default";
 let expandedWidth = $state.raw(DEFAULT_EXPANDED_WIDTH);
-let drag: { mode: SidebarMode; desired: SidebarMode; expanded: number; pending: number } | null =
-  null;
+let drag: {
+  mode: SidebarMode;
+  desired: SidebarMode;
+  expanded: number;
+  pending: number;
+  published: number;
+} | null = null;
 /**
  * The width the column shows while the handle is held. It follows the pointer
  * on every move (the layout is never left to snap on release), but the shape
@@ -146,8 +151,9 @@ export function applyDragWidth(value: number) {
 
 export function beginSidebarResize() {
   if (drag) return;
-  drag = { mode, desired: desiredMode, expanded: expandedWidth, pending: effectiveWidth() };
-  dragPreview = effectiveWidth();
+  const width = effectiveWidth();
+  drag = { mode, desired: desiredMode, expanded: expandedWidth, pending: width, published: width };
+  dragPreview = width;
 }
 
 /**
@@ -166,11 +172,11 @@ export function previewSidebarResize(value: number) {
 
 /**
  * Tells native where the live edge is. Called at most once per display frame
- * by the handle: the app's own column already tracks the pointer, but the page
- * beside it is native and only moves when it is told.
+ * by the handle, when the bound width actually changes.
  */
 export function publishSidebarResize() {
-  if (!drag || dragPreview === null) return;
+  if (!drag || dragPreview === null || drag.published === dragPreview) return;
+  drag.published = dragPreview;
   resizeRevision++;
   // No travel: the page tracks the pointer instead of chasing it.
   void commands.sidebarSetWidth(dragPreview, false, resizeRevision);

@@ -35,9 +35,22 @@
   --font-mono: "Menlo", ui-monospace, "Cascadia Mono", "Consolas", monospace;
 }
 
+[data-ui-layout="new"] .shell[data-caption] {
+  background: var(--shell-ground);
+}
+
 [data-ui-layout="new"] .shell .browser-sidebar:not([data-hidden], [data-leaving], [data-handing]) {
   background: transparent;
   box-shadow: none;
+}
+
+[data-ui-layout="new"] .shell .browser-sidebar[data-hidden] {
+  background: var(--shell-ground);
+  box-shadow: var(--shadow-float);
+}
+
+[data-ui-layout="new"] .shell .browser-sidebar[data-hidden]::after {
+  box-shadow: inset 0 0 0 1px var(--layout-edge);
 }
 
 [data-ui-layout="new"] .sidebar-pinned-sites {
@@ -71,12 +84,15 @@
 }
 
 [data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .content-bar {
-  margin-inline-start: var(--main-bar-inset);
   padding-inline-start: 8px;
   border-start-start-radius: var(--content-radius);
   border-start-end-radius: var(--content-radius);
   background: var(--layout-toolbar);
   box-shadow: inset 0 -1px var(--layout-edge);
+}
+
+[data-ui-layout="new"] .stage-column[data-sidebar-docked="true"] .content-bar {
+  margin-inline-start: var(--main-bar-inset);
 }
 
 [data-ui-layout="new"] .content-bar-field {
