@@ -15,7 +15,6 @@
   import { WORDMARK } from "$shared/lib/wordmark";
   import * as motion from "$session/motion.svelte";
   import { SITES, SITE_URLS } from "../lib/catalog";
-  import { scene } from "$shared/sky";
   import { cover, frame, land, NEWTAB, PAGE, SHOTS, STAGE, type Shot } from "../lib/camera";
   import { neighbour, position, stepsFor, type Step } from "../lib/flow";
   import { formName, type Box } from "../lib/formation";
@@ -56,7 +55,7 @@
     const next = requestAnimationFrame(() => (placed = true));
     return () => cancelAnimationFrame(next);
   });
-  let sky = $derived(scene());
+  const sky = "night";
 
   let air = $state<HTMLCanvasElement>();
   let windowElement = $state<HTMLElement>();
@@ -241,9 +240,12 @@
         {sites}
         {imported}
         playing={step === "work"}
+        modern={step === "ready"}
+        departing={leaving}
+        animated={step !== "launcher"}
         modes={ai}
         scene={sky}
-        space={tabs.activeSpace()?.name ?? ""}
+        space={tabs.activeSpace()?.name || m.space_switcher()}
         named={!leaving && (step !== "welcome" || phase === "formed" || phase === "still")}
         timed={!leaving && step !== "welcome"}
         bind:element={windowElement}
@@ -253,7 +255,6 @@
     {#if phase !== "still"}<canvas class="air" bind:this={air} aria-hidden="true"></canvas>{/if}
 
     <div class="welcome" style:top={`${hero.y + hero.h + 30}px`} data-glass-text>
-      <p>{m.onb_tagline()}</p>
       <Button variant="primary" size="large" shape="capsule" onclick={begin}
         >{m.onb_begin()}<KeyHint keys={["↵"]} /></Button
       >
@@ -373,18 +374,6 @@
     justify-items: center;
     gap: 28px;
     pointer-events: none;
-  }
-
-  .welcome p {
-    max-inline-size: 30ch;
-    margin: 0;
-    color: var(--sky-ink);
-    font-size: 17px;
-    font-weight: 500;
-    line-height: 1.5;
-    text-align: center;
-    text-shadow: 0 1px 18px var(--sky-shadow);
-    text-wrap: balance;
   }
 
   .welcome > :global(*) {

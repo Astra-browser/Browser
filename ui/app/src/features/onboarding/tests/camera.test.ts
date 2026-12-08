@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WORDMARK } from "$shared/lib/wordmark";
 import { cover, frame, land, NEWTAB, PAGE, SHOTS, STAGE, WINDOW, type Shot } from "../lib/camera";
 
 const parse = (transform: string) => transform.match(/-?\d+(\.\d+)?/gu)!.map(Number);
@@ -46,5 +47,7 @@ describe("camera", () => {
   it("keeps the new tab's name inside its sky, above the horizon", () => {
     expect(NEWTAB.name.x * 2 + NEWTAB.name.w).toBeCloseTo(PAGE.width, 0);
     expect(NEWTAB.name.y + NEWTAB.name.h).toBeLessThan(NEWTAB.horizon);
+    expect(NEWTAB.name.w / NEWTAB.name.h).toBeCloseTo(WORDMARK.width / WORDMARK.height);
+    expect(NEWTAB.when).toBeGreaterThan(NEWTAB.name.y + NEWTAB.name.h);
   });
 });

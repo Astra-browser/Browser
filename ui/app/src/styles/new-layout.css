@@ -292,11 +292,6 @@
 }
 
 [data-ui-layout="new"] .onboarding {
-  --sky-ink: var(--color-text);
-  --sky-ink-hover: var(--color-label-secondary);
-  --sky-on-ink: var(--layout-page);
-  --sky-shadow: transparent;
-
   background: var(--shell-ground);
 }
 

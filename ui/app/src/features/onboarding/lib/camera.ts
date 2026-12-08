@@ -1,3 +1,5 @@
+import { WORDMARK } from "$shared/lib/wordmark";
+
 /** The stage onboarding composes on, in its own pixels; the whole of it is
  *  scaled to the window, so every scene keeps its proportions. */
 export const STAGE = { width: 1240, height: 780 } as const;
@@ -14,8 +16,8 @@ export const PAGE = { x: 248, y: 8, width: 624, height: 544 } as const;
 export const NEWTAB = {
   notch: { width: 380, height: 38 },
   horizon: 326,
-  name: { x: 199.5, y: 223, w: 225, h: 32.31 },
-  when: 265,
+  name: { x: 199.5, y: 223, w: 225, h: (225 * WORDMARK.height) / WORDMARK.width },
+  when: 310,
 } as const;
 
 export type Shot = {

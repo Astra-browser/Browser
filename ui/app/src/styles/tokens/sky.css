@@ -2,6 +2,8 @@
    and what stands on it. Day stands over a light page and night
    over a dark one, whatever the theme; the sky brings its own light. */
 :root {
+  --universe-space: #03050b;
+  --universe-atmosphere: 0 -2px 7px #6acbff, 0 -4px 20px #1768ca;
   --sky-day-paper: #f7f7f8;
   --sky-day-shadow: rgb(18 48 112 / 22%);
   --sky-day-disc-fill: rgb(255 255 255 / 18%);

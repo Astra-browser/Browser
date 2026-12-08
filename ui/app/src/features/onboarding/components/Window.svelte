@@ -5,6 +5,16 @@
     ArrowRight02Icon,
     Briefcase02Icon,
     Folder01Icon,
+    Download01Icon,
+    Home01Icon,
+    Image02Icon,
+    Moon02Icon,
+    MoreHorizontalIcon,
+    MusicNote01Icon,
+    Note01Icon,
+    PrinterIcon,
+    PuzzleIcon,
+    ZzzIcon,
     Globe02Icon,
     Layers01Icon,
     PlusSignIcon,
@@ -16,8 +26,9 @@
   import * as m from "$shared/i18n/messages";
   import Icon from "$shared/ui/Icon";
   import { WORDMARK } from "$shared/lib/wordmark";
-  import { placeSky, SCENES, type Scene } from "$shared/sky";
-  import { NEWTAB, PAGE } from "../lib/camera";
+  import type { Scene } from "$shared/sky";
+  import Universe from "./Universe.svelte";
+  import { NEWTAB } from "../lib/camera";
   import type { Site } from "../lib/catalog";
   import Mark from "$shared/ui/BrandMark";
   import WorkCanvas from "./WorkCanvas.svelte";
@@ -32,6 +43,9 @@
     space,
     named = true,
     timed = true,
+    modern = false,
+    animated = true,
+    departing = false,
     element = $bindable(),
   }: {
     mode: "browse" | "work";
@@ -50,6 +64,9 @@
     /** Whether the new tab's name and its time line show. */
     named?: boolean;
     timed?: boolean;
+    modern?: boolean;
+    animated?: boolean;
+    departing?: boolean;
     element?: HTMLElement | undefined;
   } = $props();
 
@@ -67,7 +84,6 @@
   );
   const number = new Intl.NumberFormat();
 
-  const sky = placeSky(PAGE.width, NEWTAB.horizon);
   const letters =
     `scale(${NEWTAB.name.w / WORDMARK.width}) ` +
     `translate(${-WORDMARK.x} ${-WORDMARK.y}) scale(${WORDMARK.scaleX} ${WORDMARK.scaleY})`;
@@ -75,95 +91,151 @@
 
 <!-- The browser itself, drawn small from the same tokens it is built from:
      the window onboarding shows is the window it hands over to. -->
-<div class="window" data-mode={mode} bind:this={element} aria-hidden="true">
+<div class="window" data-mode={mode} data-modern={modern} bind:this={element} aria-hidden="true">
   <aside class="side">
-    <div class="browse">
-      <div class="top">
-        <span class="lights"><i></i><i></i><i></i></span>
-        <Icon icon={SidebarLeftIcon} size={14} />
-        <span class="gap"></span>
-        <Icon icon={ArrowLeft02Icon} size={14} />
-        <Icon icon={ArrowRight02Icon} size={14} />
-        <Icon icon={Refresh01Icon} size={14} />
-      </div>
-      {#if modes}<div class="modes">
-          <span class="on"><Icon icon={Globe02Icon} size={13} />{m.mode_browse()}</span>
-          <span><Icon icon={Briefcase02Icon} size={13} />{m.mode_work()}</span>
-        </div>{/if}
-      <div class="address">{m.search_web_short()}</div>
-      <div class="space">
-        <span>{space}</span><Icon icon={ArrowDown01Icon} size={11} strokeWidth={2} />
-        <span class="gap"></span>
-        <Icon icon={PlusSignIcon} size={14} />
-      </div>
-      {#if imported}
-        <div class="row folder" data-imported>
-          <Icon icon={Folder01Icon} size={14} />{m.onb_window_from({ browser: imported.from })}
+    {#if modern}
+      <div class="current-side" data-current-sidebar>
+        <div class="current-side-top">
+          <span class="gap"></span>
+          <Icon icon={MoreHorizontalIcon} size={17} />
+          <Icon icon={SidebarLeftIcon} size={17} />
         </div>
-        <div class="row quiet child">
-          {m.onb_window_bookmarks({ count: number.format(imported.bookmarks) })}
+        <div class="current-essentials" data-dock>
+          {#if sites.length === 0}
+            <span class="empty">{m.essential_drop_hint()}</span>
+          {:else}
+            {#each shown as site (site.id)}
+              <span class="tile site" data-kept={site.id}><Mark mark={site.mark} size={17} /></span>
+            {/each}
+            {#if more}<span class="tile count" data-kept-more>+{more}</span>{/if}
+          {/if}
         </div>
-      {/if}
-      <div class="row current"><Icon icon={Globe02Icon} size={14} />{m.new_tab()}</div>
-      <div class="dock" data-dock>
-        <span class="avatar"><Icon icon={UserIcon} size={15} /></span>
-        <i class="rule"></i>
-        {#if sites.length === 0}<span class="empty">{m.essential_drop_hint()}</span>{/if}
-        {#each shown as site (site.id)}
-          <span class="tile site" data-kept={site.id}><Mark mark={site.mark} size={17} /></span>
-        {/each}
-        {#if more}<span class="tile count" data-kept-more>+{more}</span>{/if}
+        <span class="current-tabs-label">{m.open_tabs()}</span>
+        {#if imported}
+          <div class="row folder" data-imported>
+            <Icon icon={Folder01Icon} size={14} />{m.onb_window_from({ browser: imported.from })}
+          </div>
+        {/if}
+        <div class="row current"><Icon icon={Globe02Icon} size={14} />{m.new_tab()}</div>
+        <div class="row quiet"><Icon icon={PlusSignIcon} size={15} />{m.new_tab()}</div>
+        <span class="gap"></span>
+        <div class="space">
+          <span>{space}</span><Icon icon={ArrowDown01Icon} size={11} />
+          <span class="gap"></span><Icon icon={PlusSignIcon} size={15} />
+        </div>
+        <span class="avatar"><Icon icon={UserIcon} size={17} /></span>
+        <div class="current-tools">
+          {#each [MusicNote01Icon, Download01Icon, Image02Icon, Note01Icon, Layers01Icon, ZzzIcon, PuzzleIcon, Moon02Icon] as icon, index (index)}
+            <Icon {icon} size={17} />
+          {/each}
+        </div>
       </div>
-    </div>
+    {:else}
+      <div class="browse">
+        <div class="top">
+          <span class="lights"><i></i><i></i><i></i></span>
+          <Icon icon={SidebarLeftIcon} size={14} />
+          <span class="gap"></span>
+          <Icon icon={ArrowLeft02Icon} size={14} />
+          <Icon icon={ArrowRight02Icon} size={14} />
+          <Icon icon={Refresh01Icon} size={14} />
+        </div>
+        {#if modes}<div class="modes">
+            <span class="on"><Icon icon={Globe02Icon} size={13} />{m.mode_browse()}</span>
+            <span><Icon icon={Briefcase02Icon} size={13} />{m.mode_work()}</span>
+          </div>{/if}
+        <div class="address">{m.search_web_short()}</div>
+        <div class="space">
+          <span>{space}</span><Icon icon={ArrowDown01Icon} size={11} strokeWidth={2} />
+          <span class="gap"></span>
+          <Icon icon={PlusSignIcon} size={14} />
+        </div>
+        {#if imported}
+          <div class="row folder" data-imported>
+            <Icon icon={Folder01Icon} size={14} />{m.onb_window_from({ browser: imported.from })}
+          </div>
+          <div class="row quiet child">
+            {m.onb_window_bookmarks({ count: number.format(imported.bookmarks) })}
+          </div>
+        {/if}
+        <div class="row current"><Icon icon={Globe02Icon} size={14} />{m.new_tab()}</div>
+        <div class="dock" data-dock>
+          <span class="avatar"><Icon icon={UserIcon} size={15} /></span>
+          <i class="rule"></i>
+          {#if sites.length === 0}<span class="empty">{m.essential_drop_hint()}</span>{/if}
+          {#each shown as site (site.id)}
+            <span class="tile site" data-kept={site.id}><Mark mark={site.mark} size={17} /></span>
+          {/each}
+          {#if more}<span class="tile count" data-kept-more>+{more}</span>{/if}
+        </div>
+      </div>
 
-    <div class="rail">
-      <span class="lights"><i></i><i></i><i></i></span>
-      <div class="rail-modes">
-        <span><Icon icon={Globe02Icon} size={12} /></span>
-        {#if modes}<span class="on"><Icon icon={Briefcase02Icon} size={12} /></span>{/if}
+      <div class="rail">
+        <span class="lights"><i></i><i></i><i></i></span>
+        <div class="rail-modes">
+          <span><Icon icon={Globe02Icon} size={12} /></span>
+          {#if modes}<span class="on"><Icon icon={Briefcase02Icon} size={12} /></span>{/if}
+        </div>
+        <span class="rail-icon"><Icon icon={Search01Icon} size={15} /></span>
+        <hr />
+        <span class="rail-icon"><Icon icon={Layers01Icon} size={15} /></span>
+        <span class="rail-icon current"><Icon icon={Globe02Icon} size={15} /></span>
+        <span class="rail-icon"><Icon icon={PlusSignIcon} size={15} /></span>
+        <span class="gap"></span>
+        {#each sites.slice(0, 3) as site (site.id)}
+          <span class="rail-disc"><Mark mark={site.mark} size={16} /></span>
+        {/each}
+        <span class="rail-disc"><Icon icon={UserIcon} size={14} /></span>
       </div>
-      <span class="rail-icon"><Icon icon={Search01Icon} size={15} /></span>
-      <hr />
-      <span class="rail-icon"><Icon icon={Layers01Icon} size={15} /></span>
-      <span class="rail-icon current"><Icon icon={Globe02Icon} size={15} /></span>
-      <span class="rail-icon"><Icon icon={PlusSignIcon} size={15} /></span>
-      <span class="gap"></span>
-      {#each sites.slice(0, 3) as site (site.id)}
-        <span class="rail-disc"><Mark mark={site.mark} size={16} /></span>
-      {/each}
-      <span class="rail-disc"><Icon icon={UserIcon} size={14} /></span>
-    </div>
+    {/if}
   </aside>
 
   <main class="pane">
     <!-- The new tab as it opens: the sky, the field hanging in its notch,
          the name low in the sky and the time under it. -->
-    <div class="newtab" data-sky={scene}>
-      <div
-        class="sky"
-        style:background-image={`url("${SCENES[scene]}")`}
-        style:background-size={`${sky.w}px ${sky.h}px`}
-        style:background-position={`${sky.x}px ${sky.y}px`}
-      ></div>
-      <div
-        class="search"
-        style:width={`${NEWTAB.notch.width}px`}
-        style:height={`${NEWTAB.notch.height}px`}
-      >
-        <Icon icon={Search01Icon} size={13} />{m.search_web_short()}
+    {#if modern}
+      <div class="current-stage" data-current-stage>
+        <div class="current-toolbar">
+          <Icon icon={ArrowLeft02Icon} size={16} />
+          <Icon icon={ArrowRight02Icon} size={16} />
+          <Icon icon={Refresh01Icon} size={16} />
+          <Icon icon={Home01Icon} size={16} />
+          <Icon icon={PrinterIcon} size={16} />
+          <div class="current-address">{m.search_web_short()}</div>
+        </div>
+        <div class="current-page">
+          <div class="current-command">
+            <img src={`${import.meta.env.BASE_URL}astra-symbol.svg`} alt="" />
+            <div class="current-field">
+              <Icon icon={Search01Icon} size={18} />{m.search_web_short()}
+            </div>
+          </div>
+        </div>
+        {#if departing}<div class="departure"><Universe /></div>{/if}
       </div>
-      <svg
-        class="mark"
-        data-shown={named}
-        style:left={`${NEWTAB.name.x}px`}
-        style:top={`${NEWTAB.name.y}px`}
-        style:width={`${NEWTAB.name.w}px`}
-        style:height={`${NEWTAB.name.h}px`}><path d={WORDMARK.d} transform={letters} /></svg
-      >
-      <p class="when" data-shown={timed} style:top={`${NEWTAB.when}px`}>
-        <b>{time}</b><span>{day}</span>
-      </p>
-    </div>
+    {:else}
+      <div class="newtab" data-sky={scene}>
+        <Universe active={animated} />
+        <div
+          class="search"
+          style:width={`${NEWTAB.notch.width}px`}
+          style:height={`${NEWTAB.notch.height}px`}
+        >
+          <Icon icon={Search01Icon} size={13} />{m.search_web_short()}
+        </div>
+        <svg
+          class="mark"
+          data-shown={named}
+          style:left={`${NEWTAB.name.x}px`}
+          style:top={`${NEWTAB.name.y}px`}
+          style:width={`${NEWTAB.name.w}px`}
+          style:height={`${NEWTAB.name.h}px`}><path d={WORDMARK.d} transform={letters} /></svg
+        >
+        <p class="when" data-shown={timed} style:top={`${NEWTAB.when}px`}>
+          <b>{time}</b><span>{day}</span>
+        </p>
+      </div>
+    {/if}
     <div class="work">
       {#if mode === "work"}<WorkCanvas {playing} />{/if}
     </div>
@@ -507,12 +579,6 @@
     opacity: 1;
   }
 
-  .sky {
-    position: absolute;
-    inset: 0;
-    background-repeat: no-repeat;
-  }
-
   .search {
     position: absolute;
     inset-block-start: 0;
@@ -583,6 +649,155 @@
   :is(.mark, .when)[data-shown="false"] {
     opacity: 0;
     transition-duration: 360ms;
+  }
+
+  .window[data-modern="true"] {
+    background: var(--layout-chrome, var(--color-chrome));
+  }
+
+  .current-side {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    block-size: 100%;
+  }
+
+  .current-side-top {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    block-size: 34px;
+    padding-inline: 8px;
+    color: var(--color-muted);
+  }
+
+  .current-essentials {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 52px;
+    padding-block: 5px 10px;
+  }
+
+  .current-essentials .empty {
+    inline-size: 100%;
+    block-size: 48px;
+    border-radius: var(--layout-card-radius, var(--radius-card));
+  }
+
+  .current-essentials .tile {
+    flex: 1;
+  }
+
+  .current-tabs-label {
+    padding-inline: 9px;
+    color: var(--color-faint);
+    font-size: 11px;
+  }
+
+  .current-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 4px 5px;
+    margin-block-start: 4px;
+    border-block-start: 1px solid var(--color-border);
+    color: var(--color-muted);
+  }
+
+  .window[data-modern="true"] .pane {
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .current-stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    block-size: 100%;
+    gap: 5px;
+  }
+
+  .departure {
+    position: absolute;
+    inset: 0;
+    animation: departure-in 700ms var(--ease-out) both;
+  }
+
+  @keyframes departure-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  .current-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    block-size: 36px;
+    padding-inline: 8px;
+    color: var(--color-muted);
+  }
+
+  .current-address {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    block-size: 30px;
+    margin-inline-start: 3px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-capsule);
+    background: var(--layout-surface, var(--color-address));
+    color: var(--color-label-secondary);
+    font-size: 11px;
+  }
+
+  .current-page {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    border-radius: var(--content-radius);
+    background: var(--layout-page, var(--color-page));
+    box-shadow: inset 0 0 0 0.5px var(--color-border);
+  }
+
+  .current-command {
+    display: grid;
+    justify-items: center;
+    gap: 26px;
+    inline-size: 80%;
+    transform: translateY(-15px);
+  }
+
+  .current-command img {
+    inline-size: 58px;
+    block-size: 58px;
+    opacity: 0.23;
+  }
+
+  :global([data-theme="dark"]) .current-command img {
+    filter: invert(1);
+  }
+
+  .current-field {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    inline-size: 100%;
+    min-block-size: 64px;
+    box-sizing: border-box;
+    padding-inline: 22px;
+    border: 1px solid var(--layout-edge, var(--color-border));
+    border-radius: var(--layout-card-radius, var(--radius-card));
+    background: var(--layout-surface, var(--color-card));
+    box-shadow: var(--shadow-card);
+    color: var(--color-muted);
+    font-size: 14px;
   }
 
   @keyframes row-in {
