@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 @import "./tokens/layout-light.css";
+@import "./tokens/layout-dark.css";
 
 :root[data-ui-layout="new"] {
   --layout-font: var(--font-system);
@@ -19,12 +20,6 @@
     color-mix(in srgb, var(--layout-chrome) 89%, var(--color-accent)),
     var(--layout-chrome) 74%
   );
-}
-
-:root[data-ui-layout="new"][data-theme="dark"]:not([data-palette]) {
-  --layout-page: var(--gray-800);
-  --layout-chrome: var(--gray-750);
-  --layout-surface: var(--gray-700);
 }
 
 :root[data-ui-layout="new"][data-code-font="system"] {
@@ -325,115 +320,150 @@
   }
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .shell[data-caption] {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .shell[data-caption] {
   background: var(--shell-ground);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .shell .browser-sidebar[data-hidden] {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .shell
+  .browser-sidebar[data-hidden] {
   background: var(--layout-surface);
   box-shadow: var(--shadow-menu);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .sidebar-browser-column {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .sidebar-browser-column {
   --row-hover: color-mix(in srgb, var(--color-text) 4%, transparent);
   --row-active: var(--layout-selection);
   --row-rim: var(--shadow-raise), inset 0 0 0 1px var(--layout-selection-edge);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .essential > button[data-plate] {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .essential
+  > button[data-plate] {
   border-color: var(--layout-edge);
   background: var(--layout-tile);
   box-shadow: var(--shadow-raise);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .essential > button[data-plate]:hover,
-:root[data-ui-layout="new"][data-theme="light"]
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .essential
+  > button[data-plate]:hover,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
   .essential
   > button[data-plate][aria-current="page"] {
   background: var(--layout-surface);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .content-bar {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .content-bar {
   box-shadow:
     var(--shadow-card),
     inset 0 -1px var(--layout-edge);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .address-field {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .address-field {
   box-shadow: var(--shadow-raise);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .address-field:focus-within {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .address-field:focus-within {
   box-shadow: var(--shadow-field-focus);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .newtab[data-command-card] .field {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .newtab[data-command-card]
+  .field {
   font-family: var(--font-sans);
   border-color: var(--layout-edge);
   background: var(--layout-surface);
   box-shadow:
     var(--shadow-float),
-    inset 0 1px 0 var(--white-a85);
+    inset 0 1px 0 var(--layout-card-highlight, var(--white-a85));
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .newtab[data-command-card] .field:focus-within {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .newtab[data-command-card]
+  .field:focus-within {
   border-color: var(--layout-focus-edge);
   box-shadow: var(--shadow-float), var(--shadow-field-focus);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .newtab .emblem img {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .newtab .emblem img {
   opacity: 0.3;
 }
 
-:root[data-ui-layout="new"][data-theme="light"]
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
   .settings-nav-item[data-plate][aria-current="page"] {
   background: var(--layout-surface);
   box-shadow: var(--shadow-raise);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .settings-page .ui-settings-group,
-:root[data-ui-layout="new"][data-theme="light"] .settings-callout {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-page
+  .ui-settings-group,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .settings-callout {
   background: var(--layout-surface);
   box-shadow: var(--shadow-card);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .settings-page .ui-settings-section > h2,
-:root[data-ui-layout="new"][data-theme="light"] .settings-navigation-list .settings-nav-group h2 {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-page
+  .ui-settings-section
+  > h2,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-navigation-list
+  .settings-nav-group
+  h2 {
   color: var(--color-muted);
   font-weight: 600;
 }
 
 /* The task and note stages are sheets: the column beside them stays on the
    page tone, so the working surface reads as the paper you are writing on. */
-:root[data-ui-layout="new"][data-theme="light"] .task-page .page-stage,
-:root[data-ui-layout="new"][data-theme="light"] .notes-page .notes-stage {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .task-page .page-stage,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .notes-page .notes-stage {
   background: var(--layout-surface);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] [data-page="extensions"] :is(.catalog, .group),
-:root[data-ui-layout="new"][data-theme="light"] [data-page="time"] :is(.controls, section.card),
-:root[data-ui-layout="new"][data-theme="light"] :is(.notes-page, .task-page) {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  [data-page="extensions"]
+  :is(.catalog, .group),
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  [data-page="time"]
+  :is(.controls, section.card),
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(.notes-page, .task-page) {
   box-shadow: var(--shadow-card);
 }
 
-:root[data-ui-layout="new"][data-theme="light"]
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
   :is(.shell-menu, .ui-menu, .prompt-sheet, [data-astra-page-dialog]),
-:root[data-ui-layout="new"][data-theme="light"] [data-launcher-overlay] [role="dialog"] {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  [data-launcher-overlay]
+  [role="dialog"] {
   box-shadow: var(--shadow-menu);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] :is(.download-card, .pdf-fallback, .private-bar) {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(.download-card, .pdf-fallback, .private-bar) {
   box-shadow: var(--shadow-card);
 }
 
-:root[data-ui-layout="new"][data-theme="light"] :is(input, textarea)::placeholder {
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(input, textarea)::placeholder {
   color: var(--color-muted);
   opacity: 1;
 }
 
-:root[data-ui-layout="new"][data-theme="light"] .browser-sidebar [data-under-panel],
-:root[data-ui-layout="new"][data-theme="light"]
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .browser-sidebar
+  [data-under-panel],
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
   .browser-sidebar:has(.sidebar-softens[data-open="true"])
   [data-under-panel] {
   opacity: 1;
+}
+
+:root[data-ui-layout="new"][data-theme="dark"] .newtab .emblem img {
+  filter: invert(1);
+  opacity: 0.38;
 }

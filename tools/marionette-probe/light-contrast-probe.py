@@ -2,11 +2,12 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-"""Check light surfaces, rendered contrast, focus and theme switching."""
+"""Check themed surfaces, rendered contrast, focus and theme switching."""
 
 import base64
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -15,6 +16,7 @@ layout = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(layout)
 
 CONTRAST = """
+    const ground = arguments[0] ?? '#e2e8f0';
     const canvas = d.createElement('canvas');
     canvas.width = canvas.height = 1;
     const context = canvas.getContext('2d');
@@ -47,7 +49,7 @@ CONTRAST = """
     }
     const surfaces = ['--layout-chrome', '--layout-page', '--layout-surface', '--layout-toolbar']
       .map(name => ({name, color: token(name)}));
-    surfaces.push({name: 'gradient foot', color: rgba('#e2e8f0')});
+    surfaces.push({name: 'gradient foot', color: rgba(ground)});
     const text = ['--color-text', '--color-label-secondary', '--color-muted', '--color-faint']
       .flatMap(name => surfaces.map(bg => ({name: name + ' on ' + bg.name,
         ratio: contrast(token(name), bg.color)})));
@@ -59,7 +61,7 @@ CONTRAST = """
       .map(icon => {
         const chain = [];
         for (let el = icon; el; el = el.parentElement) chain.unshift(el);
-        let bg = rgba('#e2e8f0'), opacity = 1;
+        let bg = rgba(ground), opacity = 1;
         for (const el of chain) {
           const css = d.defaultView.getComputedStyle(el);
           bg = over(rgba(css.backgroundColor), bg);
@@ -68,12 +70,12 @@ CONTRAST = """
         const color = rgba(d.defaultView.getComputedStyle(icon).color);
         color[3] *= opacity;
         return {name: icon.closest('button')?.getAttribute('aria-label') ?? 'utility icon',
-          ratio: contrast(color, bg)};
+          ratio: contrast(color, bg), background: bg, foreground: color, opacity};
       });
     function renderedContrast(element, foreground) {
       const chain = [];
       for (let el = element; el; el = el.parentElement) chain.unshift(el);
-      let bg = rgba('#e2e8f0'), opacity = 1;
+      let bg = rgba(ground), opacity = 1;
       for (const el of chain) {
         const css = d.defaultView.getComputedStyle(el);
         bg = over(rgba(css.backgroundColor), bg);
@@ -112,23 +114,23 @@ def capture(session, path):
         session.cmd("WebDriver:TakeScreenshot", {"full": False})["value"]))
 
 
-def main():
+def main(theme="light"):
     layout.astra_env.require()
-    output = Path(__file__).resolve().parents[2] / "out" / "light-neutral"
+    output = Path(__file__).resolve().parents[2] / "out" / f"{theme}-neutral"
     output.mkdir(parents=True, exist_ok=True)
     with layout.test_profile(layout="new") as (profile, port):
         with layout.launch(profile, port) as session:
             session.js("""
-                return Services.astraHost.Settings.set({key:'appearance.theme',value:'light'});
-            """)
+                return Services.astraHost.Settings.set({key:'appearance.theme',value:arguments[0]});
+            """, [theme])
             session.js("""
                 return Services.astraHost.Settings.set({key:'ui.reduce-motion',value:'true'});
             """)
-            layout.wait_for("the neutral light theme is active", lambda: layout.app(session, """
-                return d.documentElement.dataset.theme === 'light' &&
+            layout.wait_for(f"the neutral {theme} theme is active", lambda: layout.app(session, """
+                return d.documentElement.dataset.theme === arguments[0] &&
                   !d.documentElement.hasAttribute('data-palette') &&
                   !!d.querySelector('.newtab[data-command-card]');
-            """))
+            """, theme))
             layout.wait_for("raised surfaces have distinct tones and shadows", lambda: layout.app(
                 session, """
                 const css = d.defaultView.getComputedStyle;
@@ -142,7 +144,26 @@ def main():
                             lambda: layout.app(session, """
                 return d.documentElement.dataset.reduceMotion === 'true';
             """))
-            report = layout.app(session, CONTRAST)
+            layout.wait_for("theme colors and the selected tab finish transitioning",
+                            lambda: layout.app(session, """
+                const field = d.querySelector('.address-field');
+                const tab = d.querySelector('.browse-tab[data-selected="true"]');
+                if (!field || !tab) return false;
+                const probe = d.createElement('span');
+                probe.style.display = 'none';
+                probe.style.backgroundColor = 'var(--color-address)';
+                probe.style.color = 'var(--color-text)';
+                tab.append(probe);
+                const expectedText = d.defaultView.getComputedStyle(probe).color;
+                field.append(probe);
+                const expectedField = d.defaultView.getComputedStyle(probe).backgroundColor;
+                probe.remove();
+                return d.defaultView.getComputedStyle(field).backgroundColor === expectedField &&
+                  d.defaultView.getComputedStyle(tab).color === expectedText &&
+                  Number(d.defaultView.getComputedStyle(tab).opacity) === 1;
+            """))
+            report = layout.app(session, CONTRAST, "#e2e8f0" if theme == "light" else "#303a47")
+            capture(session, output / "browser.png")
             (output / "contrast.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
             for group, minimum in (("text", 4.5), ("icons", 3), ("renderedText", 4.5), ("placeholders", 4.5), ("focus", 3)):
                 assert report[group], f"no {group} sampled"
@@ -160,7 +181,7 @@ def main():
                 const group = d.querySelector('.ui-settings-group');
                 return !!group && d.defaultView.getComputedStyle(group).boxShadow !== 'none';
             """))
-            settings = layout.app(session, CONTRAST)
+            settings = layout.app(session, CONTRAST, "#e2e8f0" if theme == "light" else "#303a47")
             (output / "settings-contrast.json").write_text(
                 json.dumps(settings, indent=2), encoding="utf-8")
             for group in ("renderedText", "placeholders"):
@@ -187,10 +208,11 @@ def main():
                 return Services.astraHost.Settings.set({key:'ui.contrast',value:'false'});
             """)
             session.js("""
-                return Services.astraHost.Settings.set({key:'appearance.theme',value:'dark'});
-            """)
-            layout.wait_for("the theme switch still applies dark mode", lambda: layout.app(
-                session, "return d.documentElement.dataset.theme === 'dark';"))
+                return Services.astraHost.Settings.set({key:'appearance.theme',value:arguments[0]});
+            """, ["dark" if theme == "light" else "light"])
+            layout.wait_for("the theme switch still applies the other appearance", lambda: layout.app(
+                session, "return d.documentElement.dataset.theme === arguments[0];",
+                "dark" if theme == "light" else "light"))
             layout.choose_layout(session, "Old")
             layout.check_layout(session, "old", ".browser-sidebar", "astra")
             layout.choose_layout(session, "New")
@@ -199,4 +221,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main("dark" if "--dark" in sys.argv else "light"))
