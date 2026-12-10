@@ -21,6 +21,7 @@
     pageTab,
     extras,
     favorites,
+    spaceCreator = false,
   }: {
     pinned: SidebarEntry[];
     today: SidebarEntry[];
@@ -33,6 +34,7 @@
     /** Set beside the way to open a tab: pinned extensions. */
     extras?: Snippet | undefined;
     favorites?: Snippet | undefined;
+    spaceCreator?: boolean;
   } = $props();
 
   // Private browsing keeps one space, so it has no switcher.
@@ -82,7 +84,7 @@
 -->
 {#snippet spaceControls()}
   {#if spaced}
-    <SpaceBar {extras} />
+    <SpaceBar {extras} {spaceCreator} />
   {:else if extras}
     <div class="new-tab-slot" data-cascade style:--cascade={0}>
       {@render extras()}
@@ -90,7 +92,7 @@
   {/if}
 {/snippet}
 
-{#if !favorites}{@render spaceControls()}{/if}
+{@render spaceControls()}
 
 <div
   bind:this={stage}
@@ -151,8 +153,6 @@
     {#if peeking && after}<SpacePeek space={after} side="next" />{/if}
   </div>
 </div>
-
-{#if favorites}{@render spaceControls()}{/if}
 
 <style>
   /* The spaces side by side as one sheet; only the middle one is the list. */

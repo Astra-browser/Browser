@@ -976,6 +976,7 @@
               onSelect={selectTab}
               activeId={shownActiveId}
               favorites={newLayout && !incognito && !inWork ? pinnedSites : undefined}
+              spaceCreator={newLayout}
             >
               {#snippet pageTab()}{#if pageTabRow}<PageTabRow
                     tab={pageTabRow}

@@ -14,7 +14,8 @@
   import { SpaceFlow } from "../lib/space-flow.svelte";
 
   /** What the browser sets beside the plus: pinned extensions. */
-  let { extras }: { extras?: Snippet | undefined } = $props();
+  let { extras, spaceCreator = false }: { extras?: Snippet | undefined; spaceCreator?: boolean } =
+    $props();
 
   // The switcher loads the first time the chip is approached or opened, and
   // stays, so reopening is the panel's motion alone.
@@ -26,8 +27,11 @@
 
   let panel = $state<HTMLElement>();
   let chip = $state<HTMLButtonElement>();
+  let creator = $state<HTMLButtonElement>();
+  let fromCreator = false;
   const flow = new SpaceFlow((restore) => {
-    if (restore) chip?.focus();
+    if (restore) (fromCreator ? creator : chip)?.focus();
+    fromCreator = false;
   });
   /** A space with no mark of its own wears the first site it holds. */
   const activePreview = $derived(flow.active?.previews.find((ref) => ref !== null) ?? null);
@@ -46,7 +50,14 @@
     if (!flow.open) return;
     const outside = (event: PointerEvent) => {
       const target = event.target;
-      if (!(target instanceof Node) || !(panel?.contains(target) || chip?.contains(target)))
+      if (
+        !(target instanceof Node) ||
+        !(
+          panel?.contains(target) ||
+          chip?.contains(target) ||
+          (spaceCreator && creator?.contains(target))
+        )
+      )
         flow.dismiss();
     };
     const away = () => flow.dismiss();
@@ -68,8 +79,7 @@
 </script>
 
 <!--
-  The head of the tab list names the space it holds: its name, with its mark
-  when it has one, opens the switcher, and the plus opens a tab in it.
+  The space name opens the switcher. New layout creates a space from the plus.
 -->
 <div class="space-bar" data-cascade data-under-panel style:--cascade={0} role="presentation">
   <button
@@ -82,7 +92,11 @@
     data-state={flow.open ? "open" : "closed"}
     onpointerenter={load}
     onfocus={load}
-    onclick={() => (flow.open ? flow.dismiss() : flow.show())}
+    onclick={() => {
+      fromCreator = false;
+      if (flow.open) flow.dismiss();
+      else flow.show();
+    }}
   >
     {#if flow.active}
       {#if flow.active.icon}
@@ -106,10 +120,21 @@
     {@render extras?.()}
     <button
       type="button"
-      class="space-new-tab"
-      title={m.new_tab()}
-      aria-label={m.new_tab()}
-      onclick={tabs.open}><Icon icon={Add01Icon} size={16} /></button
+      bind:this={creator}
+      class="space-add"
+      class:space-new-tab={!spaceCreator}
+      class:space-new-space={spaceCreator}
+      title={spaceCreator ? m.space_new() : m.new_tab()}
+      aria-label={spaceCreator ? m.space_new() : m.new_tab()}
+      aria-haspopup={spaceCreator ? "dialog" : undefined}
+      disabled={spaceCreator && flow.making !== null}
+      onclick={() => {
+        if (spaceCreator) {
+          fromCreator = true;
+          flow.show();
+          void flow.make();
+        } else void tabs.open();
+      }}><Icon icon={Add01Icon} size={16} /></button
     >
   </div>
   <div
@@ -199,7 +224,7 @@
     margin-inline-start: auto;
   }
 
-  .space-new-tab {
+  .space-add {
     display: grid;
     flex: none;
     width: var(--control-height);
@@ -217,14 +242,14 @@
       scale var(--motion-slow) var(--ease-spring);
   }
 
-  .space-new-tab:hover,
-  .space-new-tab:focus-visible {
+  .space-add:hover,
+  .space-add:focus-visible {
     outline: none;
     background: var(--row-hover);
     color: var(--color-text);
   }
 
-  .space-new-tab:active {
+  .space-add:active {
     scale: 0.92;
   }
 
