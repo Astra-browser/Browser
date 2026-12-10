@@ -123,6 +123,19 @@
 
 <SettingsGroup title={m.settings_newtab_content()}>
   <SettingsRow
+    settingId="ntp.sail-motion"
+    title={m.ntp_sail_motion()}
+    description={m.ntp_sail_motion_help()}
+  >
+    <Switch
+      label={m.ntp_sail_motion()}
+      labelHidden
+      checked={preferences.value("ui.newtab-sail-motion") !== "false"}
+      disabled={busy}
+      onchange={(v) => set("ui.newtab-sail-motion", String(v))}
+    />
+  </SettingsRow>
+  <SettingsRow
     settingId="ntp.wordmark"
     title={m.ntp_wordmark()}
     description={m.ntp_wordmark_help()}

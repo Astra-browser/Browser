@@ -251,6 +251,12 @@ export const fields = {
     ],
   },
   "ntp.dim": { section: "newtab", label: m.ntp_dim, description: m.ntp_dim_help, initial: false },
+  "ntp.sail-motion": {
+    section: "newtab",
+    label: m.ntp_sail_motion,
+    description: m.ntp_sail_motion_help,
+    initial: true,
+  },
   "ntp.wordmark": {
     section: "newtab",
     label: m.ntp_wordmark,

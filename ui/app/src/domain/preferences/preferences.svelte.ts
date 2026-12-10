@@ -23,6 +23,7 @@ const defaults = {
   "ui.newtab-background": "layout",
   "ui.newtab-image": "",
   "ui.newtab-dim": "false",
+  "ui.newtab-sail-motion": "true",
   "ui.newtab-wordmark": "layout",
   "ui.newtab-trackers": "layout",
   "ui.newtab-focus": "layout",

@@ -37,6 +37,7 @@
     type Scene,
   } from "$shared/sky";
   import NewTabAccount from "./NewTabAccount.svelte";
+  import SailingEmblem from "./SailingEmblem.svelte";
 
   let {
     search,
@@ -389,7 +390,7 @@
 
   {#if newLayout && !incognito && !showWordmark && !showClock && !showGreeting}
     <div class="emblem" aria-hidden="true" style:top={`${page.field.y - 89}px`}>
-      <img src={`${import.meta.env.BASE_URL}astra-symbol.svg`} alt="" />
+      <SailingEmblem enabled={preferences.value("ui.newtab-sail-motion") !== "false"} />
     </div>
   {/if}
 
@@ -741,12 +742,6 @@
     pointer-events: none;
   }
 
-  .emblem img {
-    inline-size: 72px;
-    block-size: 72px;
-    opacity: 0.23;
-  }
-
   .private-info {
     position: absolute;
     inset-inline: max(16px, calc((100% - 420px) / 2));
@@ -764,10 +759,6 @@
 
   .private-info p {
     margin: 3px 0 0;
-  }
-
-  :global([data-theme="dark"]) .emblem img {
-    filter: invert(1);
   }
 
   /* The search fills the box the page gives it. */

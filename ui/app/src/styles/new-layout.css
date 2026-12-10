@@ -410,10 +410,6 @@
   box-shadow: var(--shadow-float), var(--shadow-field-focus);
 }
 
-:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .newtab .emblem img {
-  opacity: 0.3;
-}
-
 :root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
   .settings-nav-item[data-plate][aria-current="page"] {
   background: var(--layout-surface);
@@ -484,9 +480,4 @@
   .browser-sidebar:has(.sidebar-softens[data-open="true"])
   [data-under-panel] {
   opacity: 1;
-}
-
-:root[data-ui-layout="new"][data-theme="dark"] .newtab .emblem img {
-  filter: invert(1);
-  opacity: 0.38;
 }

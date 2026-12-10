@@ -3930,6 +3930,8 @@
   "ntp_image_failed": "Choose an image that Astra can open.",
   "ntp_dim": "Dim",
   "ntp_dim_help": "Darken the image to make text easier to read.",
+  "ntp_sail_motion": "Animate the sail",
+  "ntp_sail_motion_help": "Gently sail on New Tab. Hover to scatter the pieces and move away to bring them home. Respects reduced motion.",
   "ntp_wordmark": "Wordmark",
   "ntp_wordmark_help": "Show the big Astra name.",
   "ntp_figures": "Figures",
