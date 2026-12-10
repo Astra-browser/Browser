@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import SailWeatherCity from "../SailWeatherCity.svelte";
   import { tabs } from "$domain/tabs";
   import { commands } from "$shared/ipc/bindings";
   import { retryImage } from "$session/newtab-background.svelte";
@@ -122,6 +123,7 @@
 </SettingsGroup>
 
 <SettingsGroup title={m.settings_newtab_content()}>
+  <SailWeatherCity />
   <SettingsRow
     settingId="ntp.sail-motion"
     title={m.ntp_sail_motion()}

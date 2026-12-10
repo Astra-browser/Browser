@@ -390,7 +390,10 @@
 
   {#if newLayout && !incognito && !showWordmark && !showClock && !showGreeting}
     <div class="emblem" aria-hidden="true" style:top={`${page.field.y - 89}px`}>
-      <SailingEmblem enabled={preferences.value("ui.newtab-sail-motion") !== "false"} />
+      <SailingEmblem
+        enabled={preferences.value("ui.newtab-sail-motion") !== "false"}
+        place={preferences.value("ui.newtab-weather-place")}
+      />
     </div>
   {/if}
 

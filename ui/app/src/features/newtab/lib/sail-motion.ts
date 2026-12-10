@@ -15,12 +15,31 @@ export function sailMotion(svg: SVGSVGElement, settled: () => void) {
       const css = getComputedStyle(piece);
       return { transform: css.transform, opacity: css.opacity };
     });
+    const canvas = svg.closest(".newtab")?.getBoundingClientRect();
+    const screen = svg.getScreenCTM();
     cancel();
     const current = epoch;
     animations = pieces.map((piece, index) => {
       const spec = SAIL_PIECES[index];
       if (!spec) throw new Error("Sail piece geometry is missing");
-      const transform = `translate(${spec.x}px, ${spec.y}px) rotate(${spec.turn}deg) scale(.72)`;
+      let x = spec.x,
+        y = spec.y;
+      if (canvas && screen && canvas.width > 320 && canvas.height > 320) {
+        const rank = index - Number(index > 2) - Number(index > 5);
+        const target = new DOMPoint(
+          canvas.left +
+            40 +
+            (((rank % 4) + 0.5) / 4) * (canvas.width - 80) +
+            Math.sin(rank * 2.4) * 12,
+          canvas.top +
+            40 +
+            ((Math.floor(rank / 4) + 0.5) / 4) * (canvas.height - 80) +
+            Math.cos(rank * 2.4) * 12,
+        ).matrixTransform(screen.inverse());
+        x = target.x - spec.centerX;
+        y = target.y - spec.centerY;
+      }
+      const transform = `translate(${x}px, ${y}px) rotate(${spec.turn}deg) scale(.72)`;
       const keyframes = scatter
         ? [starts[index]!, { transform, opacity: 0.3 }]
         : [

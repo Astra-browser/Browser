@@ -98,6 +98,11 @@ check("sail motion persists in the profile", values.get("astra.settings.ui.newta
 check("sail motion reads back", (await read("ui.newtab-sail-motion")) === "false");
 check("sail motion can be re-enabled", (await write("ui.newtab-sail-motion", "true")).accepted);
 check("sail motion enabled reads back", (await read("ui.newtab-sail-motion")) === "true");
+const weatherPlace = JSON.stringify({ name: "Berlin", latitude: 52.52, longitude: 13.4, country: "DE" });
+check("the weather city is saved through settings", (await write("ui.newtab-weather-place", weatherPlace)).accepted);
+check("the weather city reads back unchanged", (await read("ui.newtab-weather-place")) === weatherPlace);
+check("the weather city is stored in the profile", values.get("astra.settings.ui.newtab-weather-place") === weatherPlace);
+check("the weather city can be cleared", (await write("ui.newtab-weather-place", "")).accepted && (await read("ui.newtab-weather-place")) === "");
 check("default camera permission is Ask", (await read("privacy.camera")) === "Ask");
 check("default default-zoom is 100%", (await read("zoom.default")) === "100");
 // Astra ships "put inactive tabs to sleep" on; Firefox's Linux default for

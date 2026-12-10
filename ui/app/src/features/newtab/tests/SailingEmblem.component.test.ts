@@ -75,3 +75,27 @@ test("idle sailing schedules no JavaScript animation frames or intervals", async
   expect(frame).not.toHaveBeenCalled();
   expect(interval).not.toHaveBeenCalled();
 });
+
+test("visible jigsaw pieces scatter around all four sides of the sail", async () => {
+  const screen = await render(SailingEmblem);
+  const host = screen.container.querySelector("[data-sail]")!;
+  await expect.poll(() => host.getAttribute("data-running")).toBe("true");
+  const svg = host.querySelector("svg")!;
+  const center = new DOMPoint(128, 126).matrixTransform(svg.getScreenCTM()!);
+  pointer(host, "pointerenter");
+  await expect.poll(() => host.getAttribute("data-phase")).toBe("scattered");
+  const pieces = [...host.querySelectorAll<SVGGElement>("[data-sail-piece]")];
+  await Promise.all(pieces.flatMap((piece) => piece.getAnimations().map((a) => a.finished)));
+  const positions = pieces
+    .filter((piece) => ![2, 5].includes(Number(piece.dataset.sailPiece)))
+    .map((piece) => {
+      const index = Number(piece.dataset.sailPiece);
+      return new DOMPoint(93 + (index % 3) * 36, 36 + Math.floor(index / 3) * 36).matrixTransform(
+        piece.getScreenCTM()!,
+      );
+    });
+  expect(positions.filter((p) => p.x > center.x + 16).length).toBeGreaterThanOrEqual(3);
+  expect(positions.filter((p) => p.x < center.x - 16).length).toBeGreaterThanOrEqual(3);
+  expect(positions.filter((p) => p.y > center.y + 16).length).toBeGreaterThanOrEqual(3);
+  expect(positions.filter((p) => p.y < center.y - 16).length).toBeGreaterThanOrEqual(3);
+});

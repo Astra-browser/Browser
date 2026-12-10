@@ -27,13 +27,16 @@ export const SAIL_PIECES = Array.from({ length: 18 }, (_, index) => {
     edge(x, y + 36, 0, -36, col ? -vertical(col) : 0) +
     " Z";
   const order = (index * 7) % 18;
-  const angle = index * 2.39996;
+  const rank = index - Number(index > 2) - Number(index > 5);
+  const angle = (rank / 16) * Math.PI * 2 + Math.sin(rank * 2.4) * 0.15;
   return {
     index,
     clip,
     order,
-    x: Math.cos(angle) * (65 + (index % 4) * 15),
-    y: Math.sin(angle) * (45 + (index % 3) * 16),
+    centerX: x + 18,
+    centerY: y + 18,
+    x: 128 - (x + 18) + Math.cos(angle) * (85 + ((rank * 13) % 9) * 17),
+    y: 126 - (y + 18) + Math.sin(angle) * (80 + ((rank * 7) % 9) * 17),
     turn: (index % 2 ? 1 : -1) * (40 + index * 13),
   };
 });

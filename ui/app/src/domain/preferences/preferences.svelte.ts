@@ -24,6 +24,7 @@ const defaults = {
   "ui.newtab-image": "",
   "ui.newtab-dim": "false",
   "ui.newtab-sail-motion": "true",
+  "ui.newtab-weather-place": "",
   "ui.newtab-wordmark": "layout",
   "ui.newtab-trackers": "layout",
   "ui.newtab-focus": "layout",
