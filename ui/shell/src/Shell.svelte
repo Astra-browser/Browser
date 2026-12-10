@@ -12,6 +12,12 @@
   import { slotStateFor } from "./content/slot-state.js";
   import { stageRectOf, stageStateFor, stageStyle } from "./content/stage-rect.js";
   import { installPrintPanel } from "./content/print-panel.js";
+  import { createThemeReveal } from "./frame/theme-reveal.js";
+  import { runTabContextAction } from "./tabs/context-actions.js";
+  import { createScreenshotPanel } from "./content/screenshot-panel.js";
+  import { createHomeInspector } from "./content/home-inspector.js";
+  import { saveHomeDocument } from "./content/save-document.js";
+  import "./content/screenshot-panel.css";
   import "./content/print-panel.css";
   import "./urlbar.css";
   import "./frame/frame.css";
@@ -1315,9 +1321,42 @@
     const shellMenuApi = createShellMenu(win, {
       onClose: () => contentMenu?.release?.(),
     });
+    const themeReveal = createThemeReveal(win, frameRoot);
+    const screenshots = createScreenshotPanel(win, frameRoot);
+    const homeInspector = createHomeInspector(win, frameRoot);
+    const homeExport = new AbortController();
     const onWindowMenu = (event) => {
       const data = event?.data;
       if (!data || data.ns !== "astra-shell" || !fromApp(event)) return;
+      if (data.kind === "home-action") {
+        const browser = appApi?.element;
+        if (!browser?.contentDocument?.querySelector(".newtab")) return;
+        const task = data.id === "page.screenshot" ? screenshots.open(browser, data.rect)
+          : data.id === "page.devtools" ? Promise.resolve().then(() => homeInspector.open(browser))
+          : data.id === "page.save" ? saveHomeDocument(win, browser, homeExport.signal)
+          : ["page.save", "page.devtools"].includes(data.id)
+            ? runChromeAction(win, host, data.id, { browser }) : Promise.reject();
+        void task.then((result) => {
+          if (result?.accepted === false) host.emit?.("ui-command", "context.actionFailed");
+        }, () => host.emit?.("ui-command", "context.actionFailed"));
+        return;
+      }
+      if (data.kind === "tab-context-action") {
+        void runTabContextAction(win, host, data.action, data.id).then(
+          (result) => { if (!result.accepted) host.emit?.("ui-command", "context.actionFailed"); },
+          () => host.emit?.("ui-command", "context.actionFailed"),
+        );
+        return;
+      }
+      if (data.kind === "theme-reveal") {
+        if (!["light", "dark"].includes(data.value)) return;
+        void themeReveal.prepare(data.x, data.y, data.reduced === true).then(async (current) => {
+          if (!current) return;
+          const result = await host.Settings.set({ key: "appearance.theme", value: data.value });
+          if (result?.accepted === false) throw new Error("Theme refused");
+        }).catch(() => { themeReveal.dispose(); host.emit?.("ui-command", "context.actionFailed"); });
+        return;
+      }
       if (data.kind === "menu-open") {
         setMenuOpen(true);
         return;
@@ -1352,6 +1391,7 @@
         else frameRoot.style.removeProperty("--shell-app-ground-image");
         if (groundColor) frameRoot.style.setProperty("--shell-app-ground-color", groundColor);
         else frameRoot.style.removeProperty("--shell-app-ground-color");
+        themeReveal.reveal();
         if (win?.document?.documentElement) {
           win.document.documentElement.dataset.astraMaterial = material;
         }
@@ -1424,6 +1464,10 @@
     const onSizeMode = () => mirrorFullscreen(win.fullScreen === true);
     win.addEventListener("sizemodechange", onSizeMode);
     teardown = () => {
+      themeReveal.dispose();
+      screenshots.dispose();
+      homeInspector.dispose();
+      homeExport.abort();
       detachPrint();
       try {
         off();

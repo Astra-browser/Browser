@@ -11,6 +11,33 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+## Sidebar and home refinements (P7-T08, `feat/browser-layout`)
+
+The requested checklist is in `SIDEBAR_HOME_CHECKLIST.md`. The dock removes its
+duplicate Spaces entry and spaces its remaining icons. A window-owned snapshot
+reveals theme changes outward from the theme icon, with no capture under reduced
+motion. Native website color-scheme changes preserve typed drafts without a
+reload. Sidebar limit feedback animates only the divider and keeps native page
+geometry clamped. Home customization sits at bottom-right.
+
+Astra owns the home Save As, PNG screenshot preview/export, and DOM/styles
+inspector. HTML export uses Gecko persistence and an OS file chooser; no Firefox
+dialog or toolbox answers these home actions. Sidebar and tab menus use existing
+commands plus same-window shell actions for insertion, movement, unloading and
+duplicate cleanup. Selecting a different tab or space clears stale multi-selection.
+Empty New Tab closes have a bounded per-window hint because SessionStore omits
+them; website history remains with SessionStore, private closes retain no hint,
+and window teardown clears hints. See D-104.
+
+Windows verification: 56 packaged-browser checks, 36 component tests, three
+selection unit tests, 104 shell tests, and 83 contract suites passed with the
+existing sidecar fixture skipped. Native PNG and HTML saves use real capture,
+encoding, persistence and files, with only OS picker results substituted.
+Physical file-chooser interaction and non-Windows qualification remain untested.
+Typecheck, targeted lint/style checks, no-any, brand lint and state checks pass.
+The full comment-rules scan still reports generated i18n output; those ignored
+generated files are outside this change.
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a

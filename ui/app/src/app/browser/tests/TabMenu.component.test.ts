@@ -86,10 +86,15 @@ test("a tab's right-click is Astra's menu, with rows the projection supports", a
     .poll(menuLabels)
     .toEqual([
       "New Tab",
+      "New Tab Above",
+      "New Tab Below",
       "Reload Tab",
       "Preview",
       "Copy Link",
       "Duplicate Tab",
+      "Unload Tab",
+      "Move Tab",
+      "Close Duplicate Tabs",
       "Add to Essentials",
       "Open in Split View",
       "Group with This Tab",

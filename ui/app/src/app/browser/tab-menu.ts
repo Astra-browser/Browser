@@ -62,11 +62,14 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
   const url = tab.url;
   const page = (tab.content ?? "web") === "web" && url !== null;
   const kept = tabs.isKept(id);
+  const newLayout = preferences.value("ui.layout") === "new";
   const muted = tab.audio?.muted ?? false;
   const others = tabs.profileSpaces().filter((space) => space.id !== tabs.activeSpaceId());
   const splitRow = splitAction(id);
   const rows: MenuItems = [
     { kind: "item", id: "tab.new", label: m.native_new_tab() },
+    { kind: "item", id: "tab.above", label: "New Tab Above" },
+    { kind: "item", id: "tab.below", label: "New Tab Below" },
     ...(page
       ? [
           { kind: "item" as const, id: "tab.reload", label: m.native_reload_tab() },
@@ -78,11 +81,31 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
     // caller was a probe. A split pane's own row is fine: the copy is a new
     // tab beside the view, not a third pane.
     { kind: "item", id: "tab.duplicate", label: m.native_duplicate_tab() },
+    ...(page && tab.availability?.state !== "sleeping"
+      ? [{ kind: "item" as const, id: "tab.unload", label: "Unload Tab" }]
+      : []),
+    { kind: "item", id: "tab.moveMenu", label: "Move Tab", hint: "\u203a" },
+    ...(url && tabs.tabs().some((row) => row.id !== id && row.url === url)
+      ? [
+          {
+            kind: "item" as const,
+            id: "tab.duplicates",
+            label: "Close Duplicate Tabs",
+            danger: true,
+          },
+        ]
+      : []),
     { kind: "separator" },
     {
       kind: "item",
       id: "tab.keep",
-      label: kept ? m.native_remove_from_essentials() : m.native_add_to_essentials(),
+      label: newLayout
+        ? kept
+          ? "Unpin Tab"
+          : "Pin Tab"
+        : kept
+          ? m.native_remove_from_essentials()
+          : m.native_add_to_essentials(),
     },
     ...(splitRow
       ? [
@@ -120,7 +143,7 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
       : tabs.canSplitWith(id)
         ? [{ kind: "item" as const, id: "tab.group", label: "Group with This Tab" }]
         : []),
-    ...(tab.audio?.can_mute
+    ...(page || tab.audio?.can_mute
       ? [
           {
             kind: "item" as const,
@@ -164,6 +187,28 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
   ];
   openAt({ x, y, items: rows }, (choice) => {
     if (choice === "tab.new") tabs.open();
+    else if (choice === "tab.moveMenu") {
+      openAt(
+        {
+          x,
+          y,
+          items: [
+            { kind: "item", id: "window", label: "Move to New Window" },
+            { kind: "item", id: "start", label: "Move to Start" },
+            ...others.map((space) => ({
+              kind: "item" as const,
+              id: `space.${space.id}`,
+              label: space.name,
+            })),
+          ],
+        },
+        (destination) => {
+          if (destination.startsWith("space.")) void tabs.moveTabToSpace(id, destination.slice(6));
+          else sendContextAction(destination, id);
+        },
+      );
+    } else if (["tab.above", "tab.below", "tab.unload", "tab.duplicates"].includes(choice))
+      sendContextAction(choice.slice(4), id);
     else if (choice === "tab.reload") tabs.reloadTab(id);
     else if (choice === "tab.preview") void peek.open({ tab_id: id, source: "menu" });
     else if (choice === "tab.copyLink")
@@ -218,6 +263,10 @@ function present(id: string, x: number, y: number, mediaOnly: boolean) {
       );
     }
   });
+}
+
+function sendContextAction(action: string, id: string) {
+  window.parent.postMessage({ ns: "astra-shell", kind: "tab-context-action", action, id }, "*");
 }
 
 /** Registers this window's presenter; called once by the shell on mount. */

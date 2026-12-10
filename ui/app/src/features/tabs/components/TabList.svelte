@@ -1,4 +1,5 @@
 <script lang="ts">
+  import * as selection from "$session/tab-selection.svelte";
   import * as tabDrag from "$session/tab-drag.svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { collapseTabGroup } from "$shared/ipc/surfaces";
@@ -193,6 +194,11 @@
 
   function select(id: string, event?: MouseEvent) {
     if (drag.swallowClick()) return;
+    if (event?.ctrlKey || event?.metaKey) {
+      selection.toggle(id);
+      return;
+    }
+    selection.clear();
     // Shift-click peeks without changing the page in front.
     if (event?.shiftKey) {
       import("$domain/peek").then(({ peek }) => {

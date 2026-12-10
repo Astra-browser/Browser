@@ -1,4 +1,5 @@
 <script lang="ts">
+  import * as selection from "$session/tab-selection.svelte";
   import * as m from "$shared/i18n/messages";
   import { Cancel01Icon, Globe02Icon } from "@hugeicons/core-free-icons";
   import type { TabView } from "$shared/ipc/bindings";
@@ -59,6 +60,7 @@
 <li
   data-motion-key={`tab:${tab.id}`}
   data-astra-tab-id={tab.id}
+  data-multiselected={selection.isSelected(tab.id) || undefined}
   data-astra-tab-url={tab.url ?? ""}
   data-astra-projection-revision={tab.projection_revision}
   data-audio-host

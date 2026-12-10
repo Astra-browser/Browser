@@ -75,3 +75,23 @@ test("escape puts the column back where it started", async () => {
 
   screen.unmount();
 });
+
+test("each hard limit springs once and releases its animation on teardown", async () => {
+  sidebar.setMode("default");
+  const start = sidebar.effectiveWidth();
+  const screen = await render(SidebarResizeHandle, { width: start });
+  const handle = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
+  const animate = vi.spyOn(handle, "animate");
+  handle.dispatchEvent(new PointerEvent("pointerdown", at(500)));
+  handle.dispatchEvent(new PointerEvent("pointermove", at(1200)));
+  expect(sidebar.sidebarDragWidth()).toBe(sidebar.MAX_EXPANDED_WIDTH);
+  expect(animate).toHaveBeenCalledTimes(1);
+  handle.dispatchEvent(new PointerEvent("pointermove", at(1250)));
+  expect(animate).toHaveBeenCalledTimes(1);
+  handle.dispatchEvent(new PointerEvent("pointermove", at(0)));
+  expect(sidebar.sidebarDragWidth()).toBe(sidebar.MIN_EXPANDED_WIDTH);
+  expect(animate).toHaveBeenCalledTimes(2);
+  screen.unmount();
+  expect(handle.getAnimations()).toHaveLength(0);
+  expect(sidebar.sidebarDragWidth()).toBeNull();
+});

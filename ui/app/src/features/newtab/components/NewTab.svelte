@@ -473,7 +473,7 @@
     </div>
   {/if}
   {#if oncustomize && page.controls.at(-1)}
-    <div class="control" style={at(page.controls.at(-1)!)}>
+    <div class="control customize-control">
       <IconButton
         icon={Settings01Icon}
         label={m.settings_customize_newtab()}
@@ -851,6 +851,13 @@
       inset 0 0 0 0.5px var(--disc-rim),
       inset 0 1px 0 var(--disc-rim);
     color: var(--sky-ink);
+  }
+
+  .customize-control {
+    inset-inline-end: 20px;
+    inset-block-end: 20px;
+    inline-size: 36px;
+    block-size: 36px;
   }
 
   /* White on the sky for the buttons alone: the account's panel opens from

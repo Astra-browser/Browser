@@ -246,15 +246,7 @@ test("the narrow grid still fits the column at its 180px minimum", async () => {
 
 test("every utility entry is named, and each opens its own surface", async () => {
   const screen = await bar();
-  for (const name of [
-    "Media",
-    "Downloads",
-    "Gallery",
-    "Notes",
-    "All Spaces",
-    "Sleeping tabs",
-    "Extensions",
-  ]) {
+  for (const name of ["Media", "Downloads", "Gallery", "Notes", "Sleeping tabs", "Extensions"]) {
     await expect.element(screen.getByRole("button", { name, exact: true })).toBeVisible();
   }
 
@@ -373,14 +365,12 @@ test("sleeping tabs lists native's sleeping pages, and selecting one wakes it", 
   expect(native.activate).toHaveBeenCalledWith("asleep");
 });
 
-test("the spaces entry switches the window's space", async () => {
+test("the dock leaves space switching to the sidebar's top selector", async () => {
   const screen = await bar();
-  await screen.getByRole("button", { name: "All Spaces", exact: true }).click();
-  await expect
-    .element(screen.getByRole("menuitem", { name: "Home", exact: true }))
-    .toHaveAttribute("aria-current", "true");
-  await screen.getByRole("menuitem", { name: "Studio", exact: true }).click();
-  expect(native.switchSpace).toHaveBeenCalledWith("studio");
+  expect(screen.getByRole("button", { name: "All Spaces", exact: true }).query()).toBeNull();
+  const element = screen.container.querySelector<HTMLElement>(".utility-bar")!;
+  expect(parseFloat(getComputedStyle(element).gap)).toBeGreaterThanOrEqual(6);
+  expect(native.switchSpace).not.toHaveBeenCalled();
 });
 
 test("the extensions entry opens the hub for every installed extension", async () => {
@@ -425,8 +415,16 @@ test("the appearance switch turns the window dark from a light window", async ()
   const screen = await bar();
   const dark = screen.getByRole("button", { name: "Use dark appearance", exact: true });
   await expect.element(dark).toBeVisible();
+  const post = vi.spyOn(window.parent, "postMessage");
   await dark.click();
-  expect(native.setTheme).toHaveBeenCalledWith("appearance.theme", "dark");
+  if (window.parent === window)
+    expect(native.setTheme).toHaveBeenCalledWith("appearance.theme", "dark");
+  else
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "theme-reveal", value: "dark" }),
+      "*",
+    );
+  post.mockRestore();
 });
 
 test("a dark window offers the way back to light", async () => {
@@ -434,8 +432,16 @@ test("a dark window offers the way back to light", async () => {
   const screen = await bar();
   const light = screen.getByRole("button", { name: "Use light appearance", exact: true });
   await expect.element(light).toBeVisible();
+  const post = vi.spyOn(window.parent, "postMessage");
   await light.click();
-  expect(native.setTheme).toHaveBeenCalledWith("appearance.theme", "light");
+  if (window.parent === window)
+    expect(native.setTheme).toHaveBeenCalledWith("appearance.theme", "light");
+  else
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "theme-reveal", value: "light" }),
+      "*",
+    );
+  post.mockRestore();
 });
 
 test("the keyboard reaches a tool entry", async () => {

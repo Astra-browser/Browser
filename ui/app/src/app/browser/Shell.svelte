@@ -11,6 +11,7 @@
   const importSettingsNavigation = () => (settingsNavigation ??= loadSettingsNavigation());
   import LazyView from "$shared/ui/LazyView";
   import type { TabView } from "$shared/ipc/bindings";
+  import { commands } from "$shared/ipc/bindings";
   import { newTabImage } from "$session/newtab-background.svelte";
   import SkyLight from "./SkyLight.svelte";
   import RenderBoundary from "$shared/ui/RenderBoundary";
@@ -80,7 +81,16 @@
   import { installTabMenuPresenter } from "./tab-menu";
   import { tabs } from "$domain/tabs";
   import { preferences } from "$domain/preferences";
+  import * as tabSelection from "$session/tab-selection.svelte";
   const newLayout = $derived(preferences.value("ui.layout") === "new");
+  $effect(() => {
+    tabSelection.follow(
+      tabs.activeId(),
+      tabs.activeSpaceId(),
+      tabs.tabs().map((tab) => tab.id),
+    );
+  });
+  onMount(() => () => tabSelection.clear());
   /** New Note, from the menu or its shortcut: a note starts where notes are open. */
   async function newNote() {
     const profile = tabs.profile()?.id;
@@ -143,6 +153,67 @@
   /** The browser's own menu: no page to act on, only the window and the app. */
   function openChromeContextMenu(event: MouseEvent) {
     const active = tabs.activeTab();
+    const target = event.target instanceof Element ? event.target : null;
+    const sidebar = target?.closest(".browser-sidebar");
+    const home = target?.closest(".newtab");
+    if (sidebar) {
+      openAt(
+        {
+          x: event.clientX,
+          y: event.clientY,
+          items: [
+            { kind: "item", id: "reload", label: "Reload Selected Tab", disabled: !active?.url },
+            { kind: "item", id: "all", label: "Select All Tabs" },
+            { kind: "item", id: "reopen", label: "Reopen Closed Tab", hint: "Ctrl+Shift+T" },
+          ],
+        },
+        (id) => {
+          if (id === "reload") {
+            const selected = tabSelection.ids();
+            if (selected.length) for (const tab of selected) tabs.reloadTab(tab);
+            else tabs.reloadActive();
+          } else if (id === "all") tabSelection.selectAll(tabs.tabs().map((tab) => tab.id));
+          else
+            void commands.runCommand("tab.reopen").then(
+              (result) => {
+                if (!result.accepted) notices.show("No closed tab could be reopened");
+              },
+              () => notices.show("The closed tab could not be reopened"),
+            );
+        },
+      );
+      return;
+    }
+    if (home) {
+      const box = home.getBoundingClientRect();
+      openAt(
+        {
+          x: event.clientX,
+          y: event.clientY,
+          items: [
+            { kind: "item", id: "page.save", label: "Save Page As\u2026", hint: "Ctrl+S" },
+            { kind: "item", id: "page.screenshot", label: "Take a Screenshot" },
+            { kind: "separator" },
+            { kind: "item", id: "page.devtools", label: "Inspect" },
+            { kind: "item", id: "customize", label: "Customize Home Page" },
+          ],
+        },
+        (id) => {
+          if (id === "customize") openSettings();
+          else
+            window.parent.postMessage(
+              {
+                ns: "astra-shell",
+                kind: "home-action",
+                id,
+                rect: { x: box.x, y: box.y, width: box.width, height: box.height },
+              },
+              "*",
+            );
+        },
+      );
+      return;
+    }
     const page =
       browserPage.currentPage() === null &&
       (active?.content ?? "web") === "web" &&
@@ -214,6 +285,8 @@
     void events.uiCommand
       .listen((event) => {
         if (event.payload === "note.new") void newNote();
+        else if (event.payload === "context.actionFailed")
+          notices.show("That action could not be completed. Try again.");
         else handleNativeSection(event.payload);
       })
       .then((unsubscribe) => {
