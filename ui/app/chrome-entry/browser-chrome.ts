@@ -141,6 +141,16 @@ try {
 
   const bridge = await ensureBridge(SURFACE, window.location.search);
   bootMark("astraBridge");
+  // Debug-only frame and Host call detector (#120). A release bundle has no
+  // branch here at all; the stage audit and the contract suite prove it.
+  if (import.meta.env.VITE_ASTRA_STRICT === "1") {
+    try {
+      const { startChromeStrict } = await import("$shared/strict/chrome-strict.js");
+      startChromeStrict(bridge);
+    } catch (error) {
+      console.warn("[astra-strict] unavailable", error);
+    }
+  }
   // Probe seam: the live route table, not a direct Host module call. Chrome
   // code already has this capability; it adds no new privilege.
   try {
@@ -271,7 +281,7 @@ try {
     "page-permission-prompt-changed": "astra:page-permission-prompt",
     "page-dialog-prompt-changed": "astra:page-dialog-prompt",
     "passkey-prompt-changed": "astra:passkey-prompt",
-    "preference_changed": "astra:preference-changed",
+    preference_changed: "astra:preference-changed",
     "web-extension-prompt-changed": "astra:web-extension-prompt",
     "nav.find-result": "astra:find",
     "nav.reader-changed": "astra:reader",

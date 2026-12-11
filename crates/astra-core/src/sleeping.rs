@@ -15,9 +15,10 @@
 //! proves the discard → wakeup round-trip preserves URL/scroll via the
 //! session snapshot ([`TabSnapshot`][crate::session::TabSnapshot]).
 //!
-//! Benchmark hooks: [`SleepMetrics`] records wake-latency samples and an
-//! estimated memory-savings counter. Live discard/restore timing belongs in
-//! the Host contract suite; the stub measures the policy round-trip here.
+//! Benchmark hooks: [`SleepMetrics`] records wake-latency samples and the
+//! measured picture bytes plus the observed process delta of each unload.
+//! Live discard/restore timing belongs in the Host contract suite; the stub
+//! measures the policy round-trip here.
 
 use crate::session::{ScrollState, TabSnapshot};
 use std::collections::HashMap;
@@ -31,10 +32,6 @@ pub const DEFAULT_IDLE_TIMEOUT_MS: i64 = 5 * 60 * 1000;
 /// selected for sleep, so a click on one of them does not reload.
 pub const DEFAULT_KEEP_WARM_COUNT: usize = 6;
 
-/// Default per-discarded-tab memory-saving estimate (50 MiB, Firefox
-/// content-process ballpark; refined by P4-T10 baselines in PERF.md).
-pub const DEFAULT_ESTIMATED_SAVED_KB_PER_TAB: u64 = 50 * 1024;
-
 /// Host memory-pressure level driving sleep aggressiveness.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MemoryPressure {
@@ -47,6 +44,18 @@ pub enum MemoryPressure {
     Critical,
 }
 
+/// Independent per-tab exclusion flags. Grouped so [`TabState`] holds its
+/// state-machine booleans separately from these attributes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TabFlags {
+    /// Audible media playing. Never auto-sleeps.
+    pub audible: bool,
+    /// Pinned (or essential). Never auto-sleeps.
+    pub pinned: bool,
+    /// Devtools open on this tab. Never auto-sleeps.
+    pub devtools_open: bool,
+}
+
 /// Point-in-time tab state the policy reasons over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabState {
@@ -55,14 +64,10 @@ pub struct TabState {
     pub last_active_ms: i64,
     /// Currently selected / visible tab. Never sleeps while active.
     pub active: bool,
-    /// Audible media playing. Never auto-sleeps.
-    pub audible: bool,
-    /// Pinned (or essential). Never auto-sleeps.
-    pub pinned: bool,
-    /// Devtools open on this tab. Never auto-sleeps.
-    pub devtools_open: bool,
     /// Already discarded. Never re-sleeps (wake first).
     pub discarded: bool,
+    /// Audible / pinned / devtools exclusions.
+    pub flags: TabFlags,
 }
 
 impl TabState {
@@ -71,33 +76,36 @@ impl TabState {
             id: id.into(),
             last_active_ms,
             active: false,
-            audible: false,
-            pinned: false,
-            devtools_open: false,
             discarded: false,
+            flags: TabFlags::default(),
         }
     }
 
+    #[must_use]
     pub fn active(mut self) -> Self {
         self.active = true;
         self
     }
 
+    #[must_use]
     pub fn audible(mut self) -> Self {
-        self.audible = true;
+        self.flags.audible = true;
         self
     }
 
+    #[must_use]
     pub fn pinned(mut self) -> Self {
-        self.pinned = true;
+        self.flags.pinned = true;
         self
     }
 
+    #[must_use]
     pub fn devtools_open(mut self) -> Self {
-        self.devtools_open = true;
+        self.flags.devtools_open = true;
         self
     }
 
+    #[must_use]
     pub fn discarded(mut self) -> Self {
         self.discarded = true;
         self
@@ -114,8 +122,6 @@ pub struct SleepConfig {
     /// own [`should_sleep`] cannot see its peers, so the window is enforced at
     /// selection.
     pub keep_warm_count: usize,
-    /// Estimated KiB saved per discarded tab (metrics only).
-    pub estimated_saved_kb_per_tab: u64,
 }
 
 impl Default for SleepConfig {
@@ -123,7 +129,6 @@ impl Default for SleepConfig {
         Self {
             idle_timeout_ms: DEFAULT_IDLE_TIMEOUT_MS,
             keep_warm_count: DEFAULT_KEEP_WARM_COUNT,
-            estimated_saved_kb_per_tab: DEFAULT_ESTIMATED_SAVED_KB_PER_TAB,
         }
     }
 }
@@ -148,6 +153,7 @@ pub enum SleepDecision {
 }
 
 impl SleepDecision {
+    #[must_use]
     pub fn should_sleep(&self) -> bool {
         matches!(self, SleepDecision::Sleep)
     }
@@ -157,6 +163,7 @@ impl SleepDecision {
 /// returns 0 so any inactive tab is immediately eligible. A negative delay
 /// reads as 0, so the rounded half cannot differ between the two mirrors
 /// (Rust truncates, JS `Math.floor` does not).
+#[must_use]
 pub fn effective_timeout_ms(config: &SleepConfig, pressure: MemoryPressure) -> i64 {
     let base = config.idle_timeout_ms.max(0);
     match pressure {
@@ -173,11 +180,11 @@ fn exclusion_reason(tab: &TabState) -> Option<StayReason> {
         Some(StayReason::Active)
     } else if tab.discarded {
         Some(StayReason::AlreadyDiscarded)
-    } else if tab.audible {
+    } else if tab.flags.audible {
         Some(StayReason::Audible)
-    } else if tab.pinned {
+    } else if tab.flags.pinned {
         Some(StayReason::Pinned)
-    } else if tab.devtools_open {
+    } else if tab.flags.devtools_open {
         Some(StayReason::DevtoolsOpen)
     } else {
         None
@@ -190,6 +197,7 @@ fn exclusion_reason(tab: &TabState) -> Option<StayReason> {
 /// active → discarded → audible → pinned → devtools → idle timeout
 /// (pressure-adjusted). Clocks skewed into the future count as
 /// recently-active (never sleep on negative idle age).
+#[must_use]
 pub fn should_sleep(
     tab: &TabState,
     now_ms: i64,
@@ -217,6 +225,7 @@ pub fn should_sleep(
 /// sleep whatever their idle age. Ranking ties go to the lower id. The window
 /// never protects more tabs than exist: a population at or under the window
 /// sleeps nothing, so a small set keeps every tab warm.
+#[must_use]
 pub fn select_for_sleep<'a>(
     tabs: &'a [TabState],
     now_ms: i64,
@@ -262,6 +271,7 @@ pub enum WakeEvent {
 }
 
 impl WakeEvent {
+    #[must_use]
     pub fn tab_id(&self) -> Option<&str> {
         match self {
             WakeEvent::UserActivated { tab_id }
@@ -274,6 +284,7 @@ impl WakeEvent {
     }
 
     /// Whether this event wakes a discarded tab.
+    #[must_use]
     pub fn requires_wake(&self) -> bool {
         matches!(
             self,
@@ -287,6 +298,7 @@ impl WakeEvent {
 
 /// Pure wake policy: a discarded tab wakes exactly when the event requires
 /// it. Non-discarded tabs never "wake" (returns false).
+#[must_use]
 pub fn should_wake(discarded: bool, event: &WakeEvent) -> bool {
     discarded && event.requires_wake()
 }
@@ -311,9 +323,19 @@ pub trait SleepHost {
     fn is_discarded(&self, tab_id: &str) -> Option<bool>;
 }
 
+/// Measured encoded picture size for one unload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureBytes(pub u64);
+
+/// Observed process-memory delta (KiB) for one unload; signed because a
+/// sample can move either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProcessDeltaKiB(pub i64);
+
 /// Wake-latency + memory-savings benchmark hooks.
 ///
-/// - `record_discard` bumps the discarded counter and the KiB estimate.
+/// - `record_unload` bumps the discarded counter and adds the measured picture
+///   bytes and the observed process delta (KiB) for that tab.
 /// - `record_wakeup` bumps the restored counter and pushes a latency sample.
 /// - [`SleepBench`] times a discard → wakeup round-trip with `Instant` for
 ///   live/contract harnesses; unit tests use the stub's simulated clock.
@@ -321,18 +343,21 @@ pub trait SleepHost {
 pub struct SleepMetrics {
     pub discarded_count: u64,
     pub restored_count: u64,
-    pub estimated_saved_kb: u64,
+    pub picture_bytes: u64,
+    pub process_delta_kb: i64,
     pub wake_latency_micros: Vec<u64>,
 }
 
 impl SleepMetrics {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn record_discard(&mut self, estimated_kb: u64) {
+    pub fn record_unload(&mut self, picture: PictureBytes, process_delta: ProcessDeltaKiB) {
         self.discarded_count += 1;
-        self.estimated_saved_kb += estimated_kb;
+        self.picture_bytes += picture.0;
+        self.process_delta_kb += process_delta.0;
     }
 
     pub fn record_wakeup(&mut self, latency_micros: u64) {
@@ -340,14 +365,22 @@ impl SleepMetrics {
         self.wake_latency_micros.push(latency_micros);
     }
 
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
     pub fn mean_wake_latency_micros(&self) -> Option<f64> {
         if self.wake_latency_micros.is_empty() {
             return None;
         }
-        let sum: u128 = self.wake_latency_micros.iter().map(|&v| v as u128).sum();
-        Some(sum as f64 / self.wake_latency_micros.len() as f64)
+        let sum: u128 = self
+            .wake_latency_micros
+            .iter()
+            .map(|&v| u128::from(v))
+            .sum();
+        let count = f64::from(u32::try_from(self.wake_latency_micros.len()).unwrap_or(u32::MAX));
+        Some(sum as f64 / count)
     }
 
+    #[must_use]
     pub fn max_wake_latency_micros(&self) -> Option<u64> {
         self.wake_latency_micros.iter().copied().max()
     }
@@ -362,14 +395,16 @@ pub struct SleepBench {
 }
 
 impl SleepBench {
+    #[must_use]
     pub fn discard() -> Self {
         Self {
             start: Instant::now(),
         }
     }
 
+    #[must_use]
     pub fn elapsed_micros(&self) -> u64 {
-        self.start.elapsed().as_micros() as u64
+        u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
 }
 
@@ -380,20 +415,29 @@ impl SleepBench {
 pub struct StubSleepHost {
     tabs: HashMap<String, TabSnapshot>,
     pub metrics: SleepMetrics,
-    estimated_kb_per_tab: u64,
+    picture_bytes: u64,
+    process_delta_kb: i64,
 }
 
 impl StubSleepHost {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             tabs: HashMap::new(),
             metrics: SleepMetrics::new(),
-            estimated_kb_per_tab: DEFAULT_ESTIMATED_SAVED_KB_PER_TAB,
+            picture_bytes: 0,
+            process_delta_kb: 0,
         }
     }
 
-    pub fn with_estimate(mut self, kb: u64) -> Self {
-        self.estimated_kb_per_tab = kb;
+    #[must_use]
+    pub fn with_measurement(
+        mut self,
+        picture: PictureBytes,
+        process_delta: ProcessDeltaKiB,
+    ) -> Self {
+        self.picture_bytes = picture.0;
+        self.process_delta_kb = process_delta.0;
         self
     }
 
@@ -408,7 +452,7 @@ impl StubSleepHost {
                 url: url.to_owned(),
                 title: String::new(),
                 pinned: false,
-                position: self.tabs.len() as i64,
+                position: i64::try_from(self.tabs.len()).unwrap_or(i64::MAX),
                 scroll,
                 zoom: None,
                 muted: false,
@@ -420,6 +464,7 @@ impl StubSleepHost {
         );
     }
 
+    #[must_use]
     pub fn snapshot(&self, tab_id: &str) -> Option<&TabSnapshot> {
         self.tabs.get(tab_id)
     }
@@ -432,7 +477,10 @@ impl SleepHost for StubSleepHost {
             Some(tab) if tab.discarded => Err(SleepError::AlreadyDiscarded(tab_id.to_owned())),
             Some(tab) => {
                 tab.discarded = true;
-                self.metrics.record_discard(self.estimated_kb_per_tab);
+                self.metrics.record_unload(
+                    PictureBytes(self.picture_bytes),
+                    ProcessDeltaKiB(self.process_delta_kb),
+                );
                 Ok(())
             }
         }
@@ -570,7 +618,6 @@ mod tests {
             idle_timeout_ms: 10_000,
             // Ordering/cap in isolation; the keep-warm window has its own test.
             keep_warm_count: 0,
-            ..SleepConfig::default()
         };
         let tabs = vec![
             idle("new-stale", 20_000),
@@ -614,7 +661,6 @@ mod tests {
             // Keep-warm off: this test is about the timeout, and a one-tab
             // population is otherwise all-warm.
             keep_warm_count: 0,
-            ..SleepConfig::default()
         };
         assert_eq!(effective_timeout_ms(&config, MemoryPressure::None), 0);
         assert_eq!(effective_timeout_ms(&config, MemoryPressure::Moderate), 0);
@@ -643,7 +689,7 @@ mod tests {
             ..SleepConfig::default()
         };
         let tabs: Vec<TabState> = (0..8)
-            .map(|i| idle(&format!("t{i}"), 120_000 + i as i64 * 60_000))
+            .map(|i| idle(&format!("t{i}"), 120_000 + i64::from(i) * 60_000))
             .collect();
         let chosen = select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, usize::MAX);
         let ids: Vec<&str> = chosen.iter().map(|t| t.id.as_str()).collect();
@@ -673,7 +719,6 @@ mod tests {
         let config = SleepConfig {
             idle_timeout_ms: 60_000,
             keep_warm_count: 2,
-            ..SleepConfig::default()
         };
         // The discarded tabs are the newest, so a ranking that forgot to filter
         // exclusions first would hand them both warm slots and select all three
@@ -696,7 +741,6 @@ mod tests {
         let config = SleepConfig {
             idle_timeout_ms: 60_000,
             keep_warm_count: 1,
-            ..SleepConfig::default()
         };
         // Every excluded tab is newer than both live tabs: ranking them would
         // give the one warm slot to the selected tab and leave two candidates.
@@ -723,8 +767,9 @@ mod tests {
             ..SleepConfig::default()
         };
         let empty: Vec<TabState> = Vec::new();
-        assert!(
-            select_for_sleep(&empty, NOW, &config, MemoryPressure::Critical, usize::MAX).is_empty()
+        assert_eq!(
+            select_for_sleep(&empty, NOW, &config, MemoryPressure::Critical, usize::MAX),
+            Vec::<&TabState>::new()
         );
         let excluded = vec![
             idle("a", 90 * 60_000).active(),
@@ -740,7 +785,7 @@ mod tests {
             MemoryPressure::Critical,
             usize::MAX,
         );
-        assert!(chosen.is_empty());
+        assert_eq!(chosen, Vec::<&TabState>::new());
     }
 
     #[test]
@@ -750,9 +795,12 @@ mod tests {
             ..SleepConfig::default()
         };
         let tabs: Vec<TabState> = (0..3)
-            .map(|i| idle(&format!("z{i}"), (20 + i as i64) * 60_000))
+            .map(|i| idle(&format!("z{i}"), (20 + i64::from(i)) * 60_000))
             .collect();
-        assert!(select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, 0).is_empty());
+        assert_eq!(
+            select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, 0),
+            Vec::<&TabState>::new()
+        );
     }
 
     #[test]
@@ -762,11 +810,11 @@ mod tests {
             ..SleepConfig::default()
         };
         let few: Vec<TabState> = (0..3)
-            .map(|i| idle(&format!("n{i}"), (8 + i as i64) * 60_000))
+            .map(|i| idle(&format!("n{i}"), (8 + i64::from(i)) * 60_000))
             .collect();
         // Three eligible tabs under a window of six: all three stay warm.
         let chosen = select_for_sleep(&few, NOW, &config, MemoryPressure::None, usize::MAX);
-        assert!(chosen.is_empty());
+        assert_eq!(chosen, Vec::<&TabState>::new());
         let none = SleepConfig {
             keep_warm_count: 0,
             ..config
@@ -784,10 +832,10 @@ mod tests {
             ..SleepConfig::default()
         };
         let tabs: Vec<TabState> = (0..6)
-            .map(|i| idle(&format!("k{i}"), (10 + i as i64) * 60_000))
+            .map(|i| idle(&format!("k{i}"), (10 + i64::from(i)) * 60_000))
             .collect();
         let chosen = select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, usize::MAX);
-        assert!(chosen.is_empty());
+        assert_eq!(chosen, Vec::<&TabState>::new());
     }
 
     #[test]
@@ -799,7 +847,7 @@ mod tests {
             ..SleepConfig::default()
         };
         let all: Vec<TabState> = (0..6)
-            .map(|i| idle(&format!("w{i}"), (10 + i as i64) * 60_000))
+            .map(|i| idle(&format!("w{i}"), (10 + i64::from(i)) * 60_000))
             .collect();
         let mut remaining = all;
         for tick in 0..3 {
@@ -820,7 +868,7 @@ mod tests {
             ..SleepConfig::default()
         };
         let tabs: Vec<TabState> = (0..12)
-            .map(|i| idle(&format!("m{i}"), (5 + i as i64) * 60_000))
+            .map(|i| idle(&format!("m{i}"), (5 + i64::from(i)) * 60_000))
             .collect();
         let chosen = select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, 4);
         let ids: Vec<&str> = chosen.iter().map(|t| t.id.as_str()).collect();
@@ -863,7 +911,8 @@ mod tests {
 
     #[test]
     fn stub_round_trip_preserves_url_and_scroll() {
-        let mut host = StubSleepHost::new();
+        let mut host =
+            StubSleepHost::new().with_measurement(PictureBytes(24_000), ProcessDeltaKiB(41_000));
         let scroll = ScrollState::new(0, 240);
         host.add_tab("tab-a", "https://a.example/", Some(scroll.clone()));
         let before = host.snapshot("tab-a").unwrap().clone();
@@ -875,10 +924,8 @@ mod tests {
         assert_eq!(sleeping.url, before.url);
         assert_eq!(sleeping.scroll, before.scroll);
         assert_eq!(host.metrics.discarded_count, 1);
-        assert_eq!(
-            host.metrics.estimated_saved_kb,
-            DEFAULT_ESTIMATED_SAVED_KB_PER_TAB
-        );
+        assert_eq!(host.metrics.picture_bytes, 24_000);
+        assert_eq!(host.metrics.process_delta_kb, 41_000);
 
         host.wakeup("tab-a", NOW + 5_000).unwrap();
         let restored = host.snapshot("tab-a").unwrap();
@@ -923,7 +970,6 @@ mod tests {
             idle_timeout_ms: 10_000,
             // No keep-warm: the one eligible tab must be the candidate.
             keep_warm_count: 0,
-            ..SleepConfig::default()
         };
         let tabs = vec![idle("old", 60_000), idle("young", 1_000)];
         let candidates = select_for_sleep(&tabs, NOW, &config, MemoryPressure::None, usize::MAX);
@@ -951,13 +997,14 @@ mod tests {
     fn metrics_accumulate_across_tabs() {
         let mut metrics = SleepMetrics::new();
         assert_eq!(metrics.mean_wake_latency_micros(), None);
-        metrics.record_discard(1024);
-        metrics.record_discard(2048);
+        metrics.record_unload(PictureBytes(1024), ProcessDeltaKiB(20_000));
+        metrics.record_unload(PictureBytes(2048), ProcessDeltaKiB(21_000));
         metrics.record_wakeup(100);
         metrics.record_wakeup(300);
         assert_eq!(metrics.discarded_count, 2);
         assert_eq!(metrics.restored_count, 2);
-        assert_eq!(metrics.estimated_saved_kb, 3072);
+        assert_eq!(metrics.picture_bytes, 3072);
+        assert_eq!(metrics.process_delta_kb, 41_000);
         assert_eq!(metrics.mean_wake_latency_micros(), Some(200.0));
         assert_eq!(metrics.max_wake_latency_micros(), Some(300));
     }

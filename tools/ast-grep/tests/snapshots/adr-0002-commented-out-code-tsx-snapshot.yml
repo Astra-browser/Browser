@@ -1,0 +1,68 @@
+id: adr-0002-commented-out-code-tsx
+snapshots:
+  "/* first(); */\n":
+    labels:
+    - source: /* first(); */
+      style: primary
+      start: 0
+      end: 14
+  "/* return first; */\n":
+    labels:
+    - source: /* return first; */
+      style: primary
+      start: 0
+      end: 19
+  "// <LegacyPanel />\n":
+    labels:
+    - source: // <LegacyPanel />
+      style: primary
+      start: 0
+      end: 18
+  "// await first();\n":
+    labels:
+    - source: // await first();
+      style: primary
+      start: 0
+      end: 17
+  "// const old = 1;\n":
+    labels:
+    - source: // const old = 1;
+      style: primary
+      start: 0
+      end: 17
+  "// const { a } = obj;\n":
+    labels:
+    - source: // const { a } = obj;
+      style: primary
+      start: 0
+      end: 21
+  "// export { first };\n":
+    labels:
+    - source: // export { first };
+      style: primary
+      start: 0
+      end: 20
+  "// import { first } from './first';\n":
+    labels:
+    - source: // import { first } from './first';
+      style: primary
+      start: 0
+      end: 35
+  "// throw new Error(\"x\");\n":
+    labels:
+    - source: // throw new Error("x");
+      style: primary
+      start: 0
+      end: 24
+  "// type Label = string;\n":
+    labels:
+    - source: // type Label = string;
+      style: primary
+      start: 0
+      end: 23
+  "// var old = 1;\n":
+    labels:
+    - source: // var old = 1;
+      style: primary
+      start: 0
+      end: 15

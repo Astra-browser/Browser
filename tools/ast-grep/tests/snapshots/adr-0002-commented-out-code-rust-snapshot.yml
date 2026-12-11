@@ -1,0 +1,68 @@
+id: adr-0002-commented-out-code-rust
+snapshots:
+  "/* first(); */\n":
+    labels:
+    - source: /* first(); */
+      style: primary
+      start: 0
+      end: 14
+  "/* return first; */\n":
+    labels:
+    - source: /* return first; */
+      style: primary
+      start: 0
+      end: 19
+  "// count += 1;\n":
+    labels:
+    - source: // count += 1;
+      style: primary
+      start: 0
+      end: 14
+  "// enum Old {\n// }\n":
+    labels:
+    - source: // enum Old {
+      style: primary
+      start: 0
+      end: 13
+  "// fn old() {}\n":
+    labels:
+    - source: // fn old() {}
+      style: primary
+      start: 0
+      end: 14
+  "// let mut count = 0;\n":
+    labels:
+    - source: // let mut count = 0;
+      style: primary
+      start: 0
+      end: 21
+  "// let old = 1;\n":
+    labels:
+    - source: // let old = 1;
+      style: primary
+      start: 0
+      end: 15
+  "// mod old {\n// }\n":
+    labels:
+    - source: // mod old {
+      style: primary
+      start: 0
+      end: 12
+  "// use std::fs;\n":
+    labels:
+    - source: // use std::fs;
+      style: primary
+      start: 0
+      end: 15
+  "// use std::{env, path};\n":
+    labels:
+    - source: // use std::{env, path};
+      style: primary
+      start: 0
+      end: 24
+  "// use std::{fs, io};\n":
+    labels:
+    - source: // use std::{fs, io};
+      style: primary
+      start: 0
+      end: 21

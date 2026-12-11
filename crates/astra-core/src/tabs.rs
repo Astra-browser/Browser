@@ -35,14 +35,17 @@ pub struct TabStrip {
 }
 
 impl TabStrip {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    #[must_use]
     pub fn tabs(&self) -> &[TabEntry] {
         &self.tabs
     }
 
+    #[must_use]
     pub fn active(&self) -> Option<&TabId> {
         self.active.as_ref()
     }
@@ -114,6 +117,7 @@ impl TabStrip {
             .ok_or_else(|| TabStripError::UnknownTab(id.clone()))
     }
 
+    #[must_use]
     pub fn essentials(&self) -> Vec<&TabEntry> {
         self.tabs.iter().filter(|t| t.essential).collect()
     }
@@ -142,7 +146,7 @@ mod tests {
         assert_eq!(strip.active(), Some(&a));
         strip.close(&a).unwrap();
         assert_eq!(strip.active(), None);
-        assert!(strip.tabs().is_empty());
+        assert!(strip.tabs().is_empty(), "tabs should be empty after close");
     }
 
     #[test]

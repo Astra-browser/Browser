@@ -1,0 +1,11 @@
+id: adr-0001-no-any-tsx
+valid:
+  - |
+    const value: unknown = 1;
+  - |
+    const el = <div>{value}</div>;
+invalid:
+  - |
+    const value: any = 1;
+  - |
+    const el = <div>{value as any}</div>;

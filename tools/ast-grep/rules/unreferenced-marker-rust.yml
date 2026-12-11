@@ -1,0 +1,10 @@
+id: adr-0002-unreferenced-marker-rust
+language: Rust
+severity: error
+message: 'Unreferenced fix marker (ADR-0002); cite the owning issue, URL or doc.'
+rule:
+  all:
+    - any:
+        - kind: line_comment
+        - kind: block_comment
+    - regex: '(?i)\b(?:TODO|FIXME|HACK|XXX|workaround|quick[-\s]?fix|for[-\s]now)\b'

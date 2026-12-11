@@ -342,6 +342,47 @@ was reduced to one page read per origin (coalesced, cached, bounded at 256
 origins) in this run, which removes the duplicated page download on iconless
 sites; it is a network/CPU saving, not a measured RSS delta.
 
+## 9. Unload-plus-picture (T-119): method and pending numbers
+
+The §6 sleeping row is the discard-era figure. T-119 replaces it with unload
+plus a bounded picture, and the 50 MiB-per-tab estimate is deleted, so this
+section records the method that produces the replacement pair rather than a
+number carried over from a different implementation.
+
+Method, once a packaged dev build carries the overlay, in one open session:
+
+1. Open 50 same-origin `article.html?i=K` tabs and let them settle; record the
+   loaded summed RSS for the profile's process group and the BuildID. Before
+   any unload, record the baseline `Performance.status().pictures.capture_failures`
+   and `evicted` counters.
+2. Drive `Services.astraHost.Performance.tick(...)` until every intended
+   background tab is asleep. Read that from the `items-changed` projection
+   (`availability.state === "sleeping"`) or from `Tabs.list` model snapshots
+   (`discarded === true`); an empty `slept` list alone is not proof. A tick
+   that returns `busy` or `unavailable` is retried, not counted as completion.
+   The selected tab and the keep-warm window stay awake by design. Record the
+   sleeping count.
+3. Record `Performance.status().pictures`: `encoded` retained pictures,
+   `encoded_bytes` retained bytes, and the deltas of `capture_failures`
+   (failed or timed-out captures) and `evicted` (store evictions, including
+   byte-cap evictions) against the step 1 baseline. The store is process-wide,
+   so count retained pictures only among the measured tab IDs (rows with a
+   non-null `picture`) or start from a window with no other sleeping tabs. Do
+   not infer failures or evictions from `sleeping - retained`. A run with zero
+   retained pictures is not an unload-plus-picture result and is labelled
+   discard-only. `SleepMetrics.picture_bytes` is a cumulative unload counter
+   and is never reported as retained bytes.
+4. Re-measure summed VmRSS for the same process group in the same session.
+   Record the BuildID, the loaded and unloaded medians, the sleeping count,
+   the retained/evicted/failed-capture counts, the retained `encoded_bytes`,
+   and the observed process delta per tab. `bench_memory.py`'s discard-only
+   `sleeping_kb` arm is not this measurement and must not be substituted.
+
+Status on this branch: **UNVERIFIED**. The packaged dev build present here
+(BuildID `20261207052639`, engine 160.0.1) predates this overlay and still
+contains the discard path, so no honest loaded/unloaded pair can be taken from
+it. The numbers are not filled in from an estimate.
+
 ## 7. Speedometer 3.0 / 3.1 (2026-11-10)
 
 Speedometer is the WebKit responsiveness benchmark: it runs TodoMVC-style
@@ -407,3 +448,115 @@ export MOZ_PGO=1
 Then re-run the harness against the new `dist/bin/firefox` and record the
 score here. Until that build exists, 20.1 is the honest number for this dev
 binary, and the timer fix is the change that makes the benchmark valid at all.
+
+## 9. In-product frame and blocking detector (T-120, debug only)
+
+`ASTRA_STRICT` measures the chrome document from inside the product instead of
+from an external script. It is not a benchmark; it names the frame and the
+Host API call that lost time.
+
+### What it measures
+
+| Signal | Definition | Budget |
+|---|---|---|
+| Frame busy | Elapsed time from a `requestAnimationFrame` callback start to the `setTimeout(0)` callback that runs after it. It includes the chrome document's script, style, layout and paint work, any other task that runs before the timer, and any wait for the main thread. It starts at the callback, so a task that blocked the main thread before the callback is not in that sample; Firefox 160 exposes no `longtask` entry, so that interval has no always-on signal. | 8 ms |
+| Blocking frame | A frame whose busy time is over 8 ms, recorded with the most recent Host API call and its caller when that call landed within 250 ms of the frame. | 8 ms |
+| Host call | Duration and caller of every `invoke` through the bridge, keyed by command name (`tabs_bootstrap`, `setting_get`, ...). | 16 ms |
+| Long task | A `longtask` `PerformanceObserver` entry, when the engine supports that entry type. Firefox 160 does not, so the frame sampler is the detector that always runs; the report says `unsupported` instead of pretending. | 8 ms |
+| Allocation | Fixed record capacity: frames, commands, blocking events and long tasks share one 1,024-record budget (640 / 256 / 64 / 64); the oldest record is dropped and the drop count is reported. The instrument never grows with runtime length. | 1,024 records |
+
+A slow call or a blocked frame names its caller from the first stack frame
+outside the reporter, which is a `chrome://astra/...` file and, when the bundle
+keeps function names, the function. Minified names are still a file and a line.
+
+### What it costs
+
+With `ASTRA_STRICT` unset, nothing: the release build contains no branch, no
+chunk and no token. `node tests/contract/run-all.mjs --filter=strict_absence`,
+the release stage audit, and every release packaging path
+(`tools/package-release.sh`, `tools/package-windows.ps1` and
+`tools/package-alpha.sh`, which run `tools/strict-absence.mjs` over the payload
+selected for the artifact) fail if the bundle carries one. The portable
+packager removes the previous stage before its audit, and the distro packager
+audits the stage it consumes, so a refused audit cannot leave a packageable
+tree behind. The scanner reads every file under that tree, with no directory
+excluded, and a path it cannot read fails the audit. A clean verdict means
+every required byte was inspected.
+
+With the instrument armed it adds one `performance.now()` pair around each
+Host API call, one timer and one `requestAnimationFrame` callback per frame,
+and one bounded record per sampled frame. It never sleeps, never delays a
+frame, never changes the bridge's result, and rethrows every Host error
+unchanged. A private window records no samples and writes no file.
+
+### How to read a report
+
+Build a debug bundle and arm it:
+
+```sh
+# Linux/macOS
+VITE_ASTRA_STRICT=1 bun run --filter @astra/frame build:chrome
+(cd forge/astra-forge && cargo run -q -- overlay)
+(cd forge/astra-forge && cargo run -q -- build --faster)
+ASTRA_STRICT=1 ./tools/run-dev.sh
+```
+
+```powershell
+# Windows PowerShell
+$env:VITE_ASTRA_STRICT = "1"
+bun run --filter @astra/frame build:chrome
+Push-Location forge/astra-forge
+try {
+    cargo run -q -- overlay
+    cargo run -q -- build --faster
+} finally {
+    Pop-Location
+}
+$env:ASTRA_STRICT = "1"
+.\tools\run-dev.ps1
+```
+
+The variables are per shell. A new terminal needs them set again.
+
+`build:chrome` updates the overlay only. The overlay and the incremental
+dist refresh are the two `forge` steps above; without them `run-dev` launches
+the previous release bundle and the detector stays absent. The full rebuild
+loop is in `DEV_SETUP.md` §Rebuild loop.
+
+The console prints `[astra-strict] armed` at boot. Blocking frames and slow
+calls print a throttled summary (at most one every 2 s) while you drive the
+UI. Read the lines top to bottom:
+
+```
+[astra-strict] frames 154 over-budget 3 p50 3.2 ms p95 7.9 ms max 41.0 ms (budget 8.0 ms)
+[astra-strict] blocking frame 41.0 ms > 8.0 ms tabs_bootstrap at handleClick (chrome://astra/content/app/assets/index-abc.js:1:2048)
+[astra-strict] command tabs_bootstrap n=2 p95 38.2 ms max 41.0 ms slowest handleClick (chrome://astra/content/app/assets/index-abc.js:1:2048)
+[astra-strict] long tasks unsupported by this engine
+[astra-strict] json C:\Users\<you>\AppData\Local\Temp\astra-strict-2026-12-07T10-00-00-000Z.json
+```
+
+`frames` is the retained sample, so `over-budget` is out of at most 768 recent
+frames, not the whole session. A report on demand comes from
+`window.__astraStrict.report()` in the chrome document; `summary()` prints
+without writing a file and `stop()` disconnects the observer and cancels the
+frame loop. The JSON has the same shape as the console lines (`frames`,
+`commands`, `blocking`, `longTasks`, `budget`, `retained`, `dumpPath`), so a
+perf runner reads it instead of parsing text.
+
+### Live proof
+
+`tools/marionette-probe/strict-private-probe.py` bundles the module, launches
+the packaged dev build with a throwaway profile, and loads the bundle into a
+normal chrome window and a private one. On the packaged Windows dev build the
+probe passed: the normal window armed, sampled 8 frames within the 8 ms budget
+and wrote `astra-strict-2026-12-07T10-54-41-863Z.json`; the private window
+reported `PrivateBrowsingUtils.isWindowPrivate` true with no
+`privatebrowsingmode` marker, did not arm, exposed no `__astraStrict` and
+recorded nothing. That run is the exact fallback-only private case.
+
+### Teardown
+
+The frame sampler is cancelled, the `longtask` observer disconnected, the
+`pagehide` listener removed and the wrapped `invoke` restored by `stop()`,
+which `pagehide` calls. No frame samples, timers or observers survive the
+document.

@@ -1,0 +1,29 @@
+id: adr-0002-commented-out-code-js
+valid:
+  - |
+    // this explains the code
+  - |
+    const note = "// const old = 1;";
+  - |
+    // import data, then validate the schema.
+invalid:
+  - |
+    // const old = 1;
+  - |
+    // var old = 1;
+  - |
+    // await first();
+  - |
+    // throw new Error("x");
+  - |
+    // import { first } from './first';
+  - |
+    // export { first };
+  - |
+    // const { a } = obj;
+  - |
+    // const [b] = xs;
+  - |
+    /* return first; */
+  - |
+    /* first(); */

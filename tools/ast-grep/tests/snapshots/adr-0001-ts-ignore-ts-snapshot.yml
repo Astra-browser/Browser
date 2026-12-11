@@ -1,0 +1,14 @@
+id: adr-0001-ts-ignore-ts
+snapshots:
+  "/* @ts-ignore */\n":
+    labels:
+    - source: /* @ts-ignore */
+      style: primary
+      start: 0
+      end: 16
+  "// @ts-ignore\n":
+    labels:
+    - source: // @ts-ignore
+      style: primary
+      start: 0
+      end: 13

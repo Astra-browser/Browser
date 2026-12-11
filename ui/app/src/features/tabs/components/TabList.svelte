@@ -23,6 +23,7 @@
   import * as notices from "$session/notice.svelte";
   import * as m from "$shared/i18n/messages";
   import { splitDropTarget } from "../lib/split-drop";
+  import { pictureAdmitted } from "../lib/tab-picture";
 
   let {
     entries,
@@ -317,6 +318,7 @@
             hiddenUnits.has(unit.key) || collapsedHidden.has(unit.key) ? "hidden" : "",
           ].join(" ")}
           splitCandidate={splitting && unit.tab.id !== inFront}
+          pictureAllowed={pictureAdmitted(index)}
           autoPeek={section === "favorites"}
           onSelect={select}
           onClose={tabs.close}

@@ -1,5 +1,11 @@
 # ci-fast (P0-T08 skeleton): runs on every push/PR. Engine, UI and eval jobs
 # arrive with their phases; this skeleton gates what exists today.
+#
+# This workflow never runs `check:fast`. That tier is a local dev loop over
+# changed files only; the authoritative UI gate is the full
+# `bun run --filter @astra/frame check`, registered in
+# tools/perf/full-suite.sh|.ps1 and required before a PR. tests/contract/
+# check_fast.mjs fails if `check:fast` is wired into a workflow.
 name: ci-fast
 on: [push, pull_request]
 jobs:
@@ -15,14 +21,17 @@ jobs:
       - run: python3 tools/state-check.py
   no-any:
     # ADR-0001: `any`, `@ts-ignore` and `as unknown as` fail the build. The
-    # scan is textual, so it needs no install or engine build.
+    # rules are ast-grep rules; the binary install is pinned and needs no
+    # engine build. The same job also runs the rule fixtures and snapshots.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
       - run: node tools/no-any.mjs
+      - run: node tools/ast-grep/test.mjs
   comment-rules:
     # ADR-0002: a fix is not stored in a comment. Unreferenced fix notes and
     # commented-out code fail tree-wide (tools/comment-rules.mjs); the density
@@ -38,13 +47,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
       - run: node tools/comment-rules.mjs --base "$BASE_REF"
   corrections:
-    # ADR-0002: unreferenced TODO/FIXME/HACK language, commented-out code and
-    # files over 20% comment density fail the check. Report-only for now: the
-    # first run flags 213 pre-existing comment-density files, listed in
-    # merge-notes/d66-audits.md; the marker and commented-out-code rules are
-    # already clean. Remove continue-on-error once that backlog is cleared.
+    # ADR-0002: an unreferenced fix marker, commented-out code and a file over
+    # 20% comment density fail the check. Report-only: the first run flags the
+    # pre-existing comment-density files listed in merge-notes/d66-audits.md;
+    # the marker and commented-out-code rules are already clean. Remove
+    # continue-on-error once that backlog is cleared.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -52,7 +62,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node tools/corrections.mjs
+      - run: node tools/comment-rules.mjs --density all --shapes off
+  promises:
+    # ADR-0002: a closed bug's regression test is a promise. Deleting, renaming
+    # or weakening a test locked in promises.lock fails the build; the lock is
+    # data, so this needs no install or engine build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node tools/promises.mjs
   setup-dry-run:
     # The public install path stays one command. A dry run checks the script's
     # plan, options and platform bridge without installing or building.
@@ -68,6 +89,27 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/setup-windows.ps1 -DryRun
+  rust-lints:
+    # #122: the Rust crates are gated the same way TypeScript is (ADR-0001,
+    # ADR-0002). The strict set lives in Cargo.toml `[workspace.lints]`, every
+    # crate opts in, and `-D warnings` turns a single warning into a failure.
+    # No baseline, no crate-root allow, no engine build: this is a
+    # first-party-workspace check over crates/ only.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+  rust-lints-windows:
+    # The Ubuntu job never compiles `#[cfg(windows)]` code, including the Win32
+    # FFI module that carries the one `unsafe_code` exception. This run checks
+    # the same set on the Windows target so that code cannot drift unseen.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
   docs-check:
     # Docs stay reachable: every doc is indexed in docs/README.md or cited by
     # name in the repo (tools/docs-check.mjs). Sediment fails the build.
@@ -85,13 +127,17 @@ jobs:
   contract-suites:
     # Every tests/contract/*.mjs suite, discovered by run-all.mjs (no hand
     # registry). A suite that exits 2 is an environment SKIP; any other
-    # non-zero exit fails the job. No engine build or node_modules needed.
+    # non-zero exit fails the job. No engine build is needed. The ast-grep
+    # install is allowed to fail so the scanner-independent suites still run;
+    # the scanner-dependent suites then fail instead of silently skipping.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: npm ci --prefix tools/ast-grep --no-audit --no-fund
+        continue-on-error: true
       - run: node tests/contract/run-all.mjs
   contract-harness:
     # P1-T11: no-browser self-test of the geckodriver contract harness.

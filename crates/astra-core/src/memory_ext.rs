@@ -24,6 +24,7 @@ use crate::private::PrivateScope;
 pub const MEMORY_ACTION: &str = "memory";
 
 /// Whether a memory write may persist in `scope`. False in private scope.
+#[must_use]
 pub fn memory_allowed(scope: &PrivateScope) -> bool {
     scope.check(MEMORY_ACTION).persist()
 }
@@ -39,6 +40,7 @@ pub fn gate_memory_write<T>(scope: &PrivateScope, write: impl FnOnce() -> T) -> 
 /// text truncated to `max_chars` on a char boundary (never splits UTF-8).
 /// Mirrors the agent layer's keep-policy so overlong run summaries are
 /// filed truncated rather than dropped.
+#[must_use]
 pub fn sanitize_memory_content(content: &str, max_chars: usize) -> Option<String> {
     let trimmed = content.trim();
     if trimmed.is_empty() {

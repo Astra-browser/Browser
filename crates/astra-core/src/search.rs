@@ -10,6 +10,7 @@
 /// Returns `None` when the query is not a subsequence of the candidate.
 /// Higher scores rank first: prefix matches beat word-boundary matches,
 /// which beat scattered matches; ties break toward shorter candidates.
+#[must_use]
 pub fn score_match(query: &str, candidate: &str) -> Option<u64> {
     if query.is_empty() {
         return Some(0);
@@ -43,7 +44,7 @@ pub fn score_match(query: &str, candidate: &str) -> Option<u64> {
         return None;
     }
 
-    let contiguous = u64::from(q.len() as u32) - runs;
+    let contiguous = u64::try_from(q.len()).unwrap_or(u64::MAX) - runs;
     let mut score = 1_000_000u64
         .saturating_sub(first_hit as u64 * 1_000)
         .saturating_add(contiguous * 10_000);
@@ -55,6 +56,7 @@ pub fn score_match(query: &str, candidate: &str) -> Option<u64> {
 }
 
 /// Rank candidates for a query, best first; non-matches are dropped.
+#[must_use]
 pub fn rank<'a>(query: &str, candidates: &'a [&'a str]) -> Vec<(&'a str, u64)> {
     let mut scored: Vec<(&str, u64)> = candidates
         .iter()

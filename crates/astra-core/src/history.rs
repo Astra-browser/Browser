@@ -23,6 +23,7 @@ pub struct HistoryFilter<'a> {
 }
 
 /// Case-insensitive substring filter over URL + title, most-recent-first.
+#[must_use]
 pub fn filter_history<'a>(
     entries: &'a [HistoryEntry],
     filter: &HistoryFilter<'_>,

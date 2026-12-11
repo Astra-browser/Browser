@@ -131,18 +131,22 @@ pub(crate) fn history(
 ) -> Result<Vec<ImportedVisit>, ImportError> {
     let snapshot = snapshot::open(&root(locations).join("History.db"))?;
     let mut rows = snapshot.conn.prepare(
-        "SELECT i.url, coalesce(v.title, ''), v.visit_time
+        "SELECT i.url, coalesce(v.title, ''), CAST(v.visit_time + ?2 AS INTEGER)
          FROM history_visits v JOIN history_items i ON i.id = v.history_item
-         WHERE v.visit_time >= ?1 ORDER BY v.visit_time DESC LIMIT ?2",
+         WHERE v.visit_time >= ?1 - ?2 ORDER BY v.visit_time DESC LIMIT ?3",
     )?;
     let visits = rows
         .query_map(
-            rusqlite::params![since as f64 - EPOCH_OFFSET_SECONDS, limit as i64],
+            rusqlite::params![
+                since,
+                EPOCH_OFFSET_SECONDS,
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
             |row| {
                 Ok(ImportedVisit {
                     url: row.get(0)?,
                     title: row.get(1)?,
-                    visited_at: (row.get::<_, f64>(2)? + EPOCH_OFFSET_SECONDS) as i64,
+                    visited_at: row.get::<_, i64>(2)?,
                 })
             },
         )?

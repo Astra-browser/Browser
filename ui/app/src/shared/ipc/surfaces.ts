@@ -127,8 +127,7 @@ export interface SpaceHistoryStatus {
 
 /** Status answers either the count or a failure envelope; see the clear type. */
 export type SpaceHistoryStatusReply =
-  | SpaceHistoryStatus
-  | { error: { code: string; message: string } };
+  SpaceHistoryStatus | { error: { code: string; message: string } };
 
 export const spaceHistoryStatus = (spaceId = "") =>
   invoke<SpaceHistoryStatusReply>("space_history_status", { spaceId });
@@ -196,6 +195,20 @@ export const cloneTabToSpace = (
     { id, space, includeHistory, background },
   );
 
+// --- Group unload ----------------------------------------------------------
+
+/** The host's answer for one Space unload. */
+export interface GroupUnloadResult {
+  scope: { space_id: string | null; window_id: string };
+  considered: number;
+  unloaded: string[];
+  kept: Array<{ id: string; reason: string }>;
+  unavailable: boolean;
+}
+
+export const unloadGroup = (scope: { spaceId?: string | null; windowId?: string | null }) =>
+  invoke<GroupUnloadResult>("tabs_unload_scope", scope);
+
 // --- Session history -------------------------------------------------------
 
 /** The pages behind and ahead of a tab, as the engine kept them. */
@@ -214,3 +227,45 @@ export const tabHistoryGo = (id: string, index: number) =>
       index,
     },
   );
+
+// --- Per-tab usage ---------------------------------------------------------
+
+/** One tab's share of the content processes that serve it. */
+export interface PerformanceTabUsage {
+  astra_tab_id: string;
+  title: string;
+  url: string;
+  private: boolean;
+  memory_bytes: number;
+  /** Fraction of total CPU capacity; one full core is 1 / cpu_count. */
+  cpu: number;
+  /** False when the tab has no content process (discarded, extension page). */
+  measured: boolean;
+}
+
+/** The current window's measured usage. */
+export interface PerformanceUsageView {
+  running: boolean;
+  failure: string | null;
+  sampled_at: number | null;
+  cpu_count: number;
+  total_content_bytes: number;
+  pressure: "none" | "moderate" | "critical";
+  tabs: PerformanceTabUsage[];
+  gpu: { memory_bytes: number; cpu: number } | null;
+  history_length: number;
+}
+
+export const performanceSampleStart = () =>
+  invoke<{ running: boolean; subscribers: number; subscription: string }>(
+    "performance_sample_start",
+    {},
+  );
+
+export const performanceSampleStop = (subscription: string) =>
+  invoke<{ running: boolean; subscribers: number; released: boolean }>("performance_sample_stop", {
+    subscription,
+  });
+
+export const performanceUsage = (subscription: string) =>
+  invoke<PerformanceUsageView>("performance_usage", { subscription });

@@ -367,7 +367,10 @@ function browser(tabs) {
 const stopContent = Events.addEventListener((event) => {
   const native = natives.get(event.data?.astra_tab_id);
   if (!native) return;
-  if (event.type === "tab.discarded" && !refused.has(native.id)) native.discarded = true;
+  if (event.type === "tab.discarded" && !refused.has(native.id)) {
+    native.discarded = true;
+    TabsMod.__applyExternalUpdate(native.id, { discarded: true });
+  }
   if (event.type === "tab.restored") native.discarded = false;
 });
 
@@ -427,6 +430,11 @@ async function addWarmTabs(count, { idleMs = 16 * MINUTE } = {}) {
   stopProjection();
   check("the discard reaches the projection pump", projected > 0);
   check("the tick reports the tabs it considered", result.considered === 10);
+  check(
+    "failed captures are counted separately",
+    Performance.status().pictures.capture_failures > 0,
+    JSON.stringify(Performance.status().pictures),
+  );
   check("only the idle tab sleeps", result.slept.length === 1 && result.slept[0] === idle);
   check(
     "the warm tabs stay awake",

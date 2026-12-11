@@ -1,0 +1,11 @@
+id: adr-0002-unreferenced-marker-ts
+valid:
+  - |
+    // this explains the code
+invalid:
+  - |
+    // TODO(#125): tracked
+  - |
+    // TODO: untracked
+  - |
+    // this is a quick fix for now

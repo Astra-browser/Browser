@@ -34,7 +34,7 @@ export function addEventListener(fn) {
 
 export function emit(type, data = {}) {
   const event = { event_seq: ++_eventSeq, type, data };
-  _buffer.push(event);
+  _buffer.push({ event_seq: event.event_seq, type, data: retainedData(type, data) });
   if (_buffer.length > BUFFER_CAP) {
     _buffer.shift();
   }
@@ -46,6 +46,23 @@ export function emit(type, data = {}) {
     }
   }
   return event;
+}
+
+/** Replay must never retain page pixels: a live listener gets the picture,
+ *  a resyncing core reads the tab and asks the bounded store for it. */
+function retainedData(type, data) {
+  if (type !== "items-changed" && type !== "tab.updated") return data;
+  return withoutPictures(data);
+}
+
+function withoutPictures(value) {
+  if (Array.isArray(value)) return value.map(withoutPictures);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, entry] of Object.entries(value)) {
+    out[key] = key === "picture" ? null : withoutPictures(entry);
+  }
+  return out;
 }
 
 export function eventSeq() {

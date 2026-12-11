@@ -1,0 +1,9 @@
+{
+  "name": "@astra/ast-grep-rules",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ast-grep engine for Astra's ADR-0001 and ADR-0002 lint rules",
+  "dependencies": {
+    "@ast-grep/cli": "0.51.3"
+  }
+}

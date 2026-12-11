@@ -19,6 +19,7 @@ pub enum Admission {
 }
 
 impl Admission {
+    #[must_use]
     pub fn admitted() -> Self {
         Self::Admitted
     }
@@ -35,11 +36,13 @@ impl Admission {
         }
     }
 
+    #[must_use]
     pub fn is_admitted(&self) -> bool {
         matches!(self, Self::Admitted)
     }
 
     /// Combine two admissions, keeping the most restrictive outcome.
+    #[must_use]
     pub fn combine(self, other: Self) -> Self {
         match (self, other) {
             (Self::Denied { reason }, _) | (_, Self::Denied { reason }) => Self::Denied { reason },

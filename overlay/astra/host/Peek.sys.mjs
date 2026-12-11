@@ -26,6 +26,8 @@ import { HOST_API_VERSION, err, ok } from "./Envelope.sys.mjs";
 import { emit } from "./Events.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
 import { SplitView, __nativeBinding } from "./SplitView.sys.mjs";
+import { pictureFor } from "./TabPictures.sys.mjs";
+import { __tabsState } from "./Tabs.sys.mjs";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 export const MAX_PEEKS = 4;
@@ -322,6 +324,11 @@ function bump(id) {
   return next;
 }
 
+export function confirmedPicture(tab, tabId) {
+  if (!tab || tab.discarded !== true || tab.unload_pending === true) return null;
+  return pictureFor(tabId);
+}
+
 export const Peek = {
   /** Open or refresh one peek. A tab id is preferred; a URL is the fallback. */
   async open({ request_id = "", tab_id = "", url = "", title = "", source = "manual", window_id = "" } = {}) {
@@ -340,9 +347,18 @@ export const Peek = {
     if (tab) {
       try {
         resolvedUrl = tab.linkedBrowser?.currentURI?.spec ?? "";
+      } catch {
+        resolvedUrl = "";
+      }
+      // An unloaded tab has a lazy browser with no currentURI; the model still
+      // holds the address the picture belongs to.
+      if (!resolvedUrl) {
+        resolvedUrl = __tabsState().tabs.get(target.tab_id)?.url ?? "";
+      }
+      try {
         resolvedTitle = (resolvedTitle || tab.label || tab.linkedBrowser?.contentTitle || resolvedUrl).slice(0, 300);
       } catch {
-        resolvedUrl = resolvedUrl ?? "";
+        resolvedTitle = resolvedTitle || resolvedUrl;
       }
       try {
         spaceId = tab.getAttribute("astra-space-id") || "";
@@ -356,7 +372,13 @@ export const Peek = {
     }
     const id = peekId(target);
     const epoch = bump(id);
-    const image = tab ? await captureTab(win, tab) : null;
+    // An unloaded tab has no page to draw: its stored picture is the honest
+    // preview, and recapturing would only produce an empty frame.
+    const stored =
+      target.tab_id && __tabsState().tabs.get(target.tab_id)
+        ? confirmedPicture(__tabsState().tabs.get(target.tab_id), target.tab_id)
+        : null;
+    const image = stored ?? (tab ? await captureTab(win, tab) : null);
     if ((_epochs.get(id) ?? 0) !== epoch) {
       // A newer open or a close superseded this capture.
       return ok(request_id, { id, stale: true });
@@ -419,7 +441,9 @@ export const Peek = {
     if (!peek) return err(request_id, "no_such_peek", "unknown preview");
     const win = currentWindow(window_id);
     const tab = peek.tab_id ? tabByAstraId(win, peek.tab_id) : null;
-    const image = tab ? await captureTab(win, tab) : null;
+    const live = peek.tab_id ? __tabsState().tabs.get(peek.tab_id) : null;
+    const stored = tab ? confirmedPicture(live, peek.tab_id) : null;
+    const image = stored ?? (tab ? await captureTab(win, tab) : null);
     peek.image = image;
     peek.captured_at = Date.now();
     publish(window_id);

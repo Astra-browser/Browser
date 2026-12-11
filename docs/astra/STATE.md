@@ -11,6 +11,226 @@ lock it: no other agent may touch that task, its files, or its branch.
 > pick from **Remaining wiring** below and close a row only when the live
 > Marionette probe passes.
 
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-119 | Unload sleeping tabs and keep a cheap tab picture (#119, GitHub #207) | doing | orchestrator-lane | feat/tab-picture-unload | |
+
+**Wire change recorded before use (T-119).** `TabView` gains an optional
+`picture?: string | null` data URL so an unloaded tab's row and hover preview
+render from its stored picture instead of an empty page. No command or event
+name changes; `Tabs.unload` is the module method behind the existing
+`tabs_discard` route and `Tabs.discard` stays as the no-picture alias the
+existing contract suites call. Reason: the picture has to reach the surface
+that draws the row and the preview, and there is no other channel for it.
+
+## ASTRA_STRICT frame and blocking detector (T-120, 2026-12-07, branch `feat/astra-strict`)
+
+GitLab #120 / GitHub #208. A debug-only, environment-gated instrument for the
+chrome document: a per-frame busy sampler (8 ms budget), a bounded allocation
+budget, timing wrappers around every Host API call, and a console plus JSON
+report written to the profile temp directory. The release bundle carries no
+token, variant or chunk; the stage audit and `strict_absence` prove it.
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-120 | Debug-only chrome frame and blocking detector (`ASTRA_STRICT`) | doing | orchestrator-lane | feat/astra-strict | `VITE_ASTRA_STRICT=1` build plus `ASTRA_STRICT=1` env arms it; release staging refuses the token (`stage-chrome.mjs`); `tests/contract/strict_absence.mjs` scans the committed bundle and fails on an introduced reference; `PERF.md` section 9 records what it measures, its cost and how to read a report. No wire shape, no network, private windows write nothing. |
+
+## T-123 — per-tab CPU and memory attribution (GitLab #123, 2026-12-07, branch `feat/tab-cpu-attribution`)
+
+**Status:** open. Code and contract/unit gates are green; T-123 stays open until the engine-backed live probe passes against an isolated packaged build. **Agent:** orchestrator-lane.
+
+**Wire note (SCOPE rule 5).** Three additive commands carry the readout:
+`performance_sample_start` → `Performance.startSampling`,
+`performance_sample_stop` → `Performance.stopSampling`, and
+`performance_usage` → `Performance.usage`. They exist only because the Settings
+Performance page consumes all three: start and stop bound the sampler to that
+surface's lifetime, and usage returns the measured rows. `PerformanceUsageView`
+and `PerformanceTabUsage` and the three wrappers live in the handwritten
+`shared/ipc/surfaces.ts`; `bindings.ts` stays the untouched generated snapshot.
+No command or event name changed. Reason: the existing sleeping driver had no
+per-tab readout and no way to bind sampling to a surface.
+
+**What changed.** `Performance.sys.mjs` now owns a bounded sampler
+(`SAMPLE_INTERVAL_MS` 2 s, `MAX_SAMPLE_HISTORY` 30) that reads
+`ChromeUtils.requestProcInfo()` and maps each content process to the current
+window's tabs through each tab's browsing-context `osPid`, weighted 2:1 for the
+top-level frame against subframes. Extension processes are excluded, the GPU
+process is reported beside the tab rows, and private tabs stay in memory. The
+pure `attributeProcesses` / `contentProcesses` / `gpuProcess` / `tabFrames`
+functions make the mapping testable without a browser. The sampler starts on
+the first surface subscription, recomputes on every sample so a moved tab
+follows its new process, and releases its map and history when the last
+subscription closes or the window tears down. A generation and request fence
+drops a read that completes after release or is superseded by a newer one, each
+surface releases only its own subscription handle, a subscription that stops
+being renewed expires after five intervals, and a sample older than three
+intervals stops feeding pressure. The handle is a random capability, tab
+collection falls back to the top window's `gBrowser`, and a browser the module
+cannot classify is treated as private and redacted. The timer keeps one process read in flight,
+so a read slower than the cadence finishes instead of being superseded forever;
+the marker survives release, so a restart cannot open a second read.
+A private row's title and URL are redacted at the host boundary, and the
+readout ignores a response from a subscription it no longer holds.
+`readPolicy` now takes the stronger of the configured and measured pressure
+(2 GiB moderate, 4 GiB critical). A sampler in another window publishes its
+total through `Services`, so the single process-wide sleep driver reads the
+same measured input. The Rust
+`DEFAULT_ESTIMATED_SAVED_KB_PER_TAB`, the `estimated_saved_kb_per_tab` config
+field and the `estimated_saved_kb` metric are deleted; `SLEEPING.md` describes
+the measured input instead. The Settings Performance page renders the rows
+(`PerformanceUsage.svelte`).
+
+**Verification.** `node tests/contract/performance_attribution.mjs` **60/60**
+(including a late completion after release, a superseded request, a slow read
+that must not be overlapped, a restart that keeps one read in flight, a stale
+sample, an orphaned lease, an unknown subscription, unequal frame weights,
+private-row redaction, the top-window `gBrowser` fallback, fail-closed privacy
+classification, a shared measurement from another window, a failed process read
+and a slow read that cannot extend the shared lifetime);
+full contracts **88 passed / 1 skipped / 0 failed** (5503 checks);
+`node tools/promises.mjs` clean; `cargo clippy -p astra-core --all-targets
+-- -D warnings` clean; `cargo fmt --all --check` clean; `node
+tests/contract/sleep_model.mjs` 114/114; `wire_manifest` 13/13;
+`wire_coverage` 67/67; `cargo test -p astra-core` 120 + 10 + 6 passed;
+`svelte-check` 0 errors / 0 warnings; `eslint` and `stylelint` clean on the
+touched files; Prettier clean on the two new UI files; component tests for the
+readout **9/9**; `no-any` clean; `state-check` clean (94 rows, 2 locked).
+`corrections.mjs` is red only on the base's 213 report-only comment-density
+files and one pre-existing marker; `comment-rules` is red only on pre-existing
+markers in `ci-fast.yml` and `corrections.mjs`; `knip` reports only the
+pre-existing `SpaceHistoryStatus` export; Prettier's tree-wide check reports
+only the pre-existing `browser-chrome.ts` and `surfaces.ts` (Windows CRLF
+checkout). No violation is in a file this change adds or edits.
+
+**Not verified live.** The worktree shares `engine/` and its
+`obj-astra-windows` dist with the main checkout, so staging the overlay and
+running `build --faster` would touch the main checkout's engine build (D-82).
+`tools/marionette-probe/performance-attribution-probe.py` is written for the
+packaged dev build but was not run; it is deliberately not registered in the
+full-suite launchers until a live run passes.
+
+## Task lock: inert occluded windows, group unload, bounded store growth (#124 / #212)
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-124 | Inert occluded windows, group unload, bounded store growth | doing | orchestrator-lane | perf/occlusion-group-growth | Parts A/B/C implemented and verified by unit/contract tests; occlusion live probe unverified without a packaged dev build |
+
+**Part A (occlusion).** `overlay/astra/host/Occlusion.sys.mjs` owns the pure
+`nextOcclusion` settle step and one binding per window: `sizemodechange`,
+`occlusionstatechange`, `visibilitychange`, `activate`, `deactivate` and one
+timer, all released together on teardown or `unload`. `Content.mount` binds it
+and parks every page browser (`applyTabActivation` with no active ids), marks
+each browser and the document root `inert`/`data-astra-occluded`, and restores
+through the existing `reassertSelected` on reveal. The document root is made
+`inert` while covered, activation paths (`selectTab`, `TabSelect`,
+`reassertSelected`) skip the active write while inert, a browser admitted during
+the covered period is parked and marked on bind, and a closing Picture-in-Picture
+player no longer reactivates its source in a covered window. Detach forces the
+selected page back even when the window is still hidden. The chrome element that
+held focus when the window was covered is restored on reveal if it is still
+connected. Occlusion never enables Firefox's occluded auto-PiP (the pref stays
+at its shipping false; the contract pins it), so parking cannot start a player.
+State is in memory only, so a private window records nothing.
+
+**Part B (group unload).** `TabPolicy.sys.mjs` now owns the shared per-tab
+exclusions (`active`, `already-discarded`, `audible`, `pinned`, `devtools`,
+`unsaved`) for both the sleeping driver and `selectForUnload`, which is pure and
+reports each kept tab with its reason. `Performance.unloadGroup` supplies native
+facts, resolves the owning window from the browser's own tabs (an explicit
+`window_id` must match it and an unknown owner is refused), and applies the
+decision through
+`Tabs.discard`; every id is re-read against the Space, the owning window and the
+exclusions before its turn, and the post-operation model/native state (not the
+batch-start element) decides success, so a replaced browser is still checked.
+An engine refusal reverts the model and names the tab. The tab menu offers "Unload This Space" and shows the result line,
+naming refused tabs.
+
+**Folder scope deferred.** The sidebar projection emits only tab nodes and no
+tab carries a `folder_id`, so a folder-scoped unload cannot succeed in this
+build. The folder branch and `folder_id` scope are not shipped; folder group
+unload waits for a real folder model in the projection (the existing store
+`folders`/`tabs_org.folder_id` rows are not projected). This is the explicit
+choice the review asked for, not a silent gap.
+
+**Wire record (SCOPE rule 5).** New command `tabs_unload_scope` routes to
+`Performance.unloadGroup` (manifest row, no arg map) with a typed caller in
+`ui/app/src/shared/ipc/surfaces.ts` (`unloadGroup`, `GroupUnloadResult`); no
+event, schema or generated binding changed. Manifest denominators move on
+purpose: 318 commands, 183 routed, 135 unrouted (`wire_manifest`).
+
+**Part C (bounded growth).** `crates/astra-store/tests/growth.rs` runs N
+simulated sessions (open/close tabs, history writes, notes, memories, session
+snapshot, bookmark, setting) on a file database and asserts every table's row
+count against a recorded per-session bound plus a recorded 2 MiB compacted file
+bound. The report names the first table that exceeded its bound; a deliberate
+extra tab per session is proven to fail the check naming `tabs_org`.
+
+**Verification.** `node tests/contract/run-all.mjs` **86 suites: 85 passed, 1
+skipped, 0 failed (5357 checks)**, skip `sidecar_spike` (no `out/sidecar-stub`).
+New: `occlusion_model` 34 checks, `unload_group` 33 checks. `sleep_model`
+114/114, `native_surfaces` 182/182, `jar_manifest` 12/12, `wire_manifest` 13/13,
+`spaces_grouping` 23/23. `cargo test -p astra-store` 29 unit + 2 growth tests
+pass. `bun run --filter @astra/frame typecheck` 0 errors / 0 warnings; unit
+**1427 passed / 2 skipped**; `TabMenu.component` 7/7 (refused-tab title and id
+fallback). `no-any` clean,
+`state-check` clean.
+
+`corrections` and `comment-rules` are red on `origin/main` itself. Compared
+against a clean `origin/main` worktree, this branch adds no hit: `corrections`
+is **origin 215 violations / branch 214** (one fewer because `Content.sys.mjs`
+dropped under the density cap) and `comment-rules --base origin/main` is **5 on
+both**, with the same five `file:line` entries. The only branch-side density
+entries are `Performance.sys.mjs` and `Tabs.sys.mjs`, already over the cap on
+`origin/main`. Live occlusion probe unverified: no packaged dev build in this
+worktree and the ticket forbids an engine build.
+## T-125 - ADR-0001/0002 lint rules move to ast-grep (2026-12-07, branch `chore/ast-grep-rules`)
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-125 | Move the ADR-0001/0002 lint rules to ast-grep with tests and snapshots, cover Svelte script and markup, and keep the gate in `bun run check` and CI under the existing job names | doing | orchestrator-lane | chore/ast-grep-rules | GitLab kyoiske/astra#125, GitHub mirror #213 |
+
+## Fast check tier for the dev loop (#121, T-121) — 2026-12-07, branch `chore/check-fast`
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-121 | `check:fast`: frame rules over files changed since `origin/main` plus the previous run's failures, no vitest/knip/i18n | done | orchestrator-lane | chore/check-fast | Verification below; no wire or product change |
+
+**What it does.** `bun run --filter @astra/frame check:fast` runs
+`tools/check-fast.mjs`. It resolves the changed set from `git merge-base` with
+`origin/main` (or local `main` when there is no remote) plus untracked files,
+unions in `out/check-fast/failures.json` (the stored list is capped at 500
+entries only when written; all changed files remain eligible for grouping, but
+only files with supported paths and extensions are checked), and
+applies the frame's rules to that set: typecheck (svelte-check over a
+temporary tsconfig limited to the changed `ui/app/src` files), eslint,
+stylelint, prettier, `no-any` and `corrections`. It never runs vitest, knip or
+the i18n compile. A detached HEAD or a missing base ref is a hard failure; it
+never falls back to checking everything or nothing. `tools/no-any.mjs` gained
+optional path arguments so the tier can scope it; the default tree-wide scan is
+unchanged. `corrections.mjs` already accepted paths.
+
+**Guard.** `.github/workflows/ci-fast.yml` states that the fast tier is
+local-only. `tests/contract/check_fast.mjs` scans every
+`.github/workflows/*.yml` for a `check:fast` command and checks each
+`tools/perf/full-suite.*` runner separately for the exact `@astra/frame check`
+command (a `:fast` suffix fails). CI has no full UI gate on this base; adding
+one is deferred because the base already fails it (prettier and knip reds
+reproduce on the PR base), which is outside this ticket.
+
+**Verification (2026-12-07).** `check_fast` **52/52**; full contracts **89
+suites: 88 passed, 1 skipped (`sidecar_spike`), 0 failed, 5495 checks** on the
+rebased base (`github/main` `d75d817a`); `no-any` clean; `corrections` clean on
+the changed files (tree-wide it is the CI report-only job's pre-existing debt);
+`state-check` clean (94 rows). Two timed `check:fast` runs with no edits between
+took **0.47 s** and **0.46 s** (with `CHECK_FAST_BASE=github/main`, because the
+local `origin/main` is the GitLab mirror and lagged the PR base). A deliberate
+`number = "string"` failed typecheck in **4.55 s** with exactly one group and one
+remembered file. Remembered-only path proven end to end earlier: after
+committing a lint error, `check-fast --base=HEAD` reported **0 changed, 1 to
+check, 1 remembered** and failed on the untouched file again. The full
+`@astra/frame check` remains red on the base for its prettier and knip reds. No
+browser or engine build: this lane changes no product code.
+
 ## D-66 becomes checks: ADR-0002 gate, and the MonitorAgent caller record (#33, #30) — 2026-11-29, branch `fix/wave5-governance`
 
 **ADR-0002 gate.** `tools/comment-rules.mjs` fails the build on three shapes a
@@ -3339,3 +3559,56 @@ hashes to the `crx_id` the signed header names in every one of them.
 | Task | State | Branch | Notes |
 |---|---|---|---|
 | SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |
+
+## Closed-bug promises: a locked regression test cannot be edited away (#118, 2026-12-07, `chore/promises-lock`)
+
+`tools/promises.mjs` reads `promises.lock` and fails the build when a locked
+regression test is deleted, renamed or changed. Each row is
+`issue / hash / file / test`; the hash covers the test call and the titles of its
+enclosing `describe` blocks, with whitespace, comments, trailing commas and quote
+style normalised away, so a reformat passes while a loosened assertion fails.
+The lock ships empty and is never retro-filled. A deliberate assertion change
+is repaired with `--update <issue>`; a rename or move changes the test's
+identity, so delete the stale row and `--add` the new name/path in the same PR,
+naming the reason. There is no suppression flag; deleting the check is an
+ADR-level decision.
+
+| Task | Description | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| T-118 | Locked promises for closed-bug regression tests | doing | orchestrator-lane | chore/promises-lock | Adds `tools/promises.mjs`, `promises.lock`, `tests/contract/promises.mjs`, the `promises` CI job and the `bun run check` entry. Contract suite proves delete, rename and loosened assertions fail and a reformat passes. |
+
+## Workspace lint gate: the twelve Rust crates are checked, not reviewed (#122)
+
+Rust carried the same asymmetry ADR-0002 warns about: `tools/no-any.mjs` failed
+the build on a TypeScript `any`, while the root `Cargo.toml` had no
+`[workspace.lints]` and no job ran clippy. Issue #122 puts Rust behind the
+same bar.
+
+| ID | Task | Status | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| P0-T122 | Workspace lint set + clippy/fmt CI gate (GitLab #122, GitHub #210) | doing | orchestrator-lane | chore/workspace-lints | `[workspace.lints]` in the root `Cargo.toml` (`unsafe_code` deny, `unused`, `rust_2018_idioms`, `missing_debug_implementations`, `clippy::all` + `clippy::pedantic`), `[lints] workspace = true` in all twelve crates, CI job `rust-lints` with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, pinned by `tests/contract/rust_lints.mjs`. Two pedantic rules are allowed with a recorded reason (`missing_errors_doc`, `too_many_lines`); every other warning is fixed in code. |
+
+**Verification (2026-12-07, `chore/workspace-lints`):** `cargo clippy
+--workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
+clean; `cargo test --workspace` green (every crate, 0 failed); contracts 86
+suites: 85 passed, 1 skipped (`sidecar_spike`), 5 374 checks, 0 failed;
+`node tests/contract/rust_lints.mjs` 36/36; `no-any`, `state-check` (94 rows)
+and `brand-lint` clean. Negative fixture: an unused variable added to
+`astra-time` made `cargo clippy -p astra-time -- -D warnings` exit 101, then
+was removed. `comment-rules` is red only on four pre-existing lines
+(`.github/workflows/ci-fast.yml` 43-44, `tools/corrections.mjs` 6-9) that this
+change does not touch; both ADR-0002 tools report the same 215 and 5 hits on
+this branch as on the PR base (zero new files or lines).
+
+**Review round:** CI runs clippy 1.100 (this host has 1.99.1), so its
+`map_unwrap_or` findings on `map(..).unwrap_or_default()` are fixed with
+`map_or_default`; the directory scan matches extensions by suffix so a script
+named `.js` is scanned; `save` returns the conflict copy it wrote instead of a
+lexicographic guess; the blocker shrinkage boundary has 3→1 / 3→2 / 2→1 checks;
+`Cargo.toml` sits at 17.1% comment density and the contract suite pins each
+lint's effective level and the `rust-lints` job's own steps. Second round:
+`encode_frame` returns a `ProtoError` (serialize failure or a body over
+`MAX_FRAME_BYTES`) instead of panicking, so an oversize local envelope cannot
+kill the write pump; the `unsafe_code` exception is attached to the two Win32
+FFI functions instead of the whole module and is pinned by the contract, with a
+new `rust-lints-windows` job so Windows-only code is compiled by CI.

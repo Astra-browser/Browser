@@ -1,0 +1,34 @@
+id: adr-0002-commented-out-code-rust
+valid:
+  - |
+    // this explains the code
+  - |
+    /**
+     * @example
+     * let example = 1;
+     */
+invalid:
+  - |
+    // let old = 1;
+  - |
+    // let mut count = 0;
+  - |
+    // count += 1;
+  - |
+    // fn old() {}
+  - |
+    // enum Old {
+    // }
+  - |
+    // mod old {
+    // }
+  - |
+    // use std::fs;
+  - |
+    // use std::{fs, io};
+  - |
+    // use std::{env, path};
+  - |
+    /* return first; */
+  - |
+    /* first(); */

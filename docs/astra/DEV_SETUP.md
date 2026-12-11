@@ -53,6 +53,23 @@ portable zip and the per-user `setup.exe`.
 2. `forge fetch` → `forge config` → first full Linux build; record
    time/disk/RAM in `docs/astra/BUILD_TIMES.md`.
 
+## Rust lint gate (#122)
+
+The twelve crates under `crates/` meet the root `[workspace.lints]` set, and CI
+job `rust-lints` promotes every warning to an error. Before you push:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+`tests/contract/rust_lints.mjs` pins the set, each crate's `[lints] workspace =
+true` opt-in, the function-scoped `unsafe_code` exception and both CI jobs
+(`rust-lints` on Linux, `rust-lints-windows` for the Windows-only FFI module),
+so a crate that opts out, a module that swallows the exception or a job that
+stops passing `-D warnings` fails the contract run. This gate never needs an
+engine build: it covers the first-party workspace only.
+
 ## Run the dev build (2026-11-03)
 
 ```sh
@@ -183,6 +200,31 @@ fixes to the ignored `engine/` tree idempotently.
 
 **Never run the engine build without `--jobs 2`**: the gkrust LTO link has
 OOM-killed this machine and taken the editor with it (BUILD_TIMES.md).
+
+### Fast dev-loop check vs the full gate
+
+`bun run --filter @astra/frame check:fast` is the iteration gate. It applies the
+frame's rules — typecheck (svelte-check over a temporary tsconfig limited to the
+changed sources), eslint, stylelint, prettier, `no-any` and `corrections` — to
+the files changed since the merge base with `origin/main` (or local `main` when
+`origin/main` does not resolve, even if a remote exists; local `main` at `HEAD`
+makes the tracked diff empty), plus every file that failed the previous run. The failure
+list lives in `out/check-fast/failures.json` (gitignored), is capped only when
+written, and is deleted the moment a run passes. The fast tier does not run
+vitest, knip or the i18n compile, and it refuses a detached HEAD or a missing
+base ref instead of guessing a file set.
+
+Use it while editing. Run the full `bun run --filter @astra/frame check` before
+a commit that lands more than a focused edit, before opening a PR, and whenever
+knip, vitest or i18n could be affected (new or removed exports, test changes,
+message changes). The tiers differ in both checks and file scope: the fast tier
+omits vitest, knip and the i18n compile, and checks only changed files it
+supports. That full check is not a CI job yet: it runs through
+`tools/perf/full-suite.sh|.ps1` and must be run manually before a PR (the CI
+job is deferred as recorded in `STATE.md`). CI never runs `check:fast`.
+
+`node tools/check-fast.mjs --base=<ref>` checks against another base;
+`CHECK_FAST_BASE=<ref>` does the same from the package script.
 
 ### Low-memory build (desktop session alive)
 
