@@ -103,7 +103,18 @@ rule (ADR-0002 applied to itself).
 
 ### Issue tracker
 
-Issues live in GitLab `kyoiske/astra` (canonical) and are mirrored to GitHub `Astra-browser/Browser`. See `docs/agents/issue-tracker.md`.
+Issues live in **Kaneo** (`https://issues.kyoikse.uno`, MCP server `kaneo`) and
+non-security ones are mirrored to GitHub `Astra-browser/Browser`. Kaneo is the
+source of truth: create or classify there first, then mirror outward. Security
+work exists only on the private `Astra Security` board and never reaches GitHub.
+See `docs/agents/issue-tracker.md` and the binding policy at
+`C:\Users\Rem\.config\opencode\PROJECT_MANAGEMENT.md`.
+
+- Board ids: `Astra Browser` `d6k9vxt16nl99um2e8a7cx6k`,
+  `Astra Security` `hyvvqk0dodc05kzmt0r4u7ek` (both workspace-private).
+- Sync: `node C:\Users\Rem\.config\opencode\kaneo-sync\sync.js status|pull|push`.
+- Pace bulk Kaneo work at ~1 request/700 ms; the API key allows 100 per minute
+  and returns 401 when exhausted.
 
 ### Triage labels
 

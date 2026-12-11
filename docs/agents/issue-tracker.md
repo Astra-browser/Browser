@@ -1,55 +1,67 @@
-# Issue tracker: GitLab (canonical) + GitHub mirror
+# Issue tracker: Kaneo (canonical) + GitHub (public mirror)
 
-Issues for Astra live in GitLab `kyoiske/astra`. Use the `glab` CLI for all
-reads and writes. GitHub `Astra-browser/Browser` carries a mirror of each issue
-so the tracker stays visible where CI runs.
+Issues for Astra live in **Kaneo**, workspace `Astra Browser's Workspace` on
+`https://issues.kyoikse.uno`. Agents reach it through the `kaneo` MCP server
+(`tools.kaneo.*`). GitHub `Astra-browser/Browser` is the public surface for
+non-security work only. The binding policy is
+`C:\Users\Rem\.config\opencode\PROJECT_MANAGEMENT.md`.
+
+## Boards
+
+| Board | ID | Holds |
+|---|---|---|
+| `Astra Browser` | `d6k9vxt16nl99um2e8a7cx6k` | bugs, features, perf, UX, docs, refactors, non-security regressions |
+| `Astra Security` | `hyvvqk0dodc05kzmt0r4u7ek` | everything security-related, private |
+
+Both are workspace-private (`isPublic: false`). Never raise the visibility of
+`Astra Security`, and never create a security task on `Astra Browser`.
 
 ## Source of truth
 
-- The GitLab issue number is authoritative. Reference it as `kyoiske/astra#<n>`.
-- The GitHub mirror is a convenience copy. If the two disagree, GitLab wins and
-  the GitHub issue is corrected, not the reverse.
-- Never create a GitHub-only issue. Every GitHub issue links back to its GitLab
-  original.
+- Kaneo is authoritative. A GitHub issue is a mirror, never the origin.
+- Every mirrored task carries its GitHub URL in a `### GitHub record` footer, and
+  every mirrored GitHub issue carries its Kaneo task id.
+- On a conflict Kaneo wins; the GitHub side is corrected, while genuine
+  external contributions are copied into Kaneo rather than overwritten.
 
-## Conventions
+## Working with issues
 
-- **Create an issue**: `glab issue create --title "..." --description "..." --yes`
-  then mirror it:
-  `gh issue create --repo Astra-browser/Browser --title "<same title>" --body "Mirrored from GitLab: https://gitlab.com/kyoiske/astra/-/issues/<n>"`.
-  Put `GitLab: kyoiske/astra#<n>` at the top of the GitHub body and
-  `GitHub mirror: <url>` at the end of the GitLab description, so neither side
-  is orphaned.
-- **Read an issue**: `glab issue view <n>` (includes notes).
-- **List issues**: `glab issue list --all`, or `glab issue list -l <label>`.
-- **Comment**: `glab issue note <n> --message "..."`.
-- **Apply / remove labels**: `glab issue update <n> --label "..."` /
-  `--unlabel "..."`. Mirror the same label onto the GitHub issue
-  (`gh issue edit <n> --repo Astra-browser/Browser --add-label "..."`).
-- **Close**: `glab issue close <n>`, then close the GitHub mirror with the same
-  closing explanation. On an already-closed issue, still post the comment
-  explicitly rather than relying on a close-with-comment form.
-- **Sub-issues and blocking**: GitLab issues are the parent/child and blocking
-  graph. Record structure in the body so the mirror needs no extra objects:
-  `Part of kyoiske/astra#<parent>` and `Blocked by: kyoiske/astra#<n>, #<n>`.
-  A ticket is unblocked when every blocker is closed. The GitHub mirror copies
-  those lines verbatim; do not rebuild the graph there.
+- **Create**: create the task in Kaneo first (`create_task`), then mirror with
+  `node C:\Users\Rem\.config\opencode\kaneo-sync\sync.js push`. Never create a
+  GitHub-only issue.
+- **Read**: `get_task` / `list_tasks`, or `get_task_by_ticket_id` with a key such
+  as `ASTRA-12`.
+- **Status**: `list_project_columns` gives the column slugs `update_task_status`
+  accepts; `to-do` → `in-progress` → `in-review` → `done`.
+- **Comment**: `create_task_comment`.
+- **Labels**: workspace labels (`list_workspace_labels`), mirrored by name from
+  GitHub during `pull`.
+- **Close**: move to `done`, then close the GitHub mirror if one exists.
+- **Import from GitHub**: `node ...\sync.js pull`, which routes security-titled
+  issues to the private board.
 
-Project resolution: `glab` infers `kyoiske/astra` from the `origin` remote when
-run inside the clone; pass `-R kyoiske/astra` when running elsewhere.
+## Security issues
 
-File issues only into `kyoiske/astra` (and its GitHub mirror). Never file into
-`mattpocock/skills` (the repo the skills come from) unless the user owns it.
+- Titles matching `^security` or carrying the `security-fix` label are security.
+- They live only in `Astra Security`. No GitHub issue, no public label, no public
+  comment, no public log.
+- Uncertainty means private until the owner reviews it.
+- Removal from GitHub is requested from the owner with evidence; the GitHub API
+  cannot delete issues, so removal is a web-UI action (issue → ⋯ → Delete issue)
+  or a repository visibility change. See section 11 of the policy file.
+
+## Legacy: GitLab
+
+GitLab `kyoiske/astra` was the canonical tracker before the Kaneo migration.
+New issues are no longer filed there. Existing GitLab issues are **not** yet
+migrated — treat them as read-only history until the owner decides whether they
+are imported into Kaneo or closed in place.
 
 ## Pull requests / merge requests as a request surface
 
-**MRs/PRs as a request surface: no.** _(Set to `yes` if this repo treats external
-MRs or PRs as feature requests; `/triage` reads this flag.)_
+**MRs/PRs as a request surface: no.**
 
 ## When a skill says "publish to the issue tracker"
 
-Create the GitLab issue, then its GitHub mirror as above.
-
-## When a skill says "fetch the relevant ticket"
-
-`glab issue view <n>`, including the notes.
+Create the Kaneo task on `Astra Browser` (or `Astra Security` when classified
+private), then mirror it to GitHub with `sync.js push`.
