@@ -25,7 +25,7 @@ FAIL=0
 FOUND="$(grep -rIl --exclude-dir=.git --exclude-dir=folder_context \
   --exclude-dir=target --exclude-dir=node_modules --exclude-dir=engine \
   --exclude-dir=.worktrees \
-  --exclude-dir=dist --exclude-dir=reports \
+  --exclude-dir=dist --exclude-dir=reports --exclude-dir=imports \
   --exclude='*.png' --exclude='*.webp' --exclude='*.ico' --exclude='*.icns' \
   -i "$PATTERN" $TARGETS 2>/dev/null || true)"
 for f in $FOUND; do

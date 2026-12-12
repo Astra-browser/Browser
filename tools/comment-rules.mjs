@@ -50,8 +50,7 @@ const GENERATED = new Set([
   "ui/app/src/shared/i18n/server.d.ts",
 ]);
 
-const C_LIKE = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".svelte", ".rs", ".css"]);
-const HASH = new Set([".py", ".sh", ".ps1", ".yml", ".yaml", ".toml", ".mk"]);
+const C_LIKE = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".svelte", ".rs", ".css"]);const HASH = new Set([".py", ".sh", ".ps1", ".yml", ".yaml", ".toml", ".mk"]);
 const HASH_NAMES = ["mozconfig"];
 
 function language(path) {
@@ -81,9 +80,25 @@ function relativePath(root, file) {
   return relative(root, file).split(sep).join("/");
 }
 
+// Gitignored trees are local generated output (the i18n message bundle and the
+// staged chrome app), not first-party source, so the gate does not scan them.
+const IGNORED_PATHS = (() => {
+  try {
+    return execFileSync("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+})();
+
 function isSkipped(path) {
   if (path === SELF) return true;
   if (GENERATED.has(path)) return true;
+  if (IGNORED_PATHS.some((ignored) => path === ignored || path.startsWith(ignored))) return true;
   return SKIP_PREFIXES.some(prefix => path.startsWith(prefix));
 }
 

@@ -9,6 +9,7 @@
 
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, basename, relative, sep } from "node:path";
+import { execFileSync } from "node:child_process";
 
 const root = process.cwd();
 const docsDir = join(root, "docs");
@@ -57,9 +58,15 @@ if (!existsSync(indexPath)) {
 }
 
 const index = readFileSync(indexPath, "utf8");
+const tracked = new Set(
+  execFileSync("git", ["ls-files", "docs"], { encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean)
+    .map((file) => join(root, file)),
+);
 const docs = [];
 walk(docsDir, (file) => {
-  if (file.endsWith(".md") && !SKIP_DOC_DIRS.has(relative(docsDir, file).split(sep)[0])) docs.push(file);
+  if (file.endsWith(".md") && tracked.has(file) && !SKIP_DOC_DIRS.has(relative(docsDir, file).split(sep)[0])) docs.push(file);
 }, SKIP_DOC_DIRS);
 
 let corpus = "";
