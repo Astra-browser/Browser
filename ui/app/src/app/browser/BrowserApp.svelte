@@ -1,6 +1,7 @@
 <script lang="ts">
   import { installCloseService } from "$shared/lib/close";
   import "$styles/global.css";
+  import "$styles/new-layout.css";
   import { onMount, untrack } from "svelte";
   import {
     WebExtensionAccessPrompt,
@@ -63,13 +64,21 @@
   );
   const wornTheme = $derived(worn.theme);
   const wornCustom = $derived(worn.custom);
+  const newLayout = $derived(preferences.value("ui.layout") === "new");
   $effect(() => {
+    const root = document.documentElement;
+    root.dataset.uiLayout = newLayout ? "new" : "old";
+    return () => delete root.dataset.uiLayout;
+  });
+
+  $effect(() => {
+    const font = preferences.value("ui.font");
     const next = {
       theme: wornTheme,
       custom: wornCustom,
       level: preferences.value("ui.theme-contrast"),
       contrast: preferences.value("ui.contrast") === "true",
-      font: preferences.value("ui.font"),
+      font: font === "layout" || font === "" ? (newLayout ? "system" : "astra") : font,
       fontSize: preferences.value("ui.font-size"),
       codeFont: preferences.value("ui.code-font"),
     };

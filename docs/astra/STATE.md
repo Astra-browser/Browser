@@ -3560,6 +3560,7 @@ hashes to the `crx_id` the signed header names in every one of them.
 |---|---|---|---|
 | SEC-F009 | done (PR open) | `security/f-009-crx-proof-bound` | `crates/astra-extensions/src/crx.rs`: `parse_header` refuses a fifth RSA proof (`TooManyProofs`) and a repeated public key (`DuplicateProof`) before any verification; `parse_v3` requires the publisher id from `SignedData`, filters proofs by `publisher_id(public_key) == expected_id` with one small SHA-256 each, parses the SPKI, and only then builds the signed message and runs the RSA loop, so only keys the header already names can reach the verifier (`IdMismatch` when none does, `BadPublicKey` when the named keys are not DER RSA). Head: the maximal-header file takes 15 us, 32 copied proofs 3 us, and a real 1.8 MB package 1,292 us instead of 2,614 us because the non-publisher proof is no longer verified. A header with no RSA proof returns `NoRsaProof`. Checks `crates/astra-extensions/tests/f009_crx_proof_bound.rs` (8): a copied-proof header near the 1 MiB limit (the count derives from the limit, 1,868 records for the fixture proof), a duplicated proof, five proofs, four proof records, a proof for another publisher, a secondary proof before the publisher proof, a header with no RSA proof, and a header with no publisher id; the refusal variants do not exist on the base, so the file cannot compile there, and the harm is reproduced at runtime by the throwaway probe logged in `.scratch/f009/`. `cargo test -p astra-extensions` 46 lib + 1 gallery + 8 F-009 pass; `cargo clippy -p astra-extensions --all-targets` clean; `cargo fmt -p astra-extensions -- --check` reports only the pre-existing `compat.rs` diffs. Rationale: `DECISIONS.md` D-85. |
 
+
 ## Closed-bug promises: a locked regression test cannot be edited away (#118, 2026-12-07, `chore/promises-lock`)
 
 `tools/promises.mjs` reads `promises.lock` and fails the build when a locked
@@ -3612,3 +3613,8 @@ lint's effective level and the `rust-lints` job's own steps. Second round:
 kill the write pump; the `unsafe_code` exception is attached to the two Win32
 FFI functions instead of the whole module and is pinned by the contract, with a
 new `rust-lints-windows` job so Windows-only code is compiled by CI.
+## Desktop layout port
+
+| ID | Task | State | Agent | Branch | Notes |
+|---|---|---|---|---|---|
+| P7-T08 | Desktop layout port | doing | Codex | astra-ui-revamp | First pass covers browser chrome, Essentials placement, address controls, shared menu and launcher surfaces, and settings styling and typography. Settings writes through `setting_set` and `Settings.set` to the Gecko profile pref, with the existing `preference_changed` event. Verification includes 113 `settings_native` checks, 83 contract suites passed and one fixture skipped, 1,427 frame unit tests passed, 31 bridge tests passed, and 30 packaged Windows Marionette checks passed. The Windows Settings audit passed in both layouts across 15 pages and 20 representative controls per layout. The standalone build hits the same Panel ownership check as the base, and the comment gate reports the same pre-existing violations. See D-98. Remaining work includes dedicated styling and parity checks for individual browser surfaces and non-Windows qualification. |

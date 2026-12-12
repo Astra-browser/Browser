@@ -88,6 +88,14 @@ reset();
 // --- defaults come from Firefox ------------------------------------------
 check("default proxy is the system proxy", (await read("network.proxy")) === "system");
 check("default density is comfortable", (await read("ui.density")) === "comfortable");
+check("existing profiles start on the old layout", (await read("ui.layout")) === "old");
+check("the new layout is admitted", (await write("ui.layout", "new")).accepted);
+check("the new layout is saved in the engine profile", values.get("astra.ui.layout") === "new");
+check("the new layout reads back", (await read("ui.layout")) === "new");
+check("an unknown layout is rejected", !(await write("ui.layout", "other")).accepted);
+check("a rejected layout leaves the saved choice intact", (await read("ui.layout")) === "new");
+check("the old layout can be restored", (await write("ui.layout", "old")).accepted);
+check("old reads back after switching", (await read("ui.layout")) === "old");
 check("default camera permission is Ask", (await read("privacy.camera")) === "Ask");
 check("default default-zoom is 100%", (await read("zoom.default")) === "100");
 // Astra ships "put inactive tabs to sleep" on; Firefox's Linux default for

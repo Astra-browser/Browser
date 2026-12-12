@@ -445,6 +445,15 @@ const NATIVE = {
     },
   },
 
+  "ui.layout": {
+    prefs: ["astra.ui.layout"],
+    read: (prefs) => (stringPref(prefs, "astra.ui.layout", "old") === "new" ? "new" : "old"),
+    write: (prefs, value) => {
+      if (value !== "old" && value !== "new") return false;
+      prefs.setStringPref("astra.ui.layout", value);
+      return true;
+    },
+  },
   "ui.density": {
     prefs: ["browser.uidensity"],
     read: (prefs) => (intPref(prefs, "browser.uidensity", 0) === 1 ? "compact" : "comfortable"),

@@ -267,6 +267,7 @@
 
 <SettingsGroup title={m.look_advanced()}>
   <PreferenceSelect id="ui.main-bar" preference="ui.main-bar" />
+  <PreferenceSelect id="appearance.layout" preference="ui.layout" />
   <PreferenceSelect id="appearance.density" preference="ui.density" />
   <SettingsRow
     settingId="appearance.motion"
