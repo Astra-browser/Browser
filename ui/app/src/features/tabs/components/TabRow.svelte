@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import * as selection from "$session/tab-selection.svelte";
   import { onMount } from "svelte";
   import * as m from "$shared/i18n/messages";
   import { Cancel01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons";
@@ -133,6 +134,7 @@
   data-audio-host
   class={["browse-tab", grouped && "browse-tab-grouped", className]}
   data-selected={active}
+  data-multiselected={selection.isSelected(tab.id) || undefined}
   data-split-candidate={splitCandidate}
   data-cascade={cascade < CASCADE_ROWS || undefined}
   style:--cascade={cascade}

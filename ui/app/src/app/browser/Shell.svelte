@@ -11,6 +11,7 @@
   const importSettingsNavigation = () => (settingsNavigation ??= loadSettingsNavigation());
   import LazyView from "$shared/ui/LazyView";
   import type { TabView } from "$shared/ipc/bindings";
+  import { commands } from "$shared/ipc/bindings";
   import { newTabImage } from "$session/newtab-background.svelte";
   import SkyLight from "./SkyLight.svelte";
   import RenderBoundary from "$shared/ui/RenderBoundary";
@@ -80,7 +81,16 @@
   import { installTabMenuPresenter } from "./tab-menu";
   import { tabs } from "$domain/tabs";
   import { preferences } from "$domain/preferences";
+  import * as tabSelection from "$session/tab-selection.svelte";
   const newLayout = $derived(preferences.value("ui.layout") === "new");
+  $effect(() => {
+    tabSelection.follow(
+      tabs.activeId(),
+      tabs.activeSpaceId(),
+      tabs.tabs().map((tab) => tab.id),
+    );
+  });
+  onMount(() => () => tabSelection.clear());
   /** New Note, from the menu or its shortcut: a note starts where notes are open. */
   async function newNote() {
     const profile = tabs.profile()?.id;
@@ -143,6 +153,67 @@
   /** The browser's own menu: no page to act on, only the window and the app. */
   function openChromeContextMenu(event: MouseEvent) {
     const active = tabs.activeTab();
+    const target = event.target instanceof Element ? event.target : null;
+    const sidebar = target?.closest(".browser-sidebar");
+    const home = target?.closest(".newtab");
+    if (sidebar) {
+      openAt(
+        {
+          x: event.clientX,
+          y: event.clientY,
+          items: [
+            { kind: "item", id: "reload", label: "Reload Selected Tab", disabled: !active?.url },
+            { kind: "item", id: "all", label: "Select All Tabs" },
+            { kind: "item", id: "reopen", label: "Reopen Closed Tab", hint: "Ctrl+Shift+T" },
+          ],
+        },
+        (id) => {
+          if (id === "reload") {
+            const selected = tabSelection.ids();
+            if (selected.length) for (const tab of selected) tabs.reloadTab(tab);
+            else tabs.reloadActive();
+          } else if (id === "all") tabSelection.selectAll(tabs.tabs().map((tab) => tab.id));
+          else
+            void commands.runCommand("tab.reopen").then(
+              (result) => {
+                if (!result.accepted) notices.show("No closed tab could be reopened");
+              },
+              () => notices.show("The closed tab could not be reopened"),
+            );
+        },
+      );
+      return;
+    }
+    if (home) {
+      const box = home.getBoundingClientRect();
+      openAt(
+        {
+          x: event.clientX,
+          y: event.clientY,
+          items: [
+            { kind: "item", id: "page.save", label: "Save Page As\u2026", hint: "Ctrl+S" },
+            { kind: "item", id: "page.screenshot", label: "Take a Screenshot" },
+            { kind: "separator" },
+            { kind: "item", id: "page.devtools", label: "Inspect" },
+            { kind: "item", id: "customize", label: "Customize Home Page" },
+          ],
+        },
+        (id) => {
+          if (id === "customize") openSettings();
+          else
+            window.parent.postMessage(
+              {
+                ns: "astra-shell",
+                kind: "home-action",
+                id,
+                rect: { x: box.x, y: box.y, width: box.width, height: box.height },
+              },
+              "*",
+            );
+        },
+      );
+      return;
+    }
     const page =
       browserPage.currentPage() === null &&
       (active?.content ?? "web") === "web" &&
@@ -214,6 +285,8 @@
     void events.uiCommand
       .listen((event) => {
         if (event.payload === "note.new") void newNote();
+        else if (event.payload === "context.actionFailed")
+          notices.show("That action could not be completed. Try again.");
         else handleNativeSection(event.payload);
       })
       .then((unsubscribe) => {
@@ -578,6 +651,7 @@
   let barMode = $derived(preferences.value("ui.main-bar"));
   let barHover = $state(false);
   let barFocused = $state(false);
+  let barHeldForPeek = $state(false);
   let barHideTimer: ReturnType<typeof setTimeout> | null = null;
   let barElement = $state<HTMLElement | null>(null);
   // A floating bar has two pointer homes, in two documents: the shell's
@@ -636,6 +710,7 @@
     barFocused = false;
     clearBarHide();
     barHover = false;
+    barHeldForPeek = false;
   }
   $effect(() => () => clearBarHide());
   // A pinned bar never hides, so its hover/focus latches never get the
@@ -656,6 +731,7 @@
       barFocused = false;
       barRevealHover = false;
       barPointerInside = false;
+      barHeldForPeek = false;
     });
   });
   let pageShown = $derived.by(() => {
@@ -677,11 +753,8 @@
   // A hidden column has no head to carry the field; the floating bar is the
   // only place the address can live while it is away.
   //
-  // The new layout puts a pinned bar above the page. An auto or hidden bar
-  // keeps the address reachable in the full sidebar. A peek card always
-  // carries its own address field while it is shown.
   let sidebarOwnsBar = $derived(
-    !columnCompact && (isHidden() ? sidebarCardShown() : !newLayout || barMode !== "always"),
+    !newLayout && !columnCompact && (!isHidden() || sidebarCardShown()),
   );
   // On Windows the window's own controls live at the page bar's trailing end,
   // so that bar has to exist in the full-column shape too even when it no
@@ -691,11 +764,21 @@
   let barPresent = $derived(!sidebarOwnsBar || IS_WINDOWS || barMode === "always");
   let barVisible = $derived(
     barPresent &&
-      (barMode === "always" || (barMode === "auto" && !pageShown) || barHover || barFocused),
+      (barMode === "always" ||
+        (barMode === "auto" && !pageShown) ||
+        barHover ||
+        barFocused ||
+        barHeldForPeek),
   );
   // The bar floats whenever it is not pinned to a row: over a web page in
   // `auto`, and everywhere in `hidden`.
   let barOverPage = $derived(barMode === "hidden" || (barMode === "auto" && pageShown));
+  $effect(() => {
+    const peek = newLayout && barOverPage && isHidden() && sidebarCardShown();
+    untrack(() => {
+      barHeldForPeek = peek && (barHeldForPeek || barHover || barFocused);
+    });
+  });
   // A missed pointerleave (a surface torn down under the pointer, a window
   // blur) must not leave a source latched on and pin the bar down forever.
   $effect(() => {
@@ -713,11 +796,14 @@
     // A layout read, not a reactive value: the density setting can change the
     // bar's height and the shell's clip has to follow it.
     const height = Math.round(barElement?.getBoundingClientRect().height ?? 0);
-    const key = `${overlay}:${shown}:${height}`;
+    const key = `${overlay}:${shown}:${height}:${newLayout}`;
     if (barPosted === key) return;
     barPosted = key;
     try {
-      window.parent.postMessage({ ns: "astra-shell", kind: "bar", overlay, shown, height }, "*");
+      window.parent.postMessage(
+        { ns: "astra-shell", kind: "bar", overlay, shown, height, newLayout },
+        "*",
+      );
     } catch {
       // No shell: the bar lives in this document.
     }
@@ -736,7 +822,9 @@
       void tabs.navigate(id, "about:blank");
     }
   });
-  let skyShown = $derived(newTabShown && newTabImage() === null);
+  let skyShown = $derived(
+    newTabShown && preferences.value("ui.newtab-background") !== "solid" && newTabImage() === null,
+  );
   // The card a page stands on. A native page cannot paint its own drop, and
   // the internal stages paint only their ground, so the column draws the card
   // behind them. The new tab and the failure pane draw a pane of their own and
@@ -838,6 +926,7 @@
 {#snippet addressField()}
   <AddressField>
     {#snippet trailing(page)}
+      {#if isHidden() && !sidebarCardShown()}<StoreInstallRail toolbar />{/if}
       <UtilityTray
         label={page === null
           ? m.utilities()
@@ -907,6 +996,7 @@
   <Sidebar
     nav={sidebarOwnsBar ? pageNav : undefined}
     field={sidebarOwnsBar ? addressField : undefined}
+    peekBelowBar={barVisible}
     >{#snippet browserBody(compact)}
       {#if !compact && !inWork}<StoreInstallBanner />{/if}
       {#if compact && (inWork || paneled)}
@@ -959,6 +1049,7 @@
               onSelect={selectTab}
               activeId={shownActiveId}
               favorites={newLayout && !incognito && !inWork ? pinnedSites : undefined}
+              spaceCreator={newLayout}
             >
               {#snippet pageTab()}{#if pageTabRow}<PageTabRow
                     tab={pageTabRow}
@@ -1057,7 +1148,7 @@
           />{/snippet}</LazyView
       >{/snippet}</Sidebar
   >
-  <div class="stage-column" data-bar-overlay={barOverPage}>
+  <div class="stage-column" data-bar-overlay={barOverPage} data-sidebar-docked={!isHidden()}>
     {#if barPresent}
       <!-- The page's own bar: navigation and the one address field, above the
            stage. The field is composed once at the top of this file, with the

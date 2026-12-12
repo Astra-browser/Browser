@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { HOST, check, passed, failed } from "./lib/harness.mjs";
 
-const { Metadata, buildSnapshot, planRestore, isPersistableUrl, ownerAllows, organisationDiffers } = await import(pathToFileURL(path.join(HOST, "Metadata.sys.mjs")).href);
+const { Metadata, buildSnapshot, planRestore, isPersistableUrl, ownerAllows, organisationDiffers, organisationSaveAllowed } = await import(pathToFileURL(path.join(HOST, "Metadata.sys.mjs")).href);
 const { Tabs, __applyExternalUpdate, __resetTabsForTests: __resetTabs } = await import(pathToFileURL(path.join(HOST, "Tabs.sys.mjs")).href);
 
 const spaceA = { id: "space-1", name: "Space", icon: null, color: 0, theme: null };
@@ -328,6 +328,16 @@ function tab(overrides) {
       { spaces: afterDelete.spaces, tabs: [{ astra_tab_id: "tab-2" }] },
       afterDelete,
     ) === false);
+}
+
+{
+  const initial = { spaces: [spaceA], tabs: [] };
+  const created = { spaces: [spaceA, spaceB], tabs: [] };
+  check("a fresh profile saves a newly created space before its first website", organisationSaveAllowed(created, null, null));
+  check("an untouched New Tab profile still skips empty capture", !organisationSaveAllowed(initial, null, null));
+  check("pending restoration cannot replace a loaded organisation", !organisationSaveAllowed(created, null, initial));
+  check("an unchanged saved organisation still skips empty capture", !organisationSaveAllowed(created, created, created));
+  check("a later space change remains saveable without a website", organisationSaveAllowed(created, initial, initial));
 }
 
 // --- A merged capture covers every window (P1-2, 2026-11-20) ----------------

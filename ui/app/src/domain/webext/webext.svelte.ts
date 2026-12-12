@@ -48,6 +48,7 @@ export const isAnswering = () => answering;
 export const named = (id: string) => installed.find((extension) => extension.id === id) ?? null;
 export const byInstall = (install: string) =>
   installed.find((extension) => extension.install_id === install) ?? null;
+export const forChromeListing = (id: string) => byInstall(`${id}@chrome.astra`) ?? named(id);
 /** Buttons the address field has room for beside the tray. */
 export const MAX_PINNED = 3;
 export const pinnedCount = () =>
@@ -63,19 +64,19 @@ export function showStoreButton(
   label: (state: WebExtensionStoreButtonState) => string,
 ): void {
   const state: WebExtensionStoreButtonState =
-    named(extensionId) !== null ? "remove" : isInstalling() ? "adding" : "add";
+    forChromeListing(extensionId) !== null ? "remove" : isInstalling() ? "adding" : "add";
   void commands.webExtensionStoreButton(tabId, extensionId, state, label(state));
 }
 
-/** A click on the in-page button starts the same review as the address
- * field's, or asks to confirm removal in the browser's own controls. */
+/** The in-page button opens the Store review or asks Astra to confirm removal. */
 export function listenForStoreClicks(): Promise<() => void> {
   return events.webExtensionStoreClicked.listen(({ payload }) => {
-    if (named(payload.extension_id) === null) {
+    const extension = forChromeListing(payload.extension_id);
+    if (extension === null) {
       void prepare(payload.tab_id);
       return;
     }
-    removalAsked = payload.extension_id;
+    removalAsked = extension.id;
     clearTimeout(removalTimer);
     removalTimer = setTimeout(() => (removalAsked = null), 3000);
   });

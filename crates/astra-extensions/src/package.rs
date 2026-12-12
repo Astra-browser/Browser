@@ -20,7 +20,7 @@ use crate::types::PackageSummary;
 
 pub const MAX_ENTRIES: usize = 20_000;
 pub const MAX_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
-pub const MAX_ENTRY: u64 = 64 * 1024 * 1024;
+pub const MAX_ENTRY: u64 = 128 * 1024 * 1024;
 pub const MAX_MANIFEST: u64 = 2 * 1024 * 1024;
 /// Files whose text the analyzers read (JS/HTML). The rest is only extracted.
 pub const MAX_SCAN_TOTAL: u64 = 24 * 1024 * 1024;
@@ -34,7 +34,7 @@ pub enum PackageError {
     TooManyEntries(usize),
     #[error("package is too large uncompressed ({0} bytes)")]
     TooLarge(u64),
-    #[error("entry {0} is too large")]
+    #[error("entry {0} exceeds the {limit} MiB per-file limit", limit = MAX_ENTRY / (1024 * 1024))]
     EntryTooLarge(String),
     #[error("entry {0} has a suspicious compression ratio")]
     SuspiciousRatio(String),
@@ -72,6 +72,7 @@ impl From<std::io::Error> for PackageError {
 pub struct PackageScan {
     pub summary: PackageSummary,
     pub manifest: Vec<u8>,
+    pub archive_names: std::collections::HashSet<String>,
     /// `.js`, `.mjs`, `.cjs`, `.html`, `.htm` files, bounded.
     pub scan: BTreeMap<String, Vec<u8>>,
     pub truncated: Vec<String>,
@@ -113,6 +114,23 @@ pub fn safe_name(name: &str) -> Result<String, PackageError> {
         }
     }
     Ok(name.to_string())
+}
+
+pub(crate) fn archive_name(path: &Path) -> Result<String, PackageError> {
+    let mut name = String::new();
+    for component in path.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(PackageError::UnsafePath(path.display().to_string()));
+        };
+        let part = part
+            .to_str()
+            .ok_or_else(|| PackageError::UnsafePath(path.display().to_string()))?;
+        if !name.is_empty() {
+            name.push('/');
+        }
+        name.push_str(part);
+    }
+    safe_name(&name)
 }
 
 fn looks_like_symlink(mode: Option<u32>) -> bool {
@@ -224,6 +242,7 @@ pub fn scan_zip(bytes: &[u8]) -> Result<PackageScan, PackageError> {
     Ok(PackageScan {
         summary,
         manifest,
+        archive_names: names,
         scan,
         truncated,
         rule_resources,
@@ -304,10 +323,7 @@ pub fn write_xpi(dir: &Path, dest: &Path) -> Result<(), PackageError> {
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
     for relative in files {
-        let name = relative
-            .to_str()
-            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
-        safe_name(name)?;
+        let name = archive_name(&relative)?;
         let mut input = fs::File::open(dir.join(&relative))?;
         writer.start_file(name, options)?;
         // Stream entry by entry: a legitimate blocker can carry 300 MiB of
@@ -360,14 +376,11 @@ pub fn copy_directory(source: &Path, dest: &Path) -> Result<PackageSummary, Pack
     };
     let mut total = 0u64;
     for relative in files {
-        let name = relative
-            .to_str()
-            .ok_or_else(|| PackageError::UnsafePath(relative.display().to_string()))?;
-        safe_name(name)?;
+        let name = archive_name(&relative)?;
         let from = source.join(&relative);
         let size = fs::metadata(&from)?.len();
         if size > MAX_ENTRY {
-            return Err(PackageError::EntryTooLarge(name.into()));
+            return Err(PackageError::EntryTooLarge(name));
         }
         total = total.saturating_add(size);
         if total > MAX_UNCOMPRESSED {

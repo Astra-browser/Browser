@@ -29,6 +29,16 @@ RustCrypto crates (MIT/Apache-2.0), `tauri-specta`/`specta` types replaced by
 Bun workspace packages (P3-T01): license scan via Bun package metadata in CI;
 no unknown licenses allowed.
 
+## Onboarding astronomy assets
+
+Blue Marble land, ocean and sea ice imagery, NASA Goddard Space Flight Center,
+Reto Stockli. Source https://svs.gsfc.nasa.gov/2915/
+The bundled JPEG is compressed from bluemarble-2048.png.
+
+Deep Star Maps 2020, NASA/Goddard Space Flight Center Scientific Visualization
+Studio, Ernie Wright. Source https://svs.gsfc.nasa.gov/4851/
+The bundled WebP is resized and compressed from starmap_2020_4k.exr.
+
 ## Firefox (engine, not shipped as source)
 
 Gecko engine per pinned `upstream.toml`, MPL-2.0. Mozilla names/logos are not

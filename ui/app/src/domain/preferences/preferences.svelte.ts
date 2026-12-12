@@ -17,15 +17,17 @@ const defaults = {
   "ui.reduce-motion": "false",
   "ui.newtab-greeting": "false",
   "ui.newtab-name": "false",
-  "ui.newtab-clock": "true",
+  "ui.newtab-clock": "layout",
   "ui.newtab-clock-format": "system",
-  "ui.newtab-tasks": "true",
-  "ui.newtab-background": "sky",
+  "ui.newtab-tasks": "layout",
+  "ui.newtab-background": "layout",
   "ui.newtab-image": "",
   "ui.newtab-dim": "false",
-  "ui.newtab-wordmark": "true",
-  "ui.newtab-trackers": "true",
-  "ui.newtab-focus": "true",
+  "ui.newtab-sail-motion": "true",
+  "ui.newtab-weather-place": "",
+  "ui.newtab-wordmark": "layout",
+  "ui.newtab-trackers": "layout",
+  "ui.newtab-focus": "layout",
   "ui.tab-layout": "vertical",
   "ai.enabled": "true",
   "work.enabled": "true",
@@ -120,12 +122,34 @@ const defaults = {
   "tabs.clone-background": "true",
 } as const;
 export type PreferenceKey = keyof typeof defaults;
+const newTabLayoutDefaults: Partial<Record<PreferenceKey, readonly [old: string, next: string]>> = {
+  "ui.newtab-background": ["sky", "solid"],
+  "ui.newtab-clock": ["true", "false"],
+  "ui.newtab-wordmark": ["true", "false"],
+  "ui.newtab-trackers": ["true", "false"],
+  "ui.newtab-focus": ["true", "false"],
+  "ui.newtab-tasks": ["true", "false"],
+};
 const values = $state<Record<PreferenceKey, string>>({ ...defaults });
 let pending = $state<PreferenceKey | null>(null);
 let failed = $state(false);
 let lifetime: AbortController | null = null;
 const versions: Partial<Record<PreferenceKey, number>> = {};
-export const value = (key: PreferenceKey) => values[key];
+export function value(key: PreferenceKey) {
+  const stored = values[key];
+  const options = newTabLayoutDefaults[key];
+  return options && (stored === "layout" || stored === "")
+    ? options[values["ui.layout"] === "new" ? 1 : 0]
+    : stored;
+}
+export function interfaceFont() {
+  const font = value("ui.font");
+  return font === "layout" || font === ""
+    ? value("ui.layout") === "new"
+      ? "system"
+      : "astra"
+    : font;
+}
 export const saving = () => pending !== null;
 export const saveFailed = () => failed;
 /** AI: models, agents and dictation. Off — by build flag or preference — no AI

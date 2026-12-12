@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import SailWeatherCity from "../SailWeatherCity.svelte";
   import { tabs } from "$domain/tabs";
   import { commands } from "$shared/ipc/bindings";
   import { retryImage } from "$session/newtab-background.svelte";
@@ -92,6 +93,7 @@
       disabled={busy}
       options={[
         { value: "sky", label: m.ntp_sky() },
+        { value: "solid", label: m.ntp_solid() },
         { value: "image", label: m.ntp_own_image() },
       ]}
     />
@@ -121,6 +123,20 @@
 </SettingsGroup>
 
 <SettingsGroup title={m.settings_newtab_content()}>
+  <SailWeatherCity />
+  <SettingsRow
+    settingId="ntp.sail-motion"
+    title={m.ntp_sail_motion()}
+    description={m.ntp_sail_motion_help()}
+  >
+    <Switch
+      label={m.ntp_sail_motion()}
+      labelHidden
+      checked={preferences.value("ui.newtab-sail-motion") !== "false"}
+      disabled={busy}
+      onchange={(v) => set("ui.newtab-sail-motion", String(v))}
+    />
+  </SettingsRow>
   <SettingsRow
     settingId="ntp.wordmark"
     title={m.ntp_wordmark()}

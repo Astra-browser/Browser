@@ -2,6 +2,7 @@
   import { installCloseService } from "$shared/lib/close";
   import { installChromeMenu } from "$shared/lib/chrome-menu";
   import "$styles/global.css";
+  import "$styles/new-layout.css";
   import { onMount, tick } from "svelte";
   import { commands } from "$shared/ipc/bindings";
   import { IS_MAC, IS_WINDOWS } from "$shared/platform";
@@ -19,6 +20,12 @@
   $effect(() => void applyLanguage(preferences.value("ui.language")));
 
   $effect(() => {
+    const root = document.documentElement;
+    root.dataset.uiLayout = preferences.value("ui.layout") === "new" ? "new" : "old";
+    return () => delete root.dataset.uiLayout;
+  });
+
+  $effect(() => {
     theme.applyUiPreferences(
       preferences.value("ui.accent"),
       preferences.value("ui.reduce-motion") === "true",
@@ -31,7 +38,7 @@
       custom: preferences.value("ui.theme-custom"),
       level: preferences.value("ui.theme-contrast"),
       contrast: preferences.value("ui.contrast") === "true",
-      font: preferences.value("ui.font"),
+      font: preferences.interfaceFont(),
       fontSize: preferences.value("ui.font-size"),
       codeFont: preferences.value("ui.code-font"),
     });

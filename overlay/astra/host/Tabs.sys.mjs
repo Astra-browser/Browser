@@ -255,6 +255,10 @@ function orderForWindow(window_id = "") {
   );
 }
 
+const closedHints = new Map();
+export function __closedTabHint(windowId) { return closedHints.get(windowId)?.at(-1) ?? null; }
+export function __consumeClosedTabHint(windowId) { closedHints.get(windowId)?.pop(); }
+
 function snapshot(id) {
   const tab = _tabs.get(id);
   if (!tab) {
@@ -1258,6 +1262,12 @@ export const Tabs = {
     const windowId = tab?.window_id ?? DEFAULT_WINDOW_ID;
     // Where it sat in the space that is on screen, before it leaves the order.
     const closedAt = orderForWindow(windowId).indexOf(astra_tab_id);
+    if (tab && !tab.private) {
+      const hints = closedHints.get(windowId) ?? [];
+      hints.push({ blank: (!tab.url || tab.url === "about:blank") && (_history.get(astra_tab_id)?.entries.length ?? 0) <= 1, index: closedAt });
+      if (hints.length > 25) hints.shift();
+      closedHints.set(windowId, hints);
+    }
     const strategy = Settings.current("tabs.after-close") ?? "next";
     forgetMru(astra_tab_id, tab?.window_id);
     dropPicture(astra_tab_id);
@@ -2043,6 +2053,7 @@ export function __stopArchiveScheduler(window_id = DEFAULT_WINDOW_ID) {
 /** Release the tab/window-owned state (MRU stack and archive timer). */
 export function __forgetWindow(window_id) {
   if (!window_id) return;
+  closedHints.delete(window_id);
   __stopArchiveScheduler(window_id);
   _mruByWindow.delete(window_id);
 }
@@ -2094,6 +2105,7 @@ export function __sleepState() {
 
 // Test-only reset so contract tests (P1-T11/P2-T06) start from a clean slate.
 export function __resetTabsForTests() {
+  closedHints.clear();
   for (const window_id of [..._archiveTimers.keys()]) {
     __stopArchiveScheduler(window_id);
   }

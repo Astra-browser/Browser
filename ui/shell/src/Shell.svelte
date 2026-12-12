@@ -11,6 +11,14 @@
   import { createShellMenu } from "./menu.js";
   import { slotStateFor } from "./content/slot-state.js";
   import { stageRectOf, stageStateFor, stageStyle } from "./content/stage-rect.js";
+  import { installPrintPanel } from "./content/print-panel.js";
+  import { createThemeReveal } from "./frame/theme-reveal.js";
+  import { runTabContextAction } from "./tabs/context-actions.js";
+  import { createScreenshotPanel } from "./content/screenshot-panel.js";
+  import { createHomeInspector } from "./content/home-inspector.js";
+  import { saveHomeDocument } from "./content/save-document.js";
+  import "./content/screenshot-panel.css";
+  import "./content/print-panel.css";
   import "./urlbar.css";
   import "./frame/frame.css";
   import "./tabs/tab-strip.css";
@@ -223,7 +231,7 @@
           arguments: ["--db", database],
         }).then(
           (launched) => {
-            frameRoot.dataset.core = launched?.state ?? "started";
+            frameRoot.dataset.core = launched?.error?.code ?? launched?.state ?? "unavailable";
             if (frameRoot) frameRoot.dataset.bootCore = String(Math.round(performance.now()));
           },
           (e) => {
@@ -266,6 +274,7 @@
     }
     const doc = frameRoot.ownerDocument;
     const win = doc.defaultView ?? null;
+    const detachPrint = installPrintPanel(win, frameRoot);
     // A native drag region has to be a XUL box in this chrome document; an
     // HTML element with the same CSS is ignored by the Windows widget.
     // No left edge box: the hidden sidebar's own reveal strip lives in the
@@ -382,7 +391,8 @@
         const rect = stageRectOf(slot);
         const vars = stageStyle(rect);
         for (const [key, value] of Object.entries(vars)) {
-          gbrowserRoot.style.setProperty(key, value);
+          if (gbrowserRoot.style.getPropertyValue(key) !== value)
+            gbrowserRoot.style.setProperty(key, value);
         }
         const mounted = gbrowserRoot.getAttribute("data-astra-native-mounted") === "true";
         const state = mounted
@@ -393,7 +403,7 @@
               internal: slot.dataset.internal === "true",
             })
           : "app";
-        gbrowserRoot.setAttribute("data-astra-stage", state);
+        if (gbrowserRoot.dataset.astraStage !== state) gbrowserRoot.dataset.astraStage = state;
       };
       stageObserver = new ResizeObserver(applyStage);
       stageObserver.observe(slot);
@@ -1014,13 +1024,18 @@
         const hidden = event.data?.hidden === true;
         const peeking = event.data?.peeking === true;
         const column = hidden || typeof width !== "number" || !Number.isFinite(width) ? 0 : width;
-        frameRoot.style.setProperty("--astra-sidebar-width", `${Math.max(0, column)}px`);
+        const columnSize = `${Math.max(0, column)}px`;
+        const columnChanged = frameRoot.style.getPropertyValue("--astra-sidebar-width") !== columnSize;
+        if (columnChanged)
+          frameRoot.style.setProperty("--astra-sidebar-width", columnSize);
         // The card keeps the column's reported width even while hidden (the
         // page takes the gutter, not the column's room). The peek clip below
         // needs that width: it is the only part of the chrome that may sit
         // over the page and take the pointer.
         const card = typeof width === "number" && Number.isFinite(width) ? Math.max(0, width) : 0;
-        frameRoot.style.setProperty("--astra-sidebar-card-width", `${card}px`);
+        const cardSize = `${card}px`;
+        if (frameRoot.style.getPropertyValue("--astra-sidebar-card-width") !== cardSize)
+          frameRoot.style.setProperty("--astra-sidebar-card-width", cardSize);
         // A hidden column peeks as a card over the page. The app frame holds
         // the card, so it has to come above the page surface and let the page
         // show through around it; the app clears its own ground for the same
@@ -1030,11 +1045,16 @@
         // the person is looking at, so clipping it to the card left only a
         // dark strip. With no page the card simply slides inside the app.
         const overPage = slot.dataset.hasPage === "true";
-        frameRoot.dataset.astraSidebarPeek = hidden && peeking && overPage ? "true" : "false";
+        const peekState = String(hidden && peeking && overPage);
+        if (frameRoot.dataset.astraSidebarPeek !== peekState)
+          frameRoot.dataset.astraSidebarPeek = peekState;
         // Put away, the shell owns the window's left gutter: the page covers
         // everything else, and the frame is clipped away from it.
-        frameRoot.dataset.astraSidebarHidden = hidden ? "true" : "false";
-        if (!hidden) postSidebarEdge(false);
+        const visibilityChanged = frameRoot.dataset.astraSidebarHidden !== String(hidden);
+        if (visibilityChanged) {
+          frameRoot.dataset.astraSidebarHidden = String(hidden);
+          if (!hidden) postSidebarEdge(false);
+        }
         // `animate` marks a deliberate change of shape (the app's `travel`): a
         // toggle, a snap, a tool opening, the column held out for a
         // destination. A drag reports false and the page tracks the pointer
@@ -1051,7 +1071,10 @@
         const deliberate =
           event.data?.animate === true && !swapJustNow && activeTabId === shownTabAtPublish;
         shownTabAtPublish = activeTabId;
-        frameRoot.dataset.astraSidebarAnimate = deliberate ? "true" : "false";
+        const animate = String(deliberate &&
+          (frameRoot.dataset.astraUiLayout !== "new" || (!visibilityChanged && columnChanged)));
+        if (frameRoot.dataset.astraSidebarAnimate !== animate)
+          frameRoot.dataset.astraSidebarAnimate = animate;
       } else if (event.type === "ui-command") {
         // Work, Settings, Tasks, Notes and Time are the app's own pages: the
         // real page surface must get out of their way. This command is only
@@ -1298,9 +1321,42 @@
     const shellMenuApi = createShellMenu(win, {
       onClose: () => contentMenu?.release?.(),
     });
+    const themeReveal = createThemeReveal(win, frameRoot);
+    const screenshots = createScreenshotPanel(win, frameRoot);
+    const homeInspector = createHomeInspector(win, frameRoot);
+    const homeExport = new AbortController();
     const onWindowMenu = (event) => {
       const data = event?.data;
       if (!data || data.ns !== "astra-shell" || !fromApp(event)) return;
+      if (data.kind === "home-action") {
+        const browser = appApi?.element;
+        if (!browser?.contentDocument?.querySelector(".newtab")) return;
+        const task = data.id === "page.screenshot" ? screenshots.open(browser, data.rect)
+          : data.id === "page.devtools" ? Promise.resolve().then(() => homeInspector.open(browser))
+          : data.id === "page.save" ? saveHomeDocument(win, browser, homeExport.signal)
+          : ["page.save", "page.devtools"].includes(data.id)
+            ? runChromeAction(win, host, data.id, { browser }) : Promise.reject();
+        void task.then((result) => {
+          if (result?.accepted === false) host.emit?.("ui-command", "context.actionFailed");
+        }, () => host.emit?.("ui-command", "context.actionFailed"));
+        return;
+      }
+      if (data.kind === "tab-context-action") {
+        void runTabContextAction(win, host, data.action, data.id).then(
+          (result) => { if (!result.accepted) host.emit?.("ui-command", "context.actionFailed"); },
+          () => host.emit?.("ui-command", "context.actionFailed"),
+        );
+        return;
+      }
+      if (data.kind === "theme-reveal") {
+        if (!["light", "dark"].includes(data.value)) return;
+        void themeReveal.prepare(data.x, data.y, data.reduced === true).then(async (current) => {
+          if (!current) return;
+          const result = await host.Settings.set({ key: "appearance.theme", value: data.value });
+          if (result?.accepted === false) throw new Error("Theme refused");
+        }).catch(() => { themeReveal.dispose(); host.emit?.("ui-command", "context.actionFailed"); });
+        return;
+      }
       if (data.kind === "menu-open") {
         setMenuOpen(true);
         return;
@@ -1335,6 +1391,7 @@
         else frameRoot.style.removeProperty("--shell-app-ground-image");
         if (groundColor) frameRoot.style.setProperty("--shell-app-ground-color", groundColor);
         else frameRoot.style.removeProperty("--shell-app-ground-color");
+        themeReveal.reveal();
         if (win?.document?.documentElement) {
           win.document.documentElement.dataset.astraMaterial = material;
         }
@@ -1363,6 +1420,7 @@
       if (data.kind === "bar") {
         const overlay = data.overlay === true;
         const shown = data.shown === true;
+        frameRoot.dataset.astraUiLayout = data.newLayout === true ? "new" : "old";
         frameRoot.dataset.astraBar = overlay ? "overlay" : "flow";
         frameRoot.dataset.astraBarShown = shown ? "true" : "false";
         // Raise only while the bar is actually down. A hidden floating bar is
@@ -1406,6 +1464,11 @@
     const onSizeMode = () => mirrorFullscreen(win.fullScreen === true);
     win.addEventListener("sizemodechange", onSizeMode);
     teardown = () => {
+      themeReveal.dispose();
+      screenshots.dispose();
+      homeInspector.dispose();
+      homeExport.abort();
+      detachPrint();
       try {
         off();
       } catch {
@@ -2042,6 +2105,20 @@
   :global(.astra-frame[data-astra-sidebar-hidden="true"]) .astra-sidebar-reveal {
     display: block;
   }
+  :global(.astra-frame[data-astra-ui-layout="new"]) .astra-sidebar-reveal {
+    inline-size: 28px;
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-bar="flow"]) .astra-sidebar-reveal {
+    --astra-reveal-top: var(--astra-bar-height, 40px);
+    clip-path: polygon(
+      0 0,
+      8px 0,
+      8px var(--astra-reveal-top),
+      100% var(--astra-reveal-top),
+      100% 100%,
+      0 100%
+    );
+  }
   /* The hidden column's card is inside the app frame; over a live page the
      frame comes above the page surface with only the card painted. */
   :global(.astra-frame[data-astra-sidebar-peek="true"] .astra-app-mount) {
@@ -2063,6 +2140,21 @@
       8px calc(100% - var(--astra-sidebar-card-width, 240px) - 24px) 8px 8px
     );
     pointer-events: auto;
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-sidebar-peek="true"] .astra-app-frame) {
+    --astra-peek-width: min(100%, calc(var(--astra-sidebar-card-width, 240px) + 36px));
+    clip-path: inset(0 calc(100% - var(--astra-peek-width)) 0 0);
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-sidebar-peek="true"][data-astra-bar="flow"] .astra-app-frame) {
+    --astra-peek-bar: calc(8px + var(--astra-bar-height, 40px));
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% var(--astra-peek-bar),
+      var(--astra-peek-width) var(--astra-peek-bar),
+      var(--astra-peek-width) 100%,
+      0 100%
+    );
   }
   /* The floating page bar lives in the app frame, which normally sits under
      the page. Raise the frame while the bar floats and clip it to the bar's
@@ -2109,6 +2201,19 @@
   }
   :global(.astra-frame[data-astra-bar-open="true"][data-astra-sidebar-peek="true"] .astra-app-frame) {
     --astra-bar-keep-left: calc(var(--astra-sidebar-card-width, 240px) + 24px);
+  }
+  :global(.astra-frame[data-astra-ui-layout="new"][data-astra-bar-open="true"][data-astra-sidebar-peek="true"] .astra-app-frame) {
+    --astra-bar-keep-left: var(--astra-peek-width);
+    --astra-peek-bar: var(--astra-bar-clip, 16px);
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% var(--astra-peek-bar),
+      var(--astra-peek-width) var(--astra-peek-bar),
+      var(--astra-peek-width) 100%,
+      0 100%
+    );
+    transition: none;
   }
   :global(.astra-frame[data-astra-bar-open="true"][data-astra-bar-shown="true"] .astra-app-frame) {
     --astra-bar-clip: calc(8px + var(--astra-bar-height, 40px));

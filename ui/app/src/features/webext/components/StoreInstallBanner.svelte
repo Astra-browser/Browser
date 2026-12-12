@@ -4,6 +4,7 @@
   import { tabs } from "$domain/tabs";
   import { surface } from "$domain/surface";
   import { webext } from "$domain/webext";
+  import * as attention from "$session/attention.svelte";
   import Button from "$shared/ui/Button";
   import Icon from "$shared/ui/Icon";
   import * as m from "$shared/i18n/messages";
@@ -17,9 +18,24 @@
       ? extensions.chromeStoreListingId(tabs.activeTab()?.url ?? "")
       : null,
   );
-  let installed = $derived(listedId === null ? null : webext.named(listedId));
+  let installed = $derived(listedId === null ? null : webext.forChromeListing(listedId));
   let busy = $derived(webext.isInstalling());
   let failure = $derived(webext.review() === null ? webext.error() : null);
+  let removing = $state(false);
+
+  $effect(() => {
+    void listedId;
+    removing = false;
+  });
+  $effect(() => {
+    if (installed === null || !webext.isRemovalAsked(installed.id)) return;
+    removing = true;
+    webext.settleRemovalAsk();
+  });
+  $effect(() => (removing ? attention.hold() : undefined));
+  $effect(() => {
+    if (listedId !== null && failure !== null) attention.pulse(4000);
+  });
 </script>
 
 {#if listedId !== null}
@@ -34,22 +50,43 @@
       </span>
       <strong>{installed?.name ?? m.webext_store_callout_title()}</strong>
     </span>
-    <p class="body">
-      {installed !== null
-        ? m.webext_store_callout_installed()
-        : (failure ?? m.webext_store_callout_body())}
-    </p>
-    {#if installed === null}
+    {#if failure}
+      <p class="body error" role="alert">{failure}</p>
+    {:else}
+      <p class="body" role="status">
+        {installed && removing
+          ? m.webext_remove_confirm({ name: installed.name })
+          : installed
+            ? m.webext_store_callout_installed()
+            : m.webext_store_callout_body()}
+      </p>
+    {/if}
+    {#if installed && removing}
+      <div class="action">
+        <Button size="compact" onclick={() => (removing = false)}>{m.webext_keep()}</Button>
+        <Button
+          size="compact"
+          variant="danger"
+          onclick={() => {
+            if (installed) void webext.uninstall(installed.id);
+            removing = false;
+          }}>{m.webext_remove()}</Button
+        >
+      </div>
+    {:else if installed}
+      <div class="action">
+        <Button size="compact" onclick={() => (removing = true)}>{m.webext_store_remove()}</Button>
+      </div>
+    {:else}
       <div class="action">
         <Button
-          variant="primary"
           size="compact"
           pending={busy}
-          disabled={busy}
+          data-extension-store-install
           onclick={() => {
             const id = tabs.activeTab()?.id;
             if (id !== undefined) void webext.prepare(id);
-          }}>{m.webext_store_install()}</Button
+          }}>{busy ? m.webext_store_installing() : m.webext_store_install()}</Button
         >
       </div>
     {/if}
@@ -62,11 +99,11 @@
     flex-direction: column;
     gap: 8px;
     margin: 0 var(--sidebar-inset) 8px;
-    padding: 10px 12px;
-    border-radius: var(--radius-card);
-    background: var(--color-lit);
-    color: var(--color-on-lit);
-    box-shadow: var(--shadow-card);
+    padding: 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--color-chrome) 74%, var(--color-raised));
+    color: var(--color-text);
   }
 
   .head {
@@ -83,8 +120,8 @@
     width: 26px;
     height: 26px;
     border-radius: var(--radius-control);
-    background: var(--color-card);
-    color: var(--color-text);
+    background: var(--color-raised);
+    color: var(--color-label-secondary);
   }
 
   .head strong {
@@ -99,15 +136,17 @@
     margin: 0;
     font-size: var(--text-caption);
     line-height: 1.4;
-    color: var(--color-muted);
+    color: var(--color-label-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .error {
+    color: var(--color-danger);
   }
 
   .action {
     display: flex;
-    inline-size: 100%;
-  }
-
-  .action :global(button) {
-    inline-size: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 </style>

@@ -483,6 +483,83 @@ fn strip_root(path: &str) -> String {
     path.trim_start_matches('/').to_string()
 }
 
+pub(crate) fn adapt_unity_sandbox(
+    value: &mut Value,
+    names: &std::collections::HashSet<String>,
+) -> Option<Adaptation> {
+    if value["manifest_version"].as_u64() != Some(3)
+        || value["content_security_policy"].get("sandbox").is_some()
+    {
+        return None;
+    }
+    let build_dirs: std::collections::HashSet<_> = value["sandbox"]["pages"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|path| path.ends_with(".html") && names.contains(*path))
+        .map(|page| {
+            page.rsplit_once('/')
+                .map_or_else(|| "Build".into(), |(parent, _)| format!("{parent}/Build"))
+        })
+        .filter(|dir: &String| {
+            dir.bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || b" ./_-".contains(&ch))
+        })
+        .collect();
+    let mut resources = std::collections::BTreeSet::new();
+    for loader in names {
+        let Some((build, file)) = loader.rsplit_once('/') else {
+            continue;
+        };
+        let Some(stem) = file.strip_suffix(".loader.js").filter(|stem| {
+            !stem.is_empty()
+                && stem
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || b" ._-".contains(&ch))
+        }) else {
+            continue;
+        };
+        if !build_dirs.contains(build) {
+            continue;
+        }
+        let data = format!("{build}/{stem}.data");
+        let wasm = format!("{build}/{stem}.wasm");
+        if names.contains(&data) && names.contains(&wasm) {
+            resources.extend([data.replace(' ', "%20"), wasm.replace(' ', "%20")]);
+        }
+    }
+    if resources.is_empty() {
+        return None;
+    }
+    let object = value.as_object_mut()?;
+    if object
+        .get("content_security_policy")
+        .is_some_and(|csp| !csp.is_object())
+        || object
+            .get("web_accessible_resources")
+            .is_some_and(|war| !war.is_array())
+    {
+        return None;
+    }
+    object
+        .entry("content_security_policy")
+        .or_insert_with(|| serde_json::json!({}))["sandbox"] =
+        Value::String("sandbox allow-scripts; script-src 'self' 'unsafe-eval';".into());
+    object
+        .entry("web_accessible_resources")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()?
+        .push(serde_json::json!({
+            "resources": resources,
+            "matches": ["<all_urls>"]
+        }));
+    Some(Adaptation {
+        kind: "unity_sandbox".into(),
+        detail: "kept the game's sandbox and made its packaged Unity data and WebAssembly web-accessible".into(),
+        limitation: false,
+    })
+}
+
 fn normalize_value(value: &mut Value) {
     if let Some(path) = value.as_str() {
         let stripped = strip_root(path);

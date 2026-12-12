@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
+import { createRawSnippet } from "svelte";
 import "$styles/global.css";
 import type { ItemsState, SidebarNodeView } from "$shared/ipc/bindings";
 import { emitNativeEvent } from "$shared/testing/native-events";
@@ -70,7 +71,7 @@ function project(state: Partial<ItemsState>) {
   });
 }
 
-async function mount(empty = false) {
+async function mount(empty = false, spaceCreator = false) {
   await page.viewport(420, 760);
   await tabs.init();
   await uiCommands.init();
@@ -80,6 +81,10 @@ async function mount(empty = false) {
     pinned: tree.pinned,
     today: tree.today,
     splitting: false,
+    spaceCreator,
+    favorites: spaceCreator
+      ? createRawSnippet(() => ({ render: () => "<div data-test-favorites>Kept sites</div>" }))
+      : undefined,
     onSelect: () => {},
   });
 }
@@ -393,4 +398,18 @@ test("a private window has one space and no switcher", async () => {
   project({ profile: { id: "x", name: "Private", kind: "incognito" }, spaces: [HOME] });
   await expect.element(screen.getByRole("button", { name: "New tab" })).toBeVisible();
   expect(screen.container.querySelector(".space-bar")).toBeNull();
+});
+
+test("New layout keeps spaces above essentials and its plus opens the space editor", async () => {
+  const screen = await mount(false, true);
+  const bar = screen.container.querySelector(".space-bar")!;
+  const stage = screen.container.querySelector(".space-stage")!;
+  expect(bar.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await screen.getByRole("button", { name: "New Space", exact: true }).click();
+  expect(native.create).toHaveBeenCalledOnce();
+  expect(native.open).not.toHaveBeenCalled();
+  const made = spaceFixture("fresh", "Space 3");
+  project({ spaces: [HOME, STUDIO, made], active_space_id: made.id });
+  await expect.poll(() => screen.container.querySelector(".editor-name")).not.toBeNull();
+  expect(screen.container.querySelector('.space-panel[data-open="true"]')).not.toBeNull();
 });

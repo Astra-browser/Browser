@@ -69,6 +69,52 @@ vi.mock("$shared/ipc/native-events", () => ({
   },
 }));
 
+test("search filters the live list by name or source and leaves its actions intact", async () => {
+  const profile = "00000000000000000000000001";
+  const note: DownloadView = {
+    id: "00000000000000000000000002",
+    revision: "00000001",
+    created_at: "1",
+    filename: "notes.txt",
+    source: "https://documents.example/file",
+    state: "completed",
+    received: "100",
+    total: "100",
+    error: null,
+  };
+  const archive = {
+    ...note,
+    id: "00000000000000000000000003",
+    filename: "archive.zip",
+    source: "https://downloads.example/file",
+  };
+  native.call.mockImplementation(async (_profile: string, call: DownloadCall) =>
+    call.kind === "list"
+      ? {
+          kind: "page",
+          entries: [note, archive],
+          next: null,
+          supported: true,
+          cleanup: { running: false, error: null },
+        }
+      : { kind: "applied" },
+  );
+  const screen = await render(DownloadsList, { profile, query: "NOTES" });
+  const notes = page.getByRole("button", { name: "Open notes.txt", exact: true });
+  const zip = page.getByRole("button", { name: "Open archive.zip", exact: true });
+  await expect.element(notes).toBeVisible();
+  await expect.element(zip).not.toBeInTheDocument();
+  await screen.rerender({ profile, query: "downloads.example" });
+  await expect.element(notes).not.toBeInTheDocument();
+  await expect.element(zip).toBeVisible();
+  await zip.click();
+  expect(native.call).toHaveBeenCalledWith(profile, { kind: "open", id: archive.id });
+  await screen.rerender({ profile, query: "missing" });
+  await expect.element(zip).not.toBeInTheDocument();
+  await expect.element(page.getByRole("status")).toBeVisible();
+  await screen.unmount();
+});
+
 test("native completion replaces cancellation with ID-scoped open and reveal actions", async () => {
   const profile = "00000000000000000000000001";
   let entry: DownloadView = {

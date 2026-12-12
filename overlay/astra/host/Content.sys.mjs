@@ -446,37 +446,12 @@ export function applyZoomToBrowser(browser, zoom) {
   }
 }
 
-/** Live print for one browser. Returns false when PrintUtils is unreachable
- *  or the tab-modal preview did not open. */
+/** Opens the window's Astra print surface for the selected browser. */
 export function printBrowser(browser) {
   try {
     const win = browserWindow(browser);
-    const PrintUtils = win?.PrintUtils;
     const browsingContext = browser?.browsingContext;
-    if (
-      !PrintUtils ||
-      typeof PrintUtils.startPrintWindow !== "function" ||
-      !browsingContext
-    ) {
-      return false;
-    }
-    const manager = PrintUtils.getTabDialogBox?.(browser)?.getTabDialogManager?.();
-    const before = manager?._dialogs?.length ?? 0;
-    // A profile configured for silent printing opens no preview; the engine is
-    // still printing, so the press must not be reported as a failed preview.
-    let silent = false;
-    try {
-      silent = win.Services?.prefs?.getBoolPref("print.always_print_silent", false) === true;
-    } catch {
-      silent = false;
-    }
-    PrintUtils.startPrintWindow(browsingContext, {});
-    const dialogs = manager?._dialogs;
-    if (!Array.isArray(dialogs)) return true;
-    if (dialogs.length > before) {
-      return dialogs.slice(before).some((dialog) => dialog?._frame != null);
-    }
-    return silent;
+    return !!browsingContext && win?.__astraPrint?.(browsingContext) === true;
   } catch {
     return false;
   }
@@ -2371,8 +2346,7 @@ export const Content = {
     return applyZoomToBrowser(browser, zoom);
   },
 
-  // Live print dispatch for Navigation.print intent. Best-effort: resolves
-  // false when PrintUtils is unreachable (model event already emitted).
+  // Live print dispatch for Navigation.print intent.
   printPage(browser) {
     return printBrowser(browser);
   },

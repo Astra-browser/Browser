@@ -77,13 +77,15 @@ __setCoreLauncherForTests(async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   return fake;
 });
-const [a, b] = await Promise.all([
+const [a, b, earlyRequest] = await Promise.all([
   Boot.launchCore({ request_id: "boot-a", command: "/fake/core" }),
   Boot.launchCore({ request_id: "boot-b", command: "/fake/core" }),
+  Boot.coreCall({ name: "extensions.inspect" }),
 ]);
 check("concurrent launches share one process", launches === 1);
 check("first launch is running", a.state === "running");
 check("second launch is running", b.state === "running");
+check("a request made during launch reaches the running core", earlyRequest.kind === "res");
 const shut = await Boot.shutdown({ request_id: "boot-shut", reason: "test" });
 check("shutdown stops the core", shut.core_stopped === true);
 check("shutdown calls the handle once", shutdowns === 1);
@@ -147,13 +149,27 @@ const rejected = fakeProc((req) => ({
   error: { code: "version_mismatch", message: "core too new" },
 }));
 let failedLaunch = null;
+let diagnosticsReads = 0;
+let standardErrorMode;
+rejected.proc.stderr = {
+  async read() {
+    diagnosticsReads += 1;
+    return new ArrayBuffer(diagnosticsReads === 1 ? 10 : 0);
+  },
+};
 try {
-  await BootSidecar.launch("x", { subprocess: { call: async () => rejected.proc } });
+  await BootSidecar.launch("x", {
+    subprocess: { call: async ({ stderr }) => {
+      standardErrorMode = stderr;
+      return rejected.proc;
+    } },
+  });
 } catch (e) {
   failedLaunch = e;
 }
 check("a rejected handshake fails the launch", failedLaunch !== null);
 check("a rejected handshake kills the process", rejected.kills() >= 1);
+check("diagnostics use a separate drained pipe", standardErrorMode === "pipe" && diagnosticsReads === 2);
 
 // --- EOF marks the core dead ---------------------------------------------
 const eof = new BootSidecar({

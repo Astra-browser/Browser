@@ -31,7 +31,7 @@
     /** Back, forward and reload act on a page; Work shows none. */
     pageControls?: boolean;
     /** The tools that stand at the column's head, in one row or the rail grid. */
-    utilities?: Snippet;
+    utilities?: Snippet | undefined;
     /** The page's own controls, composed by the shell so both places that
      *  draw them mount the same component. */
     nav?: Snippet | undefined;

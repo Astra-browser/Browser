@@ -2,16 +2,38 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+@import "./tokens/layout-light.css";
+@import "./tokens/layout-dark.css";
+
+:is(.browse-tab, .essential)[data-multiselected] {
+  background: var(--row-active);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  border-radius: var(--radius-row);
+}
+
 :root[data-ui-layout="new"] {
   --layout-font: var(--font-system);
   --font-display: var(--font-sans);
-  --layout-edge: color-mix(in srgb, var(--color-text) 13%, transparent);
-  --layout-toolbar: color-mix(in srgb, var(--color-page) 94%, var(--color-text));
-  --layout-tile: color-mix(in srgb, var(--color-raised) 36%, transparent);
+  --layout-page: var(--color-page);
+  --layout-chrome: var(--color-chrome);
+  --layout-surface: var(--color-raised);
+  --layout-edge: color-mix(in srgb, var(--color-text) 14%, transparent);
+  --layout-toolbar: color-mix(in srgb, var(--layout-page) 95%, var(--color-text));
+  --layout-tile: color-mix(in srgb, var(--layout-surface) 58%, transparent);
+  --layout-card-radius: 18px;
+  --shell-ground: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--layout-chrome) 89%, var(--color-accent)),
+    var(--layout-chrome) 74%
+  );
 }
 
 :root[data-ui-layout="new"][data-code-font="system"] {
   --font-mono: "Menlo", ui-monospace, "Cascadia Mono", "Consolas", monospace;
+}
+
+[data-ui-layout="new"] .shell[data-caption] {
+  background: var(--shell-ground);
 }
 
 [data-ui-layout="new"] .shell .browser-sidebar:not([data-hidden], [data-leaving], [data-handing]) {
@@ -19,12 +41,33 @@
   box-shadow: none;
 }
 
+[data-ui-layout="new"] .shell .browser-sidebar[data-hidden] {
+  background: var(--shell-ground);
+  box-shadow: var(--shadow-float);
+}
+
+[data-ui-layout="new"] .shell .browser-sidebar[data-hidden]::after {
+  box-shadow: inset 0 0 0 1px var(--layout-edge);
+}
+
 [data-ui-layout="new"] .sidebar-pinned-sites {
-  margin-block-end: 6px;
+  margin-block: 4px 8px;
 }
 
 [data-ui-layout="new"] .sidebar-browser-column {
-  --row-active: color-mix(in srgb, var(--color-raised) 82%, transparent);
+  --row-active: color-mix(in srgb, var(--layout-surface) 88%, transparent);
+}
+
+[data-ui-layout="new"] .sidebar-foot-utilities {
+  margin-inline: var(--sidebar-inset);
+  padding-block: 6px 4px;
+  border-block-start: 1px solid var(--layout-edge);
+  container-type: inline-size;
+}
+
+[data-ui-layout="new"] .sidebar-foot-utilities .ui-disclosure-panel[data-align] {
+  inset-block: auto calc(100% + 6px);
+  transform-origin: bottom left;
 }
 
 [data-ui-layout="new"] .essential > button[data-plate] {
@@ -38,16 +81,38 @@
 }
 
 [data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .content-bar {
-  margin-inline-start: var(--main-bar-inset);
   padding-inline-start: 8px;
   border-start-start-radius: var(--content-radius);
   border-start-end-radius: var(--content-radius);
-  background: var(--layout-toolbar);
-  box-shadow: inset 0 -1px var(--layout-edge);
+  background: var(--layout-page);
+  box-shadow: none;
 }
 
-[data-ui-layout="new"] .content-bar-field {
+[data-ui-layout="new"] .stage-column[data-sidebar-docked="true"] .content-bar {
+  margin-inline-start: var(--main-bar-inset);
+}
+
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"]::before {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--content-radius);
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  content: "";
+}
+
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"][data-sidebar-docked="true"]::before {
+  inset-inline-start: var(--main-bar-inset);
+}
+
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"] > .stage-card,
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .content-pane {
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] .stage-column .content-bar-field {
   max-inline-size: none;
+  margin-block-end: 0;
 }
 
 [data-ui-layout="new"] .address-field {
@@ -64,14 +129,218 @@
   background: var(--layout-tile);
 }
 
+[data-ui-layout="new"] .settings-shell {
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .settings-sidebar-search {
+  border: 1px solid var(--layout-edge);
+  background: var(--layout-surface);
+}
+
 [data-ui-layout="new"] .settings-page-heading h1 {
   font-size: var(--text-title);
   font-weight: 650;
 }
 
-[data-ui-layout="new"] :is(.shell-menu, [data-launcher-overlay] [role="dialog"]) {
+[data-ui-layout="new"] .library-shell {
+  container-type: inline-size;
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .library-shell .internal-toolbar {
+  min-block-size: 60px;
+  padding-inline-start: clamp(12px, 3cqi, 24px);
+  border-block-end: 1px solid var(--layout-edge);
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .library-shell .toolbar-current {
+  color: var(--color-text);
+  font-size: var(--text-title);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+[data-ui-layout="new"] .library-shell .ui-empty h3 {
+  font-size: var(--text-page-title);
+}
+
+[data-ui-layout="new"] .library-shell .ui-empty > div:first-child {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] .sidebar-tool-host .shared-tool {
   border: 1px solid var(--layout-edge);
   border-radius: var(--content-radius);
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .shared-tool-header {
+  min-block-size: 44px;
+  border-block-end: 1px solid var(--layout-edge);
+}
+
+[data-ui-layout="new"] .shared-tool-header h2 {
+  font-weight: 650;
+}
+
+[data-ui-layout="new"] .shared-tool-controls {
+  padding-block-start: 9px;
+}
+
+[data-ui-layout="new"] .shared-tool-search {
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--radius-inset);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] .shared-tool-search:focus-within {
+  box-shadow: var(--shadow-field-focus);
+}
+
+[data-ui-layout="new"] .shared-tool-empty > span {
+  background: transparent;
+}
+
+[data-ui-layout="new"] [data-page="extensions"] :is(.catalog, .group) {
+  display: block;
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--radius-card);
+  background: var(--layout-surface);
+  overflow: hidden;
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] [data-page="extensions"] .catalog > li {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] [data-page="extensions"] .catalog > li + li {
+  border-block-start: 1px solid var(--layout-edge);
+}
+
+[data-ui-layout="new"] .notes-page,
+[data-ui-layout="new"] .task-page {
+  gap: 1px;
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--content-radius);
+  background: var(--layout-edge);
+  overflow: hidden;
+}
+
+[data-ui-layout="new"] .notes-page :is(.notes-column, .notes-stage),
+[data-ui-layout="new"] .task-page :is(.page-nav, .page-stage) {
+  border-radius: 0;
+  background: var(--layout-page);
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] .notes-page .column-head,
+[data-ui-layout="new"] .task-page .page-head {
+  padding-block-start: 16px;
+  border-block-end: 1px solid var(--layout-edge);
+}
+
+[data-ui-layout="new"] .notes-page .stage-bar {
+  border-block-end: 1px solid var(--layout-edge);
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] .task-page .page-heading h1 {
+  font-size: var(--text-title);
+  line-height: 1.25;
+}
+
+[data-ui-layout="new"] [data-page="time"] :is(.controls, section.card) {
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--radius-card);
+  background: var(--layout-surface);
+  box-shadow: none;
+}
+
+[data-ui-layout="new"] [data-page="time"] .controls {
+  padding: 8px 12px;
+}
+
+[data-ui-layout="new"] .gallery-shell .controls {
+  padding-block: 10px;
+  border-block-end: 1px solid var(--layout-edge);
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] [data-page="source"] .viewer {
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] [data-page="source"] .line::before {
+  margin-inline-end: 12px;
+  border-inline-end: 1px solid var(--layout-edge);
+}
+
+[data-ui-layout="new"] [data-page="work"] .workspace {
+  --color-card: var(--layout-surface);
+  --color-address: var(--layout-surface);
+
+  background: var(--layout-page);
+}
+
+[data-ui-layout="new"] :is(.pdf-fallback, .private-bar, .download-card) {
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--radius-card);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] :is(.shell-menu, .ui-menu, .prompt-sheet, [data-astra-page-dialog]) {
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--content-radius);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] [aria-labelledby="passkey-prompt-title"] {
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--layout-card-radius);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] .onboarding {
+  background: var(--shell-ground);
+}
+
+[data-ui-layout="new"] .shell-menu {
+  --menu-row: 28px;
+}
+
+[data-ui-layout="new"] [data-launcher-overlay] {
+  padding-block-start: 20vh;
+}
+
+[data-ui-layout="new"] [data-launcher-overlay] [role="dialog"] {
+  inline-size: min(652px, calc(100vw - 32px));
+  border: 1px solid var(--layout-edge);
+  border-radius: var(--layout-card-radius);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] [data-launcher-overlay] .field {
+  min-block-size: 58px;
+  padding-inline: 18px;
+}
+
+[data-ui-layout="new"] [data-astra-page-permission-prompt][aria-modal="true"] {
+  border-color: var(--layout-edge);
+  border-radius: var(--layout-card-radius);
+  background: var(--layout-surface);
+}
+
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .content-pane,
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .settings-shell,
+[data-ui-layout="new"] .stage-column[data-bar-overlay="false"] .library-shell {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 
 @media (forced-colors: active) {
@@ -80,4 +349,141 @@
   [data-ui-layout="new"] .settings-page .ui-settings-group {
     outline: 1px solid ButtonBorder;
   }
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .shell[data-caption] {
+  background: var(--shell-ground);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .shell
+  .browser-sidebar[data-hidden] {
+  background: var(--layout-surface);
+  box-shadow: var(--shadow-menu);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .sidebar-browser-column {
+  --row-hover: color-mix(in srgb, var(--color-text) 4%, transparent);
+  --row-active: var(--layout-selection);
+  --row-rim: var(--shadow-raise), inset 0 0 0 1px var(--layout-selection-edge);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .essential
+  > button[data-plate] {
+  border-color: var(--layout-edge);
+  background: var(--layout-tile);
+  box-shadow: var(--shadow-raise);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .essential
+  > button[data-plate]:hover,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .essential
+  > button[data-plate][aria-current="page"] {
+  background: var(--layout-surface);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .content-bar {
+  box-shadow: none;
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .address-field {
+  box-shadow: var(--shadow-raise);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .address-field:focus-within {
+  box-shadow: var(--shadow-field-focus);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .newtab[data-command-card]
+  .field {
+  font-family: var(--font-sans);
+  border-color: var(--layout-edge);
+  background: var(--layout-surface);
+  box-shadow:
+    var(--shadow-float),
+    inset 0 1px 0 var(--layout-card-highlight, var(--white-a85));
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .newtab[data-command-card]
+  .field:focus-within {
+  border-color: var(--layout-focus-edge);
+  box-shadow: var(--shadow-float), var(--shadow-field-focus);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-nav-item[data-plate][aria-current="page"] {
+  background: var(--layout-surface);
+  box-shadow: var(--shadow-raise);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-page
+  .ui-settings-group,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .settings-callout {
+  background: var(--layout-surface);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-page
+  .ui-settings-section
+  > h2,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .settings-navigation-list
+  .settings-nav-group
+  h2 {
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+/* The task and note stages are sheets: the column beside them stays on the
+   page tone, so the working surface reads as the paper you are writing on. */
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .task-page .page-stage,
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"]) .notes-page .notes-stage {
+  background: var(--layout-surface);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  [data-page="extensions"]
+  :is(.catalog, .group),
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  [data-page="time"]
+  :is(.controls, section.card),
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(.notes-page, .task-page) {
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(.shell-menu, .ui-menu, .prompt-sheet, [data-astra-page-dialog]),
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  [data-launcher-overlay]
+  [role="dialog"] {
+  box-shadow: var(--shadow-menu);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(.download-card, .pdf-fallback, .private-bar) {
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  :is(input, textarea)::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
+}
+
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .browser-sidebar
+  [data-under-panel],
+:root[data-ui-layout="new"]:is([data-theme="light"], [data-theme="dark"])
+  .browser-sidebar:has(.sidebar-softens[data-open="true"])
+  [data-under-panel] {
+  opacity: 1;
 }

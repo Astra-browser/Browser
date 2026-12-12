@@ -11,6 +11,7 @@
   import * as m from "$shared/i18n/messages";
   import { surface as browser } from "$domain/surface";
   import { tabs } from "$domain/tabs";
+  import { preferences } from "$domain/preferences";
   import { commands } from "$shared/ipc/bindings";
   import Button from "$shared/ui/Button";
   import EmptyState from "$shared/ui/EmptyState";
@@ -30,6 +31,7 @@
   const privateWindow = $derived(profile?.kind === "incognito");
   let session = $state.raw<GallerySession | null>(null);
   let query = $state("");
+  const newLayout = $derived(preferences.value("ui.layout") === "new");
   let viewing = $state<{
     index: number;
     origin: HTMLElement | null;
@@ -114,15 +116,34 @@
   }
 </script>
 
+{#snippet galleryControls()}
+  <div class="controls">
+    <SearchField
+      label={m.gallery_search()}
+      placeholder={m.gallery_search()}
+      size={newLayout ? "chrome" : "page"}
+      value={query}
+      oninput={(value) => (query = value)}
+    />
+    <Menu label={m.gallery_filter()} entries={filterEntries} onselect={chooseFolder}>
+      {#snippet trigger()}<span class="filter-trigger"
+          ><Icon icon={FilterIcon} size={15} />{m.gallery_filter()}</span
+        >{/snippet}
+    </Menu>
+  </div>
+{/snippet}
+
 <section class="library-shell gallery-shell">
-  <header class="internal-toolbar">
+  <header class="internal-toolbar" class:with-search={newLayout}>
     <IconButton
       icon={ArrowLeft02Icon}
       label={m.settings_back()}
       onclick={() => void browser.close()}
     /><span class="toolbar-current">{m.gallery_title()}</span>
     <span class="toolbar-status" aria-live="polite">{status}</span>
-    <span class="toolbar-gap"></span>
+    {#if newLayout && session?.enabled && !privateWindow}
+      {@render galleryControls()}
+    {:else}<span class="toolbar-gap"></span>{/if}
     {#if session && session.enabled && !privateWindow}
       <IconButton icon={Setting07Icon} label={m.gallery_open_settings()} onclick={manageFolders} />
       <IconButton
@@ -162,24 +183,7 @@
         </div>
       </div>
     {:else}
-      <div class="controls">
-        <SearchField
-          label={m.gallery_search()}
-          placeholder={m.gallery_search()}
-          size="page"
-          value={query}
-          oninput={(value) => (query = value)}
-        />
-        <Menu
-          label={m.gallery_filter()}
-          entries={filterEntries}
-          onselect={(id) => chooseFolder(id)}
-        >
-          {#snippet trigger()}<span class="filter-trigger"
-              ><Icon icon={FilterIcon} size={15} />{m.gallery_filter()}</span
-            >{/snippet}
-        </Menu>
-      </div>
+      {#if !newLayout}{@render galleryControls()}{/if}
 
       <div class="gallery-body" data-gallery-scroll>
         {#if session.error}
@@ -292,6 +296,19 @@
   .controls :global(.ui-search) {
     flex: 1;
     min-inline-size: 0;
+  }
+
+  .with-search {
+    flex-wrap: wrap;
+    block-size: auto;
+  }
+
+  .with-search .controls {
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+    max-inline-size: 480px;
+    margin-inline: auto;
+    padding-block: 6px;
   }
 
   .filter-trigger {

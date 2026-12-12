@@ -72,13 +72,19 @@
   });
 
   $effect(() => {
+    const root = document.documentElement;
+    root.dataset.uiLayout = newLayout ? "new" : "old";
+    return () => delete root.dataset.uiLayout;
+  });
+
+  $effect(() => {
     const font = preferences.value("ui.font");
     const next = {
       theme: wornTheme,
       custom: wornCustom,
       level: preferences.value("ui.theme-contrast"),
       contrast: preferences.value("ui.contrast") === "true",
-      font: font === "layout" || font === "" ? (newLayout ? "system" : "astra") : font,
+      font: preferences.interfaceFont(),
       fontSize: preferences.value("ui.font-size"),
       codeFont: preferences.value("ui.code-font"),
     };

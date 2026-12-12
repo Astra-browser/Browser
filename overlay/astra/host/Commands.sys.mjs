@@ -34,6 +34,8 @@ import {
   __itemsSnapshot,
   __tabsState,
   __selectedInWindow,
+  __closedTabHint,
+  __consumeClosedTabHint,
 } from "./Tabs.sys.mjs";
 import { Navigation } from "./Navigation.sys.mjs";
 import { Settings } from "./Settings.sys.mjs";
@@ -289,7 +291,7 @@ async function goHome(window_id = "") {
 // --- Printing --------------------------------------------------------------
 //
 // The live content binding owns the browser elements and is the only module
-// that can reach PrintUtils. It registers one seam per mounted window here, so
+// that can reach the print surface. It registers one seam per mounted window here, so
 // a page.print names that window's tab and can report whether the engine's
 // print preview really opened. A press with no mounted window is refused
 // rather than admitted as a print that never happened.
@@ -444,6 +446,14 @@ function closedTabCount(store, win) {
 async function reopenClosedTab(window_id = "") {
   const win = chromeWindow(window_id);
   if (!win) return refusal("unavailable");
+  const owner = window_id || __windowIdFor(win) || DEFAULT_WINDOW_ID;
+  const hint = __closedTabHint(owner);
+  if (hint?.blank) {
+    const restored = await Tabs.create({ window_id: owner, index: Math.max(0, hint.index), dedupe: false });
+    if (restored.error || restored.accepted === false) return refusal("refused");
+    __consumeClosedTabHint(owner);
+    return admission(true);
+  }
   const store = sessionStore();
   if (closedTabCount(store, win) <= 0) return refusal("empty");
   try {
@@ -451,6 +461,7 @@ async function reopenClosedTab(window_id = "") {
     // was pressed, never in whichever window the engine calls topmost.
     const tab = store.undoCloseTab(win, 0, win);
     if (!tab) return refusal("refused");
+    __consumeClosedTabHint(owner);
   } catch {
     // SessionStore throws for an index it no longer has (another window took
     // the last closed tab first); that is not a reopen.

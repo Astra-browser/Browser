@@ -21,6 +21,7 @@
     pageTab,
     extras,
     favorites,
+    spaceCreator = false,
   }: {
     pinned: SidebarEntry[];
     today: SidebarEntry[];
@@ -33,6 +34,7 @@
     /** Set beside the way to open a tab: pinned extensions. */
     extras?: Snippet | undefined;
     favorites?: Snippet | undefined;
+    spaceCreator?: boolean;
   } = $props();
 
   // Private browsing keeps one space, so it has no switcher.
@@ -80,15 +82,17 @@
   Pinned tabs are named by their section label, and their rows carry the
   difference themselves by having no close control.
 -->
-{#if spaced}
-  <SpaceBar {extras} />
-{:else if extras}
-  <!-- A window with one space has no space row, so pinned extensions keep the
-       slot the row would have given them. -->
-  <div class="new-tab-slot" data-cascade style:--cascade={0}>
-    {@render extras()}
-  </div>
-{/if}
+{#snippet spaceControls()}
+  {#if spaced}
+    <SpaceBar {extras} {spaceCreator} />
+  {:else if extras}
+    <div class="new-tab-slot" data-cascade style:--cascade={0}>
+      {@render extras()}
+    </div>
+  {/if}
+{/snippet}
+
+{@render spaceControls()}
 
 <div
   bind:this={stage}

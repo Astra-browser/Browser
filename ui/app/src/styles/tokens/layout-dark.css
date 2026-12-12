@@ -1,0 +1,78 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+:root[data-ui-layout="new"][data-theme="dark"] {
+  --layout-chrome: color-mix(in oklab, var(--color-page) 82%, #000);
+  --layout-page: var(--color-page);
+  --layout-surface: var(--color-raised);
+  --layout-toolbar: color-mix(in oklab, var(--color-page) 70%, var(--color-raised));
+  --layout-tile: color-mix(in oklab, var(--layout-chrome) 50%, var(--layout-surface));
+  --layout-edge: color-mix(in srgb, var(--color-text) 18%, transparent);
+  --layout-selection: var(--layout-surface);
+  --layout-selection-edge: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  --layout-focus-edge: var(--color-accent);
+  --layout-card-highlight: var(--white-a6);
+  --color-address: var(--layout-chrome);
+  --color-address-hover: var(--layout-surface);
+  --shell-ground: linear-gradient(155deg, var(--color-chrome), var(--layout-chrome));
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  --shadow-raise: 0 1px 3px rgb(0 0 0 / 32%), inset 0 1px 0 rgb(255 255 255 / 6%);
+  --shadow-float:
+    0 20px 48px -14px rgb(0 0 0 / 55%), 0 6px 16px -6px rgb(0 0 0 / 36%),
+    inset 0 1px 0 rgb(255 255 255 / 6%);
+  --shadow-menu: 0 24px 64px -18px rgb(0 0 0 / 70%), inset 0 0 0 1px rgb(255 255 255 / 10%);
+  --shadow-sheet: 0 -12px 40px -20px rgb(0 0 0 / 60%);
+  --shadow-field-focus:
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent),
+    0 0 0 1px var(--layout-focus-edge);
+}
+
+:root[data-ui-layout="new"][data-theme="dark"]:not([data-palette]) {
+  --color-page: #1b1f26;
+  --color-canvas: #1b1f26;
+  --color-chrome: #15191f;
+  --color-surface: #222831;
+  --color-raised: #29313c;
+  --color-float: #303a47;
+  --color-text: #f1f5f9;
+  --color-label-secondary: #d8e0eb;
+  --color-muted: #bdc8d7;
+  --color-faint: #aebdd0;
+  --color-lit: #c7d2fe;
+  --color-lit-hover: #e0e7ff;
+  --color-on-lit: #1e1b4b;
+  --color-lit-soft: #303a58;
+  --color-border: #394553;
+  --color-border-strong: #72839a;
+  --color-field: #151a22;
+  --color-field-hover: #222b37;
+  --color-field-ring: #a5b4fc;
+  --color-control: #29313c;
+  --color-control-hover: #343f4e;
+  --color-control-pressed: #3d4a5b;
+  --color-on-control: #f1f5f9;
+  --color-on-control-strong: #f1f5f9;
+  --color-raise: #29313c;
+  --color-raise-active: #343f4e;
+  --color-row-current: #f1f5f9;
+  --color-tile: #222a35;
+  --color-tile-hover: #303a47;
+  --lift: #222a35;
+  --lift-hover: #2c3542;
+  --lift-pressed: #303b4b;
+  --lift-rim: var(--shadow-raise);
+  --layout-chrome: #12161c;
+  --layout-page: #1b1f26;
+  --layout-surface: #29313c;
+  --layout-toolbar: #202630;
+  --layout-tile: #222a35;
+  --layout-edge: #3c495b;
+  --shell-ground: linear-gradient(155deg, #202630 0%, #171c24 55%, #12161c 100%);
+}
+
+:root[data-ui-layout="new"][data-theme="dark"][data-contrast="true"] {
+  --color-muted: var(--color-text);
+  --color-faint: var(--color-text);
+  --color-border: var(--color-border-strong);
+}

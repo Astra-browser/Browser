@@ -37,6 +37,7 @@
     type Scene,
   } from "$shared/sky";
   import NewTabAccount from "./NewTabAccount.svelte";
+  import SailingEmblem from "./SailingEmblem.svelte";
 
   let {
     search,
@@ -72,7 +73,9 @@
   let signInWidth = $state(0);
   let profile = $derived(tabs.profile()?.id ?? null);
   let picture = $derived(newTabImage());
-  let useSky = $derived(picture === null);
+  let newLayout = $derived(preferences.value("ui.layout") === "new");
+  let solid = $derived(preferences.value("ui.newtab-background") === "solid");
+  let useSky = $derived(picture === null && !solid);
   let background = $derived.by(() => {
     const selected = picture;
     return selected
@@ -197,6 +200,7 @@
       controls,
       clock: showClock,
       wordmark: showWordmark,
+      commandCard: newLayout,
     }),
   );
   const at = ({ x, y, w, h }: Box) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
@@ -329,7 +333,9 @@
   class="newtab"
   class:arriving={useSky && arriving}
   class:entering={useSky && !arriving}
-  class:custom={!useSky}
+  class:custom={picture !== null}
+  data-background={solid ? "solid" : picture ? "image" : "sky"}
+  data-command-card={newLayout || undefined}
   data-scene={scene}
   data-ready={!useSky || shown === scene}
   aria-label={m.new_tab()}
@@ -340,7 +346,11 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
 >
-  {#if ground}<div class="page" aria-hidden="true" style:clip-path={`path(evenodd, "${ground}")`}>
+  {#if !solid && ground}<div
+      class="page"
+      aria-hidden="true"
+      style:clip-path={`path(evenodd, "${ground}")`}
+    >
       {#if picture && width > 0 && height > 0}
         {#key picture.key}
           {@const selected = picture}
@@ -376,6 +386,15 @@
       </defs>
       <path d={lip} stroke={`url(#${id}-lip)`} />
     </svg>
+  {/if}
+
+  {#if newLayout && !incognito && !showWordmark && !showClock && !showGreeting}
+    <div class="emblem" aria-hidden="true" style:top={`${page.field.y - 89}px`}>
+      <SailingEmblem
+        enabled={preferences.value("ui.newtab-sail-motion") !== "false"}
+        place={preferences.value("ui.newtab-weather-place")}
+      />
+    </div>
   {/if}
 
   <!-- The name, drawn only as large as itself. -->
@@ -454,7 +473,7 @@
     </div>
   {/if}
   {#if oncustomize && page.controls.at(-1)}
-    <div class="control" style={at(page.controls.at(-1)!)}>
+    <div class="control customize-control">
       <IconButton
         icon={Settings01Icon}
         label={m.settings_customize_newtab()}
@@ -467,7 +486,15 @@
   {/if}
 
   <!-- A private window has no figures; what it promises stands in their place. -->
-  {#if incognito}
+  {#if incognito && newLayout}
+    <div class="private-info" style:top={`${page.field.y + page.field.h + 24}px`}>
+      <Icon icon={Shield01Icon} size={18} />
+      <div>
+        <strong>{m.private_title()}</strong>
+        <p>{m.ntp_private()}</p>
+      </div>
+    </div>
+  {:else if incognito}
     <p class="note">{m.ntp_private()}</p>
   {:else if figures.length}
     <!-- The day in figures, along the foot of the page; they step aside
@@ -549,7 +576,8 @@
     --sky-edge-faint: var(--sky-night-edge-faint);
   }
 
-  :global(:root:not([data-material="none"])[data-material]) .newtab {
+  :global(:root:not([data-material="none"])[data-material])
+    .newtab:where(:not([data-background="solid"])) {
     background: transparent;
   }
 
@@ -557,7 +585,7 @@
      the day sky. The sky asset remains the dark theme's page. */
   /* stylelint-disable-next-line no-descending-specificity -- the paper tokens
      deliberately override the day scene after it has been declared. */
-  :global(:root[data-theme="light"]) .newtab {
+  :global(:root[data-theme="light"]) .newtab:where(:not([data-background="solid"])) {
     --sky-day-paper: var(--shell-ground);
     --sky-ink: var(--color-text);
     --sky-ink-hover: var(--color-label-secondary);
@@ -572,7 +600,7 @@
 
   /* stylelint-disable-next-line no-descending-specificity -- the black field
      deliberately overrides the night scene after it has been declared. */
-  :global(:root[data-theme="dark"]) .newtab {
+  :global(:root[data-theme="dark"]) .newtab:where(:not([data-background="solid"])) {
     --sky-night-paper: var(--shell-ground);
     --sky-shadow: transparent;
     --sky-edge: transparent;
@@ -685,15 +713,61 @@
     background: var(--color-address-hover);
   }
 
+  .field:focus-within {
+    border-color: var(--color-border-strong);
+    background: var(--color-address-hover);
+  }
+
+  .newtab[data-background="solid"] {
+    --sky-name: var(--color-text);
+    --sky-ink: var(--color-text);
+    --sky-ink-hover: var(--color-label-secondary);
+
+    background: var(--layout-page, var(--color-page));
+  }
+
+  .newtab[data-command-card] .field {
+    border-radius: var(--layout-card-radius);
+    border-color: var(--layout-edge);
+    background: var(--layout-surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  .newtab[data-command-card] .field:focus-within {
+    border-color: var(--color-border-strong);
+  }
+
+  .emblem {
+    position: absolute;
+    inset-inline: 0;
+    display: grid;
+    justify-items: center;
+    pointer-events: none;
+  }
+
+  .private-info {
+    position: absolute;
+    inset-inline: max(16px, calc((100% - 420px) / 2));
+    display: flex;
+    align-items: start;
+    justify-content: center;
+    gap: 10px;
+    color: var(--color-muted);
+    font-size: var(--text-body);
+  }
+
+  .private-info strong {
+    color: var(--color-text);
+  }
+
+  .private-info p {
+    margin: 3px 0 0;
+  }
+
   /* The search fills the box the page gives it. */
   .field > :global(:first-child) {
     flex: 1;
     min-inline-size: 0;
-  }
-
-  .field:focus-within {
-    border-color: var(--color-border-strong);
-    background: var(--color-address-hover);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -777,6 +851,13 @@
       inset 0 0 0 0.5px var(--disc-rim),
       inset 0 1px 0 var(--disc-rim);
     color: var(--sky-ink);
+  }
+
+  .customize-control {
+    inset-inline-end: 20px;
+    inset-block-end: 20px;
+    inline-size: 36px;
+    block-size: 36px;
   }
 
   /* White on the sky for the buttons alone: the account's panel opens from

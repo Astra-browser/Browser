@@ -67,6 +67,9 @@
   });
 
   let tracking = $derived(preferences.value("time.track") !== "false");
+  const headerControls = $derived(
+    preferences.value("ui.layout") === "new" && tracking && !privateWindow,
+  );
   let period = $derived(session.period);
   let overview = $derived(session.overview);
   let report = $derived(session.report);
@@ -146,13 +149,50 @@
   }
 </script>
 
+{#snippet timeControls()}
+  <div class="controls">
+    <SegmentedControl
+      label={m.time_span()}
+      size="compact"
+      value={period.span}
+      options={[
+        { value: "day", label: m.time_span_day() },
+        { value: "week", label: m.time_span_week() },
+      ]}
+      onchange={(value) => session.show(value as Span)}
+    />
+    <div class="stepper">
+      <IconButton
+        icon={ArrowLeft01Icon}
+        label={period.span === "day" ? m.time_previous_day() : m.time_previous_week()}
+        size={15}
+        onclick={() => session.shift(-1)}
+      />
+      <span class="period">{periodLabel}</span>
+      <IconButton
+        icon={ArrowRight01Icon}
+        label={period.span === "day" ? m.time_next_day() : m.time_next_week()}
+        size={15}
+        disabled={session.current}
+        onclick={() => session.shift(1)}
+      />
+    </div>
+    {#if !session.current}
+      <Button size="compact" shape="capsule" variant="ghost" onclick={() => session.today()}
+        >{m.time_go_today()}</Button
+      >
+    {/if}
+  </div>
+{/snippet}
+
 <section class="library-shell">
-  <header class="internal-toolbar">
+  <header class="internal-toolbar" class:with-controls={headerControls}>
     <IconButton
       icon={ArrowLeft02Icon}
       label={m.settings_back()}
       onclick={() => void browser.close()}
     /><span class="toolbar-current">{m.time_title()}</span>
+    {#if headerControls}{@render timeControls()}{/if}
   </header>
 
   <div class="scroller">
@@ -171,39 +211,7 @@
       </EmptyState>
     {:else}
       <div class="column">
-        <div class="controls">
-          <SegmentedControl
-            label={m.time_span()}
-            size="compact"
-            value={period.span}
-            options={[
-              { value: "day", label: m.time_span_day() },
-              { value: "week", label: m.time_span_week() },
-            ]}
-            onchange={(value) => session.show(value as Span)}
-          />
-          <div class="stepper">
-            <IconButton
-              icon={ArrowLeft01Icon}
-              label={period.span === "day" ? m.time_previous_day() : m.time_previous_week()}
-              size={15}
-              onclick={() => session.shift(-1)}
-            />
-            <span class="period">{periodLabel}</span>
-            <IconButton
-              icon={ArrowRight01Icon}
-              label={period.span === "day" ? m.time_next_day() : m.time_next_week()}
-              size={15}
-              disabled={session.current}
-              onclick={() => session.shift(1)}
-            />
-          </div>
-          {#if !session.current}
-            <Button size="compact" shape="capsule" variant="ghost" onclick={() => session.today()}
-              >{m.time_go_today()}</Button
-            >
-          {/if}
-        </div>
+        {#if !headerControls}{@render timeControls()}{/if}
 
         <div class="layout">
           <div class="main">
@@ -362,6 +370,18 @@
     align-items: center;
     gap: 12px;
     min-height: 34px;
+  }
+
+  .with-controls {
+    flex-wrap: wrap;
+    block-size: auto;
+    padding-block: 8px;
+  }
+
+  .with-controls .controls {
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-inline: auto;
   }
 
   .stepper {

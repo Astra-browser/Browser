@@ -171,7 +171,7 @@ process boundary, site-permission prompts, private-window rules or CSP.
 The intake adds:
 
 - **Bounds before allocation**: package ≤ 96 MiB, ≤ 20 000 entries,
-  uncompressed ≤ 512 MiB, entry ≤ 64 MiB, manifest ≤ 2 MiB, scan ≤ 24 MiB
+  uncompressed ≤ 512 MiB, entry ≤ 128 MiB, manifest ≤ 2 MiB, scan ≤ 24 MiB
   (3 MiB per file), compression-ratio refusal. Malformed lengths cannot drive
   an unbounded allocation.
 - **Path safety**: absolute paths, `..` segments, backslashes, drive letters,

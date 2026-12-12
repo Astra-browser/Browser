@@ -32,6 +32,7 @@
   import { duration, reducedMotion } from "$shared/lib/motion";
   import SidebarResizeHandle from "./SidebarResizeHandle.svelte";
   import { UtilityBar } from "$features/rail";
+  import { preferences } from "$domain/preferences";
 
   let {
     settingsNavigation,
@@ -40,6 +41,7 @@
     dock,
     nav,
     field,
+    peekBelowBar = false,
   }: {
     settingsNavigation: Snippet;
     toolPanel: Snippet<[tools.ToolKind]>;
@@ -49,6 +51,7 @@
     nav?: Snippet | undefined;
     /** The one address field, drawn at the column's head. */
     field?: Snippet | undefined;
+    peekBelowBar?: boolean;
   } = $props();
   let settings = $derived(browserPage.currentPage() === "settings");
   const SETTINGS_PANEL = 264;
@@ -98,6 +101,8 @@
   let navigating = $derived(settings);
   let paneled = $derived(settings || tools.activeTool() !== null);
   let compact = $derived(navigating || railPage || isCompact() || tools.activeTool() !== null);
+  let newLayout = $derived(preferences.value("ui.layout") === "new");
+  let utilitiesAtFoot = $derived(newLayout && !compact && !settings);
   // Work, Tasks, Settings and the tools want the column in view as their rail.
   $effect(() => {
     holdShown(navigating || railPage || tools.activeTool() !== null);
@@ -131,6 +136,10 @@
       "ease-out",
   });
   $effect(() => {
+    if (newLayout) {
+      away = hidden;
+      return;
+    }
     if (!hidden && untrack(() => away && peeking && overPage && !reducedMotion())) {
       // Shown from the card, the card is the column at once, its window
       // controls with it, while native slides the page out from beside it;
@@ -263,9 +272,12 @@
   /** Leaving the card gives it a moment: a pointer overshooting its edge
    *  and coming straight back should not see it go and return. */
   const LINGER_MS = 140;
+  const PEEK_LINGER_MS = 210;
   let opened = 0;
   let linger: ReturnType<typeof setTimeout> | undefined;
   let lowered: ReturnType<typeof setTimeout> | undefined;
+  let openingFrame = 0;
+  const edgeWidth = () => (newLayout ? 28 : 24);
   function peek() {
     clearTimeout(linger);
     clearTimeout(lowered);
@@ -274,6 +286,17 @@
     // Tab the ground stays opaque: making it transparent revealed the window's
     // black canvas and the page looked like it had gone blank.
     if (away && overPage) chromeOverPage(true);
+    if (newLayout) {
+      if (peeking || openingFrame) return;
+      opened = performance.now();
+      if (overPage) void commands.sidebarPeek(true, true, false);
+      openingFrame = requestAnimationFrame(() => {
+        openingFrame = 0;
+        if (away) peeking = true;
+        if (!atEdge && !pointerIn) release();
+      });
+      return;
+    }
     if (!peeking) opened = performance.now();
     if (peeking) {
       void commands.sidebarPeek(true, true, slides());
@@ -314,6 +337,18 @@
         // and clipped mid-slide can lose a enter, and a card must never slide
         // out from under a hand that is resting on it.
         if (pointerIn || atEdge || needed() || aside?.matches(":hover")) return;
+        if (newLayout) {
+          peeking = false;
+          lowered = setTimeout(
+            () => {
+              lowered = undefined;
+              void commands.sidebarPeek(false, false, false);
+              chromeOverPage(false);
+            },
+            slides() ? duration("slow") : 0,
+          );
+          return;
+        }
         if (CUT_TO_CARD) {
           // The cut sets off first, so the card never runs past it.
           void commands.sidebarPeek(false, false, slides());
@@ -334,7 +369,7 @@
           chromeOverPage(false);
         }, duration("page"));
       },
-      Math.max(LINGER_MS, settling),
+      Math.max(newLayout ? PEEK_LINGER_MS : LINGER_MS, settling),
     );
   }
   $effect(() => {
@@ -374,18 +409,32 @@
     clearTimeout(linger);
     clearTimeout(lowered);
     lowered = undefined;
-    if (peeking) void commands.sidebarPeek(false, false, false);
+    if (openingFrame) cancelAnimationFrame(openingFrame);
+    openingFrame = 0;
+    if (peeking || document.documentElement.dataset.astraPeek === "true")
+      void commands.sidebarPeek(false, false, false);
     peeking = false;
     chromeOverPage(false);
     atEdge = false;
   }
   $effect(() => {
     void away;
+    void newLayout;
     untrack(lowerCard);
+  });
+  $effect(() => {
+    const live = overPage;
+    if (!newLayout) return;
+    untrack(() => {
+      if (!away || (!peeking && !openingFrame)) return;
+      chromeOverPage(live);
+      void commands.sidebarPeek(live, live, false);
+    });
   });
   $effect(() => () => {
     clearTimeout(linger);
     clearTimeout(lowered);
+    if (openingFrame) cancelAnimationFrame(openingFrame);
     chromeOverPage(false);
   });
 
@@ -473,9 +522,17 @@
         ? COMPACT_WIDTH
         : effectiveWidth(),
   );
-  // The card holds the column; native insets the page by exactly the column.
-  // While the handle is held, the column shows the pointer's width at once.
-  let width = $derived(sidebarDragWidth() ?? columnWidth);
+  let renderedDragWidth = $state<number | null>(null);
+  $effect(() => {
+    const next = sidebarDragWidth();
+    if (next === null) {
+      renderedDragWidth = null;
+      return;
+    }
+    const frame = requestAnimationFrame(() => (renderedDragWidth = next));
+    return () => cancelAnimationFrame(frame);
+  });
+  let width = $derived(renderedDragWidth ?? columnWidth);
   // Settings' sections are as much a part of the column as the rail beside
   // them, so the width the shell insets the page by has to carry the panel
   // too: otherwise the page stands under the settings panel and the inset
@@ -563,17 +620,21 @@
   one attribute covers the bar's panels, the address tray, the spaces stack and
   menus opened from a tab row.
 -->
+{#snippet headerUtilities()}<UtilityBar />{/snippet}
+
 <aside
   bind:this={aside}
   data-hidden={away || undefined}
   data-peek={(away && peeking) || undefined}
   data-armed={(away && armed) || undefined}
   data-cut={CUT_TO_CARD || undefined}
+  data-layout-peek={newLayout || undefined}
+  data-peek-below-bar={(newLayout && peekBelowBar) || undefined}
   data-leaving={leaving ? true : undefined}
   style:left={leaving ? `${leaving.left}px` : undefined}
   style:top={leaving ? `${leaving.top}px` : undefined}
   style:height={leaving ? `${leaving.height}px` : undefined}
-  style:--sidebar-frost={(away || handing) && !newTabImage()
+  style:--sidebar-frost={!newLayout && (away || handing) && !newTabImage()
     ? `url("${FROSTS[scene()]}")`
     : undefined}
   data-custom-background={newTabImage() !== null || undefined}
@@ -598,7 +659,7 @@
     // at the edge any more, so the card is released by leaving the column
     // rather than by the edge it was asked from. Without this a hand that
     // bottomed out against the window's left edge kept the card out for good.
-    if (atEdge && event.clientX > 24) atEdge = false;
+    if (atEdge && event.clientX > edgeWidth()) atEdge = false;
   }}
   onpointerleave={() => {
     pointerIn = false;
@@ -619,8 +680,9 @@
         pageControls={!inWork}
         {nav}
         {field}
-        ontoggle={toggleShape}>{#snippet utilities()}<UtilityBar />{/snippet}</SidebarHeader
-      >{/if}
+        ontoggle={toggleShape}
+        utilities={utilitiesAtFoot ? undefined : headerUtilities}
+      />{/if}
     {#if compact && (!paneled || (settings && settingsExtent === 0))}<div
         class="sidebar-compact-utilities"
       >
@@ -639,6 +701,7 @@
           ></div>{/if}
         {@render browserBody(compact)}
         {@render dock(compact)}
+        {#if utilitiesAtFoot}<div class="sidebar-foot-utilities"><UtilityBar /></div>{/if}
       </div>
       {#if settings && settingsExtent > 0}<div class="sidebar-tool-host">
           <div class="sidebar-tool-utilities"><UtilityBar /></div>
@@ -732,6 +795,22 @@
     translate: 0 0;
   }
 
+  .browser-sidebar[data-hidden][data-layout-peek][data-peek-below-bar] {
+    inset-block-start: calc(8px + var(--main-bar-height));
+  }
+
+  .browser-sidebar[data-hidden][data-layout-peek][data-armed] {
+    transition: translate var(--motion-slow) var(--ease-smooth);
+  }
+
+  .browser-sidebar[data-hidden][data-layout-peek][data-peek]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 100%;
+    inline-size: 12px;
+  }
+
   /* Hidden over a page, the column's contents fade while the page covers
      them, gone by the time it is all but covered. */
   .browser-sidebar[data-covering] > :global(*) {
@@ -817,8 +896,14 @@
     min-height: 0;
   }
 
+  :global(:root[data-reduce-motion="true"])
+    .browser-sidebar[data-hidden][data-layout-peek][data-armed] {
+    transition: none;
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .browser-sidebar[data-hidden][data-armed] {
+    .browser-sidebar[data-hidden][data-armed],
+    .browser-sidebar[data-hidden][data-layout-peek][data-armed] {
       transition: none;
     }
   }

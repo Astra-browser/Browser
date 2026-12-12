@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as m from "$shared/i18n/messages";
+  import { onDestroy } from "svelte";
   import {
     applyDragWidth,
     beginSidebarResize,
@@ -18,6 +19,38 @@
   let startWidth = 0;
   let frame = 0;
   let previousCursor = "";
+  let limit = 0;
+  let bounce: Animation | null = null;
+  onDestroy(() => {
+    stopPublishing();
+    bounce?.cancel();
+    if (resizing) {
+      document.body.style.cursor = previousCursor;
+      cancelSidebarResize();
+    }
+  });
+
+  function feedback(target: EventTarget | null, raw: number) {
+    const next = raw <= MIN_EXPANDED_WIDTH ? -1 : raw >= MAX_EXPANDED_WIDTH ? 1 : 0;
+    if (next === limit) return;
+    limit = next;
+    if (!next || !(target instanceof HTMLElement)) return;
+    if (
+      matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      document.documentElement.dataset.reduceMotion === "true"
+    )
+      return;
+    bounce?.cancel();
+    bounce = target.animate(
+      [
+        { transform: "translateX(0)" },
+        { transform: `translateX(${next * 7}px)`, offset: 0.32 },
+        { transform: `translateX(${-next * 2}px)`, offset: 0.68 },
+        { transform: "translateX(0)" },
+      ],
+      { duration: 360, easing: "cubic-bezier(.22,.68,.35,1)" },
+    );
+  }
 
   // The page beside the column is native, so its edge is told where the
   // pointer is once per display frame; the column itself follows every move.
@@ -41,6 +74,7 @@
     resizing = true;
     startX = event.clientX;
     startWidth = width;
+    limit = 0;
     target.focus();
     target.setPointerCapture(event.pointerId);
     // Held for the whole drag, over tab rows and pages alike.
@@ -50,7 +84,9 @@
   }
   function handlePointerMove(event: PointerEvent) {
     if (!resizing || !sidebarResizeActive()) return;
-    previewSidebarResize(startWidth + event.clientX - startX);
+    const raw = startWidth + event.clientX - startX;
+    feedback(event.currentTarget, raw);
+    previewSidebarResize(raw);
     schedulePublish();
   }
   function endPointerResize(event: PointerEvent) {

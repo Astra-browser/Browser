@@ -20,7 +20,6 @@
   import FavIcon from "$shared/ui/FavIcon";
   import LazyView from "$shared/ui/LazyView";
   import { loadExtensionHub } from "$features/extensions";
-  import { RailSpaces } from "$features/tabs";
   import { extensions } from "$domain/extensions";
   import { favicons } from "$domain/favicons";
   import { mediaPlayer } from "$domain/media-player";
@@ -42,7 +41,6 @@
   } = $props();
 
   const privateWindow = $derived(tabs.profile()?.kind === "incognito");
-  const space = $derived(privateWindow ? undefined : tabs.activeSpace());
   const player = $derived(privateWindow ? null : mediaPlayer.view());
   const peers = $derived(player?.players ?? []);
   const playing = $derived(
@@ -69,7 +67,23 @@
   // with the column's own startup.
   let hubOpened = $state(false);
 
-  function toggleTheme() {
+  function toggleTheme(event: MouseEvent) {
+    const target = event.currentTarget;
+    if (target instanceof HTMLElement && window.parent !== window) {
+      const box = target.getBoundingClientRect();
+      window.parent.postMessage(
+        {
+          ns: "astra-shell",
+          kind: "theme-reveal",
+          value: dark ? "light" : "dark",
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+          reduced: document.documentElement.dataset.reduceMotion === "true",
+        },
+        "*",
+      );
+      return;
+    }
     void preferences.set("appearance.theme", dark ? "light" : "dark");
   }
 
@@ -250,12 +264,6 @@
     <Icon icon={Note01Icon} size={18} />
   </button>
 
-  {#if space}
-    <div class="bar-cell" style:--step={ontoggle ? 5 : 4}>
-      <RailSpaces active={space} label={m.browse_spaces_all()} />
-    </div>
-  {/if}
-
   <div class="bar-cell" style:--step={ontoggle ? 6 : 5}>
     <Disclosure
       label={m.settings_sleeping_tabs()}
@@ -346,7 +354,7 @@
     flex: 1;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px;
+    gap: 7px;
     min-inline-size: 0;
     color: var(--color-muted);
   }

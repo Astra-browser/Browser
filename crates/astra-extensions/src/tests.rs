@@ -140,6 +140,99 @@ fn stage_writes_a_deterministic_xpi_with_the_prelude() {
 }
 
 #[test]
+fn unity_adapter_keeps_the_sandbox_and_exposes_only_its_binary_assets() {
+    let mut manifest = serde_json::json!({
+        "manifest_version": 3,
+        "sandbox": { "pages": ["Game/index.html"] },
+        "content_security_policy": { "extension_pages": "script-src 'self';" }
+    });
+    let names = [
+        "Game/index.html",
+        "Game/Build/Game World.loader.js",
+        "Game/Build/Game World.data",
+        "Game/Build/Game World.wasm",
+        "Game/Build/Game World.framework.js",
+        "Other/Build/World.loader.js",
+        "Other/Build/World.data",
+        "Other/Build/World.wasm",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert!(crate::manifest::adapt_unity_sandbox(&mut manifest, &names).is_some());
+    assert_eq!(
+        manifest["sandbox"]["pages"],
+        serde_json::json!(["Game/index.html"])
+    );
+    assert_eq!(
+        manifest["content_security_policy"]["extension_pages"],
+        "script-src 'self';"
+    );
+    assert_eq!(
+        manifest["web_accessible_resources"][0]["resources"],
+        serde_json::json!([
+            "Game/Build/Game%20World.data",
+            "Game/Build/Game%20World.wasm"
+        ])
+    );
+    let explicit_policy = manifest.clone();
+    assert!(crate::manifest::adapt_unity_sandbox(&mut manifest, &names).is_none());
+    assert_eq!(manifest, explicit_policy);
+}
+
+#[test]
+fn stages_large_assets_within_the_package_budget() {
+    let directory = tempfile::tempdir().expect("temp");
+    let source = directory.path().join("large.zip");
+    let output = std::fs::File::create(&source).expect("create source");
+    let mut writer = ZipWriter::new(output);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    writer
+        .start_file("manifest.json", options)
+        .expect("manifest");
+    writer
+        .write_all(br#"{"manifest_version":3,"name":"Large asset","version":"1.0"}"#)
+        .expect("write manifest");
+    writer
+        .start_file("assets/game.data", options)
+        .expect("asset");
+    let chunk = vec![0; 1024 * 1024];
+    for _ in 0..65 {
+        writer.write_all(&chunk).expect("write asset");
+    }
+    writer.finish().expect("finish source");
+
+    let staged = crate::stage(&source, Source::File, &directory.path().join("stage"), None)
+        .expect("stage large asset");
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(staged.xpi_path).expect("open XPI"))
+        .expect("read XPI");
+    assert_eq!(
+        archive.by_name("assets/game.data").expect("asset").size(),
+        65 * 1024 * 1024
+    );
+}
+
+#[test]
+fn stage_preserves_nested_archive_names() {
+    let directory = tempfile::tempdir().expect("temp");
+    let source = directory.path().join("nested.zip");
+    let manifest = r#"{"manifest_version":3,"name":"Nested","version":"1.0"}"#;
+    std::fs::write(
+        &source,
+        zip(&[
+            ("manifest.json", manifest),
+            ("_locales/en/messages.json", "{}"),
+        ]),
+    )
+    .expect("write");
+    let staged =
+        crate::stage(&source, Source::File, &directory.path().join("stage"), None).expect("stage");
+    let file = std::fs::File::open(staged.xpi_path).expect("open XPI");
+    let mut archive = zip::ZipArchive::new(file).expect("read XPI");
+    assert!(archive.by_name("_locales/en/messages.json").is_ok());
+}
+
+#[test]
 fn stage_refuses_a_source_that_changed_after_review() {
     let dir = tempfile::tempdir().expect("temp");
     let source = dir.path().join("probe.zip");

@@ -152,3 +152,34 @@ split-view-footer {
     clip-path: inset(0 round 8px);
   }
 }
+
+:root:has(.astra-frame[data-astra-ui-layout="new"][data-astra-bar="flow"]) #tabbrowser-tabbox {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  border-block-start: 0;
+  box-shadow: none;
+  clip-path: inset(0 round 0 0 12px 12px);
+}
+
+:root:has(.astra-frame[data-astra-ui-layout="new"][data-astra-bar="flow"]) .astra-content {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  border-block-start: 0;
+  box-shadow: none;
+}
+
+@media (-moz-platform: windows) {
+  :root:has(.astra-frame[data-astra-ui-layout="new"][data-astra-bar="flow"]) #tabbrowser-tabbox {
+    clip-path: inset(0 round 0 0 8px 8px);
+  }
+}
+
+:root:has(.astra-frame[data-astra-ui-layout="new"][data-astra-bar="flow"])
+  #tabbrowser-tabpanels .browserContainer {
+  --content-area-start-radius: 0;
+  border-block-start: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  outline: none;
+  box-shadow: none;
+}

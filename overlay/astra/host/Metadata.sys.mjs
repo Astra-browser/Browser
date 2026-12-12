@@ -533,6 +533,12 @@ export function organisationDiffers(next, previous) {
   );
 }
 
+export function organisationSaveAllowed(snapshot, lastSaved, loaded) {
+  if (snapshot.tabs.length > 0) return true;
+  if (lastSaved !== null) return organisationDiffers(snapshot, lastSaved);
+  return loaded === null && snapshot.spaces.length > 1;
+}
+
 /** Send one snapshot to the core and remember it when it lands. */
 async function writeSnapshot(snapshot, request_id) {
   const reply = await Boot.coreCall({
@@ -697,21 +703,7 @@ export const Metadata = {
     ) {
       return { saved: false, reason: "not_owner" };
     }
-    // Nothing persistable yet: SessionStore may not have restored or loaded a
-    // real page, and a window of New Tabs carries no organisation. Never
-    // replace a saved organisation with an empty capture; the next real
-    // navigation or space/pin change writes again.
-    //
-    // The exception is an organisation change made while no page is open —
-    // deleting the space that held the only page, renaming a space from a New
-    // Tab. Refusing that write kept the pre-change snapshot and the quit flush
-    // then wrote it again, so the deleted space came back. A change is only
-    // honoured against a baseline we already saved, never on a profile whose
-    // restore has not completed.
-    if (
-      snapshot.tabs.length === 0 &&
-      (_lastSnapshot === null || !organisationDiffers(snapshot, _lastSnapshot))
-    ) {
+    if (!organisationSaveAllowed(snapshot, _lastSnapshot, _snapshot)) {
       return { saved: false, reason: "empty_capture" };
     }
     return writeSnapshot(snapshot, "metadata-save");

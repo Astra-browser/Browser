@@ -26,7 +26,7 @@
   import { TransferRate, transferLine } from "../lib/transfer";
   import { downloadDetail, downloadErrors, downloadReason } from "../lib/errors";
 
-  let { profile }: { profile: string } = $props();
+  let { profile, query = "" }: { profile: string; query?: string } = $props();
   let session = $state.raw(untrack(() => new DownloadSession(profile)));
   $effect(() => {
     const next = new DownloadSession(profile);
@@ -75,11 +75,19 @@
     return day.format(at);
   }
 
-  /** Newest first, under the day each began. */
+  const filter = $derived(query.trim().toLocaleLowerCase(getLocale()));
   let days = $derived.by(() => {
     rates.retain(session.entries);
     const grouped: { label: string; entries: DownloadView[] }[] = [];
-    const newest = session.entries.toSorted((a, b) => timeOf(b.created_at) - timeOf(a.created_at));
+    const locale = getLocale();
+    const matching = filter
+      ? session.entries.filter(
+          (entry) =>
+            entry.filename.toLocaleLowerCase(locale).includes(filter) ||
+            hostOf(entry.source).toLocaleLowerCase(locale).includes(filter),
+        )
+      : session.entries;
+    const newest = matching.toSorted((a, b) => timeOf(b.created_at) - timeOf(a.created_at));
     for (const entry of newest) {
       const label = dayOf(entry);
       const last = grouped.at(-1);
@@ -129,6 +137,16 @@
   }
 </script>
 
+{#snippet clearFinished()}
+  <Button
+    size="compact"
+    variant="ghost"
+    aria-label={m.download_clear_label()}
+    disabled={session.busy}
+    onclick={() => void session.perform({ kind: "clear" })}>{m.download_clear()}</Button
+  >
+{/snippet}
+
 {#snippet name(entry: DownloadView)}
   {@const parts = filenameParts(entry.filename)}
   <span class="name" title={entry.filename}
@@ -170,17 +188,14 @@
     {:else}<EmptyState title={m.download_empty_title()} description={m.download_empty()}>
         {#snippet icon()}<Icon icon={Download04Icon} size={22} />{/snippet}
       </EmptyState>{/if}
+  {:else if filter && days.length === 0 && !session.error}
+    {#if clearable}<div class="day">{@render clearFinished()}</div>{/if}
+    <p class="loading" role="status">{m.panel_no_results()}</p>
   {/if}
   {#each days as group, index (group.label)}
     <div class="day">
       <h3>{group.label}</h3>
-      {#if index === 0 && clearable}<Button
-          size="compact"
-          variant="ghost"
-          aria-label={m.download_clear_label()}
-          disabled={session.busy}
-          onclick={() => void session.perform({ kind: "clear" })}>{m.download_clear()}</Button
-        >{/if}
+      {#if index === 0 && clearable}{@render clearFinished()}{/if}
     </div>
     <ul>
       {#each group.entries as entry (entry.id)}
