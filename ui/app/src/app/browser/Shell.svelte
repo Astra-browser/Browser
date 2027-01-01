@@ -219,31 +219,36 @@
       (active?.content ?? "web") === "web" &&
       (active?.url ?? null) !== null;
     const items = [
-      { kind: "item" as const, id: "tab.new", label: "New Tab", hint: "Ctrl+T" },
-      { kind: "item" as const, id: "window.new", label: "New Window", hint: "Ctrl+N" },
+      { kind: "item" as const, id: "tab.new", label: m.native_new_tab(), hint: "Ctrl+T" },
+      { kind: "item" as const, id: "window.new", label: m.menu_new_window(), hint: "Ctrl+N" },
       {
         kind: "item" as const,
         id: "window.newPrivate",
-        label: "New Private Window",
+        label: m.native_new_private_window(),
         hint: "Ctrl+Shift+P",
       },
       { kind: "separator" as const },
       ...(page
         ? [
-            { kind: "item" as const, id: "page.reload", label: "Reload Page", hint: "Ctrl+R" },
+            {
+              kind: "item" as const,
+              id: "page.reload",
+              label: m.native_reload_page(),
+              hint: "Ctrl+R",
+            },
             {
               kind: "item" as const,
               id: "bookmark.current",
-              label: "Bookmark This Page",
+              label: m.native_bookmark_this_page(),
               hint: "Ctrl+D",
             },
-            { kind: "item" as const, id: "page.viewSource", label: "View Page Source" },
+            { kind: "item" as const, id: "page.viewSource", label: m.native_view_page_source() },
             { kind: "separator" as const },
           ]
         : []),
-      { kind: "item" as const, id: "history.open", label: "History" },
-      { kind: "item" as const, id: "bookmarks.open", label: "Bookmarks" },
-      { kind: "item" as const, id: "settings.open", label: "Settings" },
+      { kind: "item" as const, id: "history.open", label: m.native_history() },
+      { kind: "item" as const, id: "bookmarks.open", label: m.native_bookmarks() },
+      { kind: "item" as const, id: "settings.open", label: m.settings_title() },
     ];
     openAt({ x: event.clientX, y: event.clientY, items }, (id) => {
       if (id === "tab.new") {
